@@ -115,6 +115,7 @@
         "runTime": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
         "posterUrl": {"anyOf": [{"type": "string"}, {"type": "null"}]},
         "date": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "airDateSeconds": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
         "normalizedRating": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 10}, {"type": "null"}]}
       }
     },

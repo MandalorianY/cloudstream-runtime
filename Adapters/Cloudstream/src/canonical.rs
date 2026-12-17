@@ -4,18 +4,32 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-// Pinned English ISO names, independent of the host locale or installed ICU.
+// Pinned ISO names and codes, independent of the host locale or installed ICU.
 fn language(label: &str) -> Option<&'static str> {
-    static TAGS: OnceLock<HashMap<&str, &str>> = OnceLock::new();
+    struct Tags {
+        names: HashMap<&'static str, &'static str>,
+        codes: HashSet<&'static str>,
+    }
+    static TAGS: OnceLock<Tags> = OnceLock::new();
     let tags = TAGS.get_or_init(|| {
-        include_str!("languages.tsv")
+        let names: HashMap<_, _> = include_str!("languages.tsv")
             .lines()
             .filter_map(|line| line.split_once('\t'))
-            .collect()
+            .collect();
+        let codes = names.values().copied().collect();
+        Tags { names, codes }
     });
-    tags.get(label)
-        .or_else(|| tags.get(label.split_whitespace().next_back()?))
+    let label = label.trim();
+    tags.names
+        .get(label)
         .copied()
+        // Check a code only against the whole label, never a provider's suffix.
+        .or_else(|| tags.codes.get(label).copied())
+        .or_else(|| {
+            tags.names
+                .get(label.split_whitespace().next_back()?)
+                .copied()
+        })
 }
 
 fn kind(value: &Value) -> Option<&'static str> {
@@ -141,10 +155,35 @@ pub(crate) fn normalize(operation: Operation, value: &mut Value) {
 fn cards(items: &mut Value) {
     if let Some(items) = items.as_array_mut() {
         for item in items {
+            recover_card_title(item);
             score(item, 10000.0);
             if let Some(media) = kind(&item["type"]) {
                 item["mediaKind"] = json!(media);
             }
+        }
+    }
+}
+
+fn recover_card_title(item: &mut Value) {
+    #[derive(serde::Deserialize)]
+    struct Locator {
+        title: String,
+    }
+
+    let blank = |text: &str| text.chars().all(|c| c.is_whitespace() || c == '\u{200b}');
+    if !item["name"].as_str().is_some_and(blank) {
+        return;
+    }
+    let Some(locator) = item["url"].as_str() else {
+        return;
+    };
+    if locator.len() > 64 * 1024 || !locator.starts_with('{') {
+        return;
+    }
+    // A typed field rejects ambiguous duplicate titles and skips unrelated locator data.
+    if let Ok(Locator { title }) = serde_json::from_str(locator) {
+        if !blank(&title) {
+            item["name"] = Value::String(title);
         }
     }
 }
@@ -201,7 +240,19 @@ fn episodes(value: &mut Value) {
         ))
     });
     let mut positions = HashMap::new();
-    for row in rows.iter_mut().filter(|v| v.is_object()) {
+    for row in rows {
+        let Some(fields) = row.as_object_mut() else {
+            continue;
+        };
+        if let Some(date) = fields.get("date") {
+            let seconds = date
+                .as_f64()
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .map(|milliseconds| milliseconds / 1000.0);
+            fields.insert("airDateSeconds".into(), json!(seconds));
+        } else {
+            fields.remove("airDateSeconds");
+        }
         let group = (
             row["season"].as_i64().unwrap_or(1),
             row["variant"].as_str().map(str::to_owned),
@@ -321,6 +372,99 @@ fn streams(value: &mut Value) {
 mod tests {
     use super::*;
     #[test]
+    fn card_titles_are_normalized_on_every_catalog_path() {
+        let url = r#"{"route":{"episode":4},"t\u0069tle":"Épisode \ud83c\udfac"}"#;
+        let card = json!({"name":" \u{200b}\u{00a0}", "url":url, "type":"Live"});
+        let expected = json!({"name":"Épisode 🎬", "url":url, "type":"Live", "mediaKind":"live"});
+        for (operation, mut reply, path) in [
+            (
+                Operation::Home,
+                json!({"shelves":[{"items":[card]}]}),
+                "/shelves/0/items/0",
+            ),
+            (Operation::Search, json!([card]), "/items/0"),
+            (
+                Operation::Details,
+                json!({"recommendations":[card]}),
+                "/recommendations/0",
+            ),
+            (
+                Operation::SeasonDetails,
+                json!({"recommendations":[card]}),
+                "/recommendations/0",
+            ),
+        ] {
+            normalize(operation, &mut reply);
+            assert_eq!(reply.pointer(path), Some(&expected));
+            let once = reply.clone();
+            normalize(operation, &mut reply);
+            assert_eq!(once, reply);
+        }
+    }
+
+    #[test]
+    fn card_title_does_not_override_names_or_guess_from_bad_locators() {
+        let sized = |length| {
+            let empty = r#"{"title":"Exact limit","padding":""}"#;
+            empty.replacen(
+                r#""""#,
+                &format!(r#""{}""#, "x".repeat(length - empty.len())),
+                1,
+            )
+        };
+        for (name, url, expected) in [
+            ("Provided", r#"{"title":"Other"}"#.into(), "Provided"),
+            ("", r#"{"data":{"title":"Nested"}}"#.into(), ""),
+            ("", r#"{"title":"One","title":"Two"}"#.into(), ""),
+            ("", r#"{"title":null}"#.into(), ""),
+            ("", r#"{"title":"\u200b\u00a0"}"#.into(), ""),
+            ("", r#"{"title":"\ud800"}"#.into(), ""),
+            ("", r#"{"title":"Name",}"#.into(), ""),
+            ("", r#"{"title":"Name"}extra"#.into(), ""),
+            ("", r#"{"title":"Name","other":"\ud800"}"#.into(), "Name"),
+            ("", sized(64 * 1024), "Exact limit"),
+            ("", sized(64 * 1024 + 1), ""),
+        ] {
+            let mut reply = json!([{"name":name, "url":url}]);
+            normalize(Operation::Search, &mut reply);
+            assert_eq!(reply["items"][0]["name"], expected);
+            assert_eq!(reply["items"][0]["url"], url);
+        }
+    }
+
+    #[test]
+    fn episode_air_dates_are_portable_without_changing_raw_dates() {
+        let input = json!({
+            "episodes": [
+                {"data":"positive","date":1700000000123u64},
+                {"data":"zero","date":0},
+                {"data":"negative","date":-1},
+                {"data":"null","date":null},
+                {"data":"wrong-type","date":"tomorrow"},
+                {"data":"omitted","airDateSeconds":42}
+            ]
+        });
+        for operation in [Operation::Details, Operation::SeasonDetails] {
+            let mut value = input.clone();
+            normalize(operation, &mut value);
+            let rows = value["episodes"].as_array().unwrap();
+            assert_eq!(rows[0]["airDateSeconds"], json!(1700000000.123));
+            assert_eq!(rows[1]["airDateSeconds"], json!(0.0));
+            for row in &rows[2..5] {
+                assert_eq!(row.get("airDateSeconds"), Some(&Value::Null));
+            }
+            assert!(rows[5].get("airDateSeconds").is_none());
+            for (row, old) in rows.iter().zip(input["episodes"].as_array().unwrap()) {
+                assert_eq!(row["data"], old["data"]);
+                assert_eq!(row.get("date"), old.get("date"));
+            }
+            let normalized = value.clone();
+            normalize(operation, &mut value);
+            assert_eq!(normalized, value);
+        }
+    }
+
+    #[test]
     fn search_and_episode_generations_share_one_shape() {
         let mut v = json!([{"rating":8250}]);
         normalize(Operation::Search, &mut v);
@@ -364,7 +508,36 @@ mod tests {
         streams(&mut v);
         assert_eq!(
             v["subtitles"],
-            json!([{"lang":"A B en","url":"x","resolvedSource":"a b"}])
+            json!([{"lang":"A B en","url":"x","langTag":"en","resolvedSource":"a b"}])
+        );
+    }
+
+    #[test]
+    fn subtitle_language_codes_require_a_complete_known_label() {
+        let mut v = json!({
+            "links": [{"source":"Mirror"}],
+            "subtitles": [
+                {"lang":"Mirror  fr","url":"one","headers":{"Referer":"https://catalog.example/"}},
+                {"lang":"Mirror ast","url":"two"},
+                {"lang":"Mirror fr-CA","url":"three","langTag":"fr-CA"},
+                {"lang":"Mirror Ga","url":"four"},
+                {"lang":"Mirror French","url":"five"},
+                {"lang":"Mirror zz","url":"six"},
+                {"lang":"Unknown station en","url":"seven"}
+            ]
+        });
+        streams(&mut v);
+        assert_eq!(
+            v["subtitles"],
+            json!([
+                {"lang":"Mirror  fr","url":"one","langTag":"fr","resolvedSource":"mirror","headers":{"Referer":"https://catalog.example/"}},
+                {"lang":"Mirror ast","url":"two","langTag":"ast","resolvedSource":"mirror"},
+                {"lang":"Mirror fr-CA","url":"three","langTag":"fr-CA","resolvedSource":"mirror"},
+                {"lang":"Mirror Ga","url":"four","langTag":"gaa","resolvedSource":"mirror"},
+                {"lang":"Mirror French","url":"five","langTag":"fr","resolvedSource":"mirror"},
+                {"lang":"Mirror zz","url":"six","resolvedSource":"mirror"},
+                {"lang":"Unknown station en","url":"seven","resolvedSource":null}
+            ])
         );
     }
 }

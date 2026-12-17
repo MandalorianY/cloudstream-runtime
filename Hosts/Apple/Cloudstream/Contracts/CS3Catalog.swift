@@ -51,7 +51,9 @@ struct CS3Episode<Variant: CS3EpisodeVariant & Sendable>: Decodable {
 	let runTime: Int?
 	let posterUrl: String?
 	let normalizedRating: Double?
-	let date: Double?
+	// Keep the v1 raw field typed at the boundary, but display only the canonical timestamp.
+	private let date: Double?
+	let airDateSeconds: Double?
 	let variant: Variant?
 }
 
@@ -133,10 +135,6 @@ struct RuntimeSeason: Decodable {
 	let season: Int
 	let name: String?
 	let displaySeason: Int?
-}
-
-struct RuntimeTitleLocator: Decodable {
-	let title: String
 }
 
 struct CS3HomeUpdate<Page: Decodable>: Decodable {

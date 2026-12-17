@@ -17,17 +17,17 @@ provide ordered library buffers and omit that flag. Never combine both.
 The [fixture request](example.json) works with the original
 [settings package](../../../../Tests/Fixtures/custom-settings.cs3).
 
-| Operation | Inputs beyond plugin class and version | Returned value |
-|---|---|---|
-| `discover` | Package metadata when available | Provider discovery information |
-| `describe` | None | Provider descriptors and capabilities |
-| `sources` | Provider index | Source settings |
-| `home` | Provider index, page | Home shelves |
-| `search` | Provider index, page, query text | Results and pagination |
-| `details` | Provider index, content URL in query | Title metadata and available episodes |
-| `seasonDetails` | As details, plus page: −2 metadata, −1 unspecified season, otherwise season number | Scoped details |
-| `streams` | Provider index, opaque playback data in query | Links and subtitles; firstLink requests early resolution |
-| `preferences` | Saved preferences, optional serialized interaction in query | Settings interface and action result |
+| Operation       | Inputs beyond plugin class and version                                             | Returned value                                           |
+| --------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `discover`      | Package metadata when available                                                    | Provider discovery information                           |
+| `describe`      | None                                                                               | Provider descriptors and capabilities                    |
+| `sources`       | Provider index                                                                     | Source settings                                          |
+| `home`          | Provider index, page                                                               | Home shelves                                             |
+| `search`        | Provider index, page, query text                                                   | Results and pagination                                   |
+| `details`       | Provider index, content URL in query                                               | Title metadata and available episodes                    |
+| `seasonDetails` | As details, plus page: −2 metadata, −1 unspecified season, otherwise season number | Scoped details                                           |
+| `streams`       | Provider index, opaque playback data in query                                      | Links and subtitles; firstLink requests early resolution |
+| `preferences`   | Saved preferences, optional serialized interaction in query                        | Settings interface and action result                     |
 
 Provider indices are zero-based, defaulting to zero. Preserve opaque playback
 data exactly. Do not send `initialStreams` as an operation. Set `firstLink`
@@ -40,8 +40,14 @@ without executing code. If supplying `discoveryManifest` on `discover`, include
 against that snapshot before guest initialization.
 
 Search returns `{items, hasNext}`; a plain SDK list is a single page.
+For Home, Search and recommendations, a blank card `name` can be recovered
+from a nonblank string `title` in a structured JSON locator (up to 64 KiB).
+A provider-supplied name takes precedence. Duplicate title keys and non-JSON
+syntax are not used as a fallback. The opaque `url` is not changed.
 Cards and details use `normalizedRating` (0–10 when present). Episodes form
-one array, deduplicated by data, season, episode and variant. Links carry
+one array, deduplicated by data, season, episode and variant. Read
+`airDateSeconds` for the optional Unix time; the raw SDK `date` stays in
+milliseconds. Links carry
 normalized type and headers (including `Referer` when supplied); subtitles
 can carry `resolvedSource`. Link previews carry only newly resolved links, not a subtitle snapshot.
 Wait for the final reply before assigning subtitles: a later source may have
