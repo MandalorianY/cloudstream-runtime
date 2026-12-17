@@ -29,7 +29,11 @@ fn locate(vm: &mut Vm, map: JValue, key: JValue, inserting: bool) -> Search {
             .ensure_class_by_desc("Ljava/lang/Comparable;")
             .map_err(nat_fatal)?;
         if !vm.is_assignable(class, comparable).map_err(nat_fatal)? {
-            return Err(guest_exception(vm, "Ljava/lang/ClassCastException;", "TreeMap key is not Comparable"));
+            return Err(guest_exception(
+                vm,
+                "Ljava/lang/ClassCastException;",
+                "TreeMap key is not Comparable",
+            ));
         }
     }
 
@@ -56,7 +60,11 @@ fn locate(vm: &mut Vm, map: JValue, key: JValue, inserting: bool) -> Search {
 }
 
 fn modified(vm: &mut Vm) -> NatErr {
-    guest_exception(vm, "Ljava/util/ConcurrentModificationException;", "TreeMap changed during comparison")
+    guest_exception(
+        vm,
+        "Ljava/util/ConcurrentModificationException;",
+        "TreeMap changed during comparison",
+    )
 }
 
 fn init(vm: &mut Vm, args: &[JValue]) -> R {
@@ -105,7 +113,9 @@ fn put(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(crate) fn sorted_map_copy(vm: &mut Vm, args: &[JValue]) -> R {
-    let class = vm.ensure_class_by_desc("Ljava/util/TreeMap;").map_err(nat_fatal)?;
+    let class = vm
+        .ensure_class_by_desc("Ljava/util/TreeMap;")
+        .map_err(nat_fatal)?;
     let map = JValue::Obj(vm.alloc_instance(class).map_err(nat_fatal)?);
     vm.retain_native_values(&[map]);
     init(vm, &[map, args.get(1).copied().unwrap_or(JValue::Null)])?;
@@ -176,14 +186,24 @@ mod tests {
         let first = vm.alloc_string("first value");
         let second = vm.alloc_string("second value");
         let replacement = vm.alloc_string("replacement");
-        let source = alloc(vm, "Ljava/util/LinkedHashMap;", Native::Map(vec![
-            (bravo, first), (alpha, second), (equivalent, replacement),
-        ])).unwrap();
-        let copy = vm.invoke_static(
-            "Lkotlin/collections/MapsKt;", "toSortedMap",
-            "(Ljava/util/Map;Ljava/util/Comparator;)Ljava/util/SortedMap;",
-            vec![source, cmp],
-        ).unwrap();
+        let source = alloc(
+            vm,
+            "Ljava/util/LinkedHashMap;",
+            Native::Map(vec![
+                (bravo, first),
+                (alpha, second),
+                (equivalent, replacement),
+            ]),
+        )
+        .unwrap();
+        let copy = vm
+            .invoke_static(
+                "Lkotlin/collections/MapsKt;",
+                "toSortedMap",
+                "(Ljava/util/Map;Ljava/util/Comparator;)Ljava/util/SortedMap;",
+                vec![source, cmp],
+            )
+            .unwrap();
         assert_eq!(comparator(vm, copy), cmp);
         assert!(matches!(payload(vm, copy), Some(Native::Map(items))
             if items == &vec![(alpha, second), (bravo, replacement)]));

@@ -53,7 +53,9 @@ pub(crate) fn random_next_int_bound(vm: &mut Vm, args: &[JValue]) -> R {
             let ceiling = (1u32 << 31) / limit * limit;
             loop {
                 let value = bits(seed, 31);
-                if value < ceiling { return Ok(JValue::Int((value % limit) as i32)); }
+                if value < ceiling {
+                    return Ok(JValue::Int((value % limit) as i32));
+                }
             }
         }
         _ => Err(npe(vm)),
@@ -63,7 +65,9 @@ pub(crate) fn random_next_int_bound(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) fn random_next_long(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(mut vm, args[0] => n);
     match n {
-        Native::Random(seed) => Ok(JValue::Long((i64::from(bits(seed, 32)) << 32).wrapping_add(i64::from(bits(seed, 32) as i32)))),
+        Native::Random(seed) => Ok(JValue::Long(
+            (i64::from(bits(seed, 32)) << 32).wrapping_add(i64::from(bits(seed, 32) as i32)),
+        )),
         _ => Err(npe(vm)),
     }
 }
@@ -72,7 +76,8 @@ pub(crate) fn random_next_double(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(mut vm, args[0] => n);
     match n {
         Native::Random(seed) => {
-            let v = ((u64::from(bits(seed, 26)) << 27) | u64::from(bits(seed, 27))) as f64 * (1.0 / ((1u64 << 53) as f64));
+            let v = ((u64::from(bits(seed, 26)) << 27) | u64::from(bits(seed, 27))) as f64
+                * (1.0 / ((1u64 << 53) as f64));
             Ok(JValue::Double(v))
         }
         _ => Err(npe(vm)),
@@ -106,9 +111,13 @@ pub(crate) fn random_next_bytes(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(mut vm, args[1] => Native::Array(ArrayData::Byte(bs)));
     for chunk in bs.chunks_mut(4) {
         let word = bits(&mut seed, 32).to_le_bytes();
-        for (byte, value) in chunk.iter_mut().zip(word) { *byte = value as i8; }
+        for (byte, value) in chunk.iter_mut().zip(word) {
+            *byte = value as i8;
+        }
     }
-    if let Some(Native::Random(dst)) = payload_mut(vm, args[0]) { *dst = seed; }
+    if let Some(Native::Random(dst)) = payload_mut(vm, args[0]) {
+        *dst = seed;
+    }
     Ok(JValue::Null)
 }
 

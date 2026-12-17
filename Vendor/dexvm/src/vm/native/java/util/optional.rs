@@ -46,7 +46,13 @@ fn map(vm: &mut Vm, args: &[JValue]) -> R {
     if current.is_null_ref() {
         return empty(vm, &[]);
     }
-    let mapped = inv_virt(vm, mapper, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", &[current])?;
+    let mapped = inv_virt(
+        vm,
+        mapper,
+        "apply",
+        "(Ljava/lang/Object;)Ljava/lang/Object;",
+        &[current],
+    )?;
     of_nullable(vm, &[mapped])
 }
 
@@ -60,11 +66,19 @@ fn or_else_throw(vm: &mut Vm, args: &[JValue]) -> R {
         return Err(npe(vm));
     }
     let exception = inv_virt(vm, supplier, "get", "()Ljava/lang/Object;", &[])?;
-    let JValue::Obj(error) = exception else { return Err(npe(vm)); };
-    let throwable = vm.ensure_class_by_desc("Ljava/lang/Throwable;").map_err(nat_fatal)?;
+    let JValue::Obj(error) = exception else {
+        return Err(npe(vm));
+    };
+    let throwable = vm
+        .ensure_class_by_desc("Ljava/lang/Throwable;")
+        .map_err(nat_fatal)?;
     let class = vm.object_class(exception).ok_or_else(|| npe(vm))?;
     if !vm.is_assignable(class, throwable).map_err(nat_fatal)? {
-        return Err(guest_exception(vm, "Ljava/lang/ClassCastException;", "supplier must return a Throwable"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/ClassCastException;",
+            "supplier must return a Throwable",
+        ));
     }
     Err(NatErr::Throw(error))
 }

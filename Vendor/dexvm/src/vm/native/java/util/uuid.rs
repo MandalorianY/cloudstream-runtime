@@ -116,7 +116,9 @@ fn uuid_from_name(vm: &mut Vm, args: &[JValue]) -> R {
     let mut hasher = Md5::new();
     let mut scratch = [0u8; 1024];
     for chunk in bytes.chunks(scratch.len()) {
-        for (dst, src) in scratch.iter_mut().zip(chunk) { *dst = *src as u8; }
+        for (dst, src) in scratch.iter_mut().zip(chunk) {
+            *dst = *src as u8;
+        }
         hasher.update(&scratch[..chunk.len()]);
     }
     let mut digest: [u8; 16] = hasher.finalize().into();
@@ -129,8 +131,18 @@ fn uuid_from_name(vm: &mut Vm, args: &[JValue]) -> R {
 fn name_uuid_uses_version_three_and_rfc_variant() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let input = alloc_arr(&mut vm, "B", 3, || ArrayData::Byte(vec![97, 98, 99])).unwrap();
-    let id = vm.invoke_static("Ljava/util/UUID;", "nameUUIDFromBytes", "([B)Ljava/util/UUID;", vec![input]).unwrap();
-    assert_eq!(peek_str(&vm, id), Some("90015098-3cd2-3fb0-9696-3f7d28e17f72"));
+    let id = vm
+        .invoke_static(
+            "Ljava/util/UUID;",
+            "nameUUIDFromBytes",
+            "([B)Ljava/util/UUID;",
+            vec![input],
+        )
+        .unwrap();
+    assert_eq!(
+        peek_str(&vm, id),
+        Some("90015098-3cd2-3fb0-9696-3f7d28e17f72")
+    );
     assert!(uuid_from_name(&mut vm, &[JValue::Null]).is_err());
 }
 

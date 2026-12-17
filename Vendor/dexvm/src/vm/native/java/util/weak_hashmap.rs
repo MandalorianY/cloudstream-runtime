@@ -17,7 +17,9 @@ pub(super) fn with_live_entries(
 }
 
 macro_rules! live {
-    ($op:ident) => { |vm, args| with_live_entries(vm, args, $op) };
+    ($op:ident) => {
+        |vm, args| with_live_entries(vm, args, $op)
+    };
 }
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {

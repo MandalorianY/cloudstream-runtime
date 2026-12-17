@@ -43,28 +43,50 @@ pub(crate) fn map_is_empty(vm: &mut Vm, args: &[JValue]) -> R {
 // Java maps select identity or hash/equality by receiver. Kotlin map copies
 // compare keys directly and retain the first equal key's object and position.
 #[derive(Clone, Copy)]
-pub(crate) enum KeyPolicy { Identity, Hashed, Equality }
+pub(crate) enum KeyPolicy {
+    Identity,
+    Hashed,
+    Equality,
+}
 
 type Entry = (JValue, JValue);
 
 impl KeyPolicy {
     fn for_map(vm: &Vm, map: JValue) -> Self {
-        if identity_map(vm, map) { Self::Identity } else { Self::Hashed }
+        if identity_map(vm, map) {
+            Self::Identity
+        } else {
+            Self::Hashed
+        }
     }
 
-    pub(crate) fn position(self, vm: &mut Vm, entries: &[Entry], key: JValue) -> Result<Option<usize>, NatErr> {
+    pub(crate) fn position(
+        self,
+        vm: &mut Vm,
+        entries: &[Entry],
+        key: JValue,
+    ) -> Result<Option<usize>, NatErr> {
         if matches!(self, Self::Identity) {
             return Ok(entries.iter().position(|&(candidate, _)| candidate == key));
         }
         let hash = matches!(self, Self::Hashed).then(|| java_hash(vm, key));
         for (i, &(candidate, _)) in entries.iter().enumerate() {
-            if hash.is_some_and(|h| java_hash(vm, candidate) != h) { continue; }
-            if java_equals(vm, candidate, key)? { return Ok(Some(i)); }
+            if hash.is_some_and(|h| java_hash(vm, candidate) != h) {
+                continue;
+            }
+            if java_equals(vm, candidate, key)? {
+                return Ok(Some(i));
+            }
         }
         Ok(None)
     }
 
-    pub(crate) fn merge(self, vm: &mut Vm, out: &mut Vec<Entry>, extra: impl IntoIterator<Item = Entry>) -> Result<(), NatErr> {
+    pub(crate) fn merge(
+        self,
+        vm: &mut Vm,
+        out: &mut Vec<Entry>,
+        extra: impl IntoIterator<Item = Entry>,
+    ) -> Result<(), NatErr> {
         for (key, value) in extra {
             match self.position(vm, out, key)? {
                 Some(i) if matches!(self, Self::Equality) => out[i].1 = value,
@@ -91,7 +113,10 @@ fn lookup(vm: &mut Vm, args: &[JValue], trace: bool) -> Result<Option<JValue>, N
     let entries = snapshot(vm, args[0])?;
     if trace && vm.trace_enabled && matches!(args[1], JValue::Int(0)) {
         let keys: Vec<_> = entries.iter().map(|(key, _)| format!("{key:?}")).collect();
-        eprintln!("DEXVM_TRACE map_get query=Int(0) n={} keys={keys:?}", entries.len());
+        eprintln!(
+            "DEXVM_TRACE map_get query=Int(0) n={} keys={keys:?}",
+            entries.len()
+        );
     }
     let index = KeyPolicy::for_map(vm, args[0]).position(vm, &entries, args[1])?;
     Ok(index.map(|i| entries[i].1))
@@ -106,7 +131,9 @@ pub(crate) fn map_get_default(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(crate) fn map_put(vm: &mut Vm, args: &[JValue]) -> R {
-    if super::enummap::matches(vm, args[0]) { return super::enummap::put(vm, args); }
+    if super::enummap::matches(vm, args[0]) {
+        return super::enummap::put(vm, args);
+    }
     let mut out = snapshot(vm, args[0])?;
     let replaced = match KeyPolicy::for_map(vm, args[0]).position(vm, &out, args[1])? {
         Some(i) => std::mem::replace(&mut out[i].1, args[2]),
@@ -126,7 +153,9 @@ pub(crate) fn map_put_all(vm: &mut Vm, args: &[JValue]) -> R {
         _ => return Err(iae(vm, "not a map")),
     };
     if super::enummap::matches(vm, args[0]) {
-        for (k, v) in src { super::enummap::put(vm, &[args[0], k, v])?; }
+        for (k, v) in src {
+            super::enummap::put(vm, &[args[0], k, v])?;
+        }
         return Ok(JValue::Null);
     }
     let mut out = snapshot(vm, args[0])?;
@@ -163,15 +192,29 @@ fn map_compute_if_absent<const CONCURRENT: bool>(vm: &mut Vm, args: &[JValue]) -
 #[test]
 fn compute_if_absent_calls_the_factory_only_for_a_missing_key() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    let map = alloc(&mut vm, "Ljava/util/concurrent/ConcurrentHashMap;", Native::Map(vec![])).unwrap();
-    vm.register_native(ne!("Lfixture/MapDefault;", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", true, |vm, _| {
-        Ok(new_str(vm, "computed"))
-    })).unwrap();
+    let map = alloc(
+        &mut vm,
+        "Ljava/util/concurrent/ConcurrentHashMap;",
+        Native::Map(vec![]),
+    )
+    .unwrap();
+    vm.register_native(ne!(
+        "Lfixture/MapDefault;",
+        "apply",
+        "(Ljava/lang/Object;)Ljava/lang/Object;",
+        true,
+        |vm, _| { Ok(new_str(vm, "computed")) }
+    ))
+    .unwrap();
     let factory = alloc(&mut vm, "Lfixture/MapDefault;", Native::Opaque).unwrap();
     let key = new_str(&mut vm, "key");
     let signature = "(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;";
-    let first = vm.invoke_virtual_args(map, "computeIfAbsent", signature, vec![key, factory]).unwrap();
-    let second = vm.invoke_virtual_args(map, "computeIfAbsent", signature, vec![key, factory]).unwrap();
+    let first = vm
+        .invoke_virtual_args(map, "computeIfAbsent", signature, vec![key, factory])
+        .unwrap();
+    let second = vm
+        .invoke_virtual_args(map, "computeIfAbsent", signature, vec![key, factory])
+        .unwrap();
     assert_eq!(jstr(&mut vm, first).unwrap(), "computed");
     assert_eq!(first, second);
 }
@@ -180,41 +223,65 @@ fn compute_if_absent_calls_the_factory_only_for_a_missing_key() {
 #[test]
 fn hash_map_remapping_respects_nullable_entries_and_callback_results() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    let merge = "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;";
+    let merge =
+        "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;";
     let compute = "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;";
-    vm.register_native(ne!("Lfixture/Combine;", "apply",
-        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", true, |vm, args| {
+    vm.register_native(ne!(
+        "Lfixture/Combine;",
+        "apply",
+        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+        true,
+        |vm, args| {
             if args[1].is_null_ref() || args[2].is_null_ref() {
                 return Ok(JValue::Null);
             }
             let left = jstr(vm, args[1])?;
             let right = jstr(vm, args[2])?;
             Ok(new_str(vm, &format!("{left}:{right}")))
-        })).unwrap();
+        }
+    ))
+    .unwrap();
     let callback = alloc(&mut vm, "Lfixture/Combine;", Native::Opaque).unwrap();
     let a = new_str(&mut vm, "a");
     let b = new_str(&mut vm, "b");
     let null = JValue::Null;
     for class in ["Ljava/util/HashMap;", "Ljava/util/LinkedHashMap;"] {
         let map = alloc(&mut vm, class, Native::Map(vec![])).unwrap();
-        let first = vm.invoke_virtual_args(map, "merge", merge, vec![null, a, callback]).unwrap();
+        let first = vm
+            .invoke_virtual_args(map, "merge", merge, vec![null, a, callback])
+            .unwrap();
         assert_eq!(first, a);
-        let joined = vm.invoke_virtual_args(map, "merge", merge, vec![null, b, callback]).unwrap();
+        let joined = vm
+            .invoke_virtual_args(map, "merge", merge, vec![null, b, callback])
+            .unwrap();
         assert_eq!(jstr(&mut vm, joined).unwrap(), "a:b");
-        assert!(vm.invoke_virtual_args(map, "merge", merge, vec![null, null, callback]).is_err());
-        assert!(vm.invoke_virtual_args(map, "merge", merge, vec![a, b, null]).is_err());
+        assert!(vm
+            .invoke_virtual_args(map, "merge", merge, vec![null, null, callback])
+            .is_err());
+        assert!(vm
+            .invoke_virtual_args(map, "merge", merge, vec![a, b, null])
+            .is_err());
         assert_eq!(map_get(&mut vm, &[map, null]).unwrap(), joined);
-        vm.invoke_virtual_args(map, "computeIfPresent", compute, vec![null, callback]).unwrap();
+        vm.invoke_virtual_args(map, "computeIfPresent", compute, vec![null, callback])
+            .unwrap();
         assert_eq!(map_size(&mut vm, &[map]).unwrap(), JValue::Int(0));
         map_put(&mut vm, &[map, a, null]).unwrap();
-        vm.invoke_virtual_args(map, "compute", compute, vec![a, callback]).unwrap();
+        vm.invoke_virtual_args(map, "compute", compute, vec![a, callback])
+            .unwrap();
         assert_eq!(map_size(&mut vm, &[map]).unwrap(), JValue::Int(0));
         map_put(&mut vm, &[map, a, null]).unwrap();
         map_put_if_absent(&mut vm, &[map, a, b]).unwrap();
         assert_eq!(map_get(&mut vm, &[map, a]).unwrap(), b);
     }
-    let concurrent = alloc(&mut vm, "Ljava/util/concurrent/ConcurrentHashMap;", Native::Map(vec![])).unwrap();
-    assert!(vm.invoke_virtual_args(concurrent, "merge", merge, vec![null, a, callback]).is_err());
+    let concurrent = alloc(
+        &mut vm,
+        "Ljava/util/concurrent/ConcurrentHashMap;",
+        Native::Map(vec![]),
+    )
+    .unwrap();
+    assert!(vm
+        .invoke_virtual_args(concurrent, "merge", merge, vec![null, a, callback])
+        .is_err());
 }
 
 fn map_compute_if_present<const CONCURRENT: bool>(vm: &mut Vm, args: &[JValue]) -> R {
@@ -237,7 +304,11 @@ fn remap_entry<const CONCURRENT: bool>(vm: &mut Vm, args: &[JValue], mode: Remap
     let next = match mode {
         Remapping::IfAbsent if !old.is_null_ref() => return Ok(old),
         Remapping::IfAbsent => inv_virt(
-            vm, function, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", &[key],
+            vm,
+            function,
+            "apply",
+            "(Ljava/lang/Object;)Ljava/lang/Object;",
+            &[key],
         )?,
         Remapping::IfPresent if old.is_null_ref() => return Ok(JValue::Null),
         Remapping::Merge => {
@@ -257,7 +328,11 @@ fn remap_entry<const CONCURRENT: bool>(vm: &mut Vm, args: &[JValue], mode: Remap
     // Apply can call back into the guest. Keep the current map and reject a
     // conflicting change to this entry without rerunning the callback.
     if map_get(vm, &[map, key])? != old {
-        return Err(guest_exception(vm, "Ljava/lang/IllegalStateException;", "map entry changed during remapping"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IllegalStateException;",
+            "map entry changed during remapping",
+        ));
     }
     if next.is_null_ref() {
         // compute removes even a present null mapping; computeIfAbsent
@@ -281,7 +356,11 @@ pub(crate) fn map_contains_value(vm: &mut Vm, args: &[JValue]) -> R {
     let target = args[1];
     let identity = identity_map(vm, args[0]);
     for (_, v) in &entries {
-        let matches_value = if identity { *v == target } else { java_equals(vm, *v, target)? };
+        let matches_value = if identity {
+            *v == target
+        } else {
+            java_equals(vm, *v, target)?
+        };
         if matches_value {
             return Ok(JValue::Int(1));
         }
@@ -293,20 +372,32 @@ pub(crate) fn map_remove(vm: &mut Vm, args: &[JValue]) -> R {
     let mut entries = snapshot(vm, args[0])?;
     let policy = KeyPolicy::for_map(vm, args[0]);
     let conditional = args.get(2);
-    let absent = if conditional.is_some() { JValue::Int(0) } else { JValue::Null };
-    let Some(i) = policy.position(vm, &entries, args[1])? else { return Ok(absent) };
+    let absent = if conditional.is_some() {
+        JValue::Int(0)
+    } else {
+        JValue::Null
+    };
+    let Some(i) = policy.position(vm, &entries, args[1])? else {
+        return Ok(absent);
+    };
     let value = entries[i].1;
     if let Some(&expected) = conditional {
         let matches = match policy {
             KeyPolicy::Identity => value == expected,
             _ => java_equals(vm, value, expected)?,
         };
-        if !matches { return Ok(absent); }
+        if !matches {
+            return Ok(absent);
+        }
     }
     entries.remove(i);
     require_payload!(mut vm, args[0] => Native::Map(dst) | Native::WeakMap(dst));
     *dst = entries;
-    Ok(if conditional.is_some() { JValue::Int(1) } else { value })
+    Ok(if conditional.is_some() {
+        JValue::Int(1)
+    } else {
+        value
+    })
 }
 
 pub(crate) fn map_clear(vm: &mut Vm, args: &[JValue]) -> R {
@@ -324,7 +415,11 @@ pub(crate) fn map_keys(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) fn map_values(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::Map(entries) | Native::WeakMap(entries));
     let vals: Vec<JValue> = entries.iter().map(|(_, v)| *v).collect();
-    if identity_map(vm, args[0]) { list_alloc(vm, vals) } else { set_alloc(vm, vals) }
+    if identity_map(vm, args[0]) {
+        list_alloc(vm, vals)
+    } else {
+        set_alloc(vm, vals)
+    }
 }
 
 pub(crate) fn map_entries(vm: &mut Vm, args: &[JValue]) -> R {
@@ -333,7 +428,11 @@ pub(crate) fn map_entries(vm: &mut Vm, args: &[JValue]) -> R {
         let keys = entries.iter().map(|(key, _)| *key).collect::<Vec<_>>();
         let mut out = Vec::with_capacity(keys.len());
         for key in keys {
-            out.push(alloc(vm, "Ljava/util/Map$Entry;", Native::WeakMapEntry { map, key })?);
+            out.push(alloc(
+                vm,
+                "Ljava/util/Map$Entry;",
+                Native::WeakMapEntry { map, key },
+            )?);
         }
         return set_alloc(vm, out);
     }
@@ -432,7 +531,10 @@ fn identity_map_keeps_distinct_references_with_equal_values() {
     map_put(&mut vm, &[map, second, JValue::Int(2)]).unwrap();
     assert_eq!(map_get(&mut vm, &[map, first]).unwrap(), JValue::Int(1));
     assert_eq!(map_remove(&mut vm, &[map, second]).unwrap(), JValue::Int(2));
-    assert_eq!(map_contains_key(&mut vm, &[map, second]).unwrap(), JValue::Int(0));
+    assert_eq!(
+        map_contains_key(&mut vm, &[map, second]).unwrap(),
+        JValue::Int(0)
+    );
 }
 
 /// Fallback for classes that extend `AbstractMap` directly (or via a

@@ -26,13 +26,17 @@ fn is_tree(vm: &Vm, set: JValue) -> bool {
 
 // Retain natural order on every mutation, including later additions via Set.add.
 fn tree_position(vm: &mut Vm, set: JValue, value: JValue) -> Result<Result<usize, usize>, NatErr> {
-    if value.is_null_ref() { return Err(npe(vm)); }
+    if value.is_null_ref() {
+        return Err(npe(vm));
+    }
     require_payload!(vm, set => Native::Set(items));
     let (mut low, mut high) = (0, items.len());
     while low < high {
         let middle = (low + high) / 2;
         require_payload!(vm, set => Native::Set(items));
-        let Some(&current) = items.get(middle) else { return Err(iae(vm, "set changed during comparison")); };
+        let Some(&current) = items.get(middle) else {
+            return Err(iae(vm, "set changed during comparison"));
+        };
         match java_cmp(vm, current, value)? {
             std::cmp::Ordering::Less => low = middle + 1,
             std::cmp::Ordering::Greater => high = middle,
@@ -44,10 +48,14 @@ fn tree_position(vm: &mut Vm, set: JValue, value: JValue) -> Result<Result<usize
 
 pub(crate) fn set_contains(vm: &mut Vm, args: &[JValue]) -> R {
     if is_tree(vm, args[0]) {
-        return Ok(JValue::Int(i32::from(tree_position(vm, args[0], args[1])?.is_ok())));
+        return Ok(JValue::Int(i32::from(
+            tree_position(vm, args[0], args[1])?.is_ok(),
+        )));
     }
     require_payload!(vm, args[0] => Native::Set(items));
-    Ok(JValue::Int(i32::from(find_equal(vm, items.clone(), args[1], false)?.is_some())))
+    Ok(JValue::Int(i32::from(
+        find_equal(vm, items.clone(), args[1], false)?.is_some(),
+    )))
 }
 
 pub(crate) fn set_add(vm: &mut Vm, args: &[JValue]) -> R {
@@ -56,15 +64,21 @@ pub(crate) fn set_add(vm: &mut Vm, args: &[JValue]) -> R {
         return super::enumset::insert(vm, args);
     }
     if is_tree(vm, args[0]) {
-        let Err(index) = tree_position(vm, args[0], v)? else { return Ok(JValue::Int(0)); };
+        let Err(index) = tree_position(vm, args[0], v)? else {
+            return Ok(JValue::Int(0));
+        };
         require_payload!(mut vm, args[0] => Native::Set(items));
-        if index > items.len() { return Err(iae(vm, "set changed during comparison")); }
+        if index > items.len() {
+            return Err(iae(vm, "set changed during comparison"));
+        }
         items.insert(index, v);
         return Ok(JValue::Int(1));
     }
     require_payload!(vm, args[0] => Native::Set(items));
     let items = items.clone();
-    if already_present(vm, &items, v)? { return Ok(JValue::Int(0)); }
+    if already_present(vm, &items, v)? {
+        return Ok(JValue::Int(0));
+    }
     require_payload!(mut vm, args[0] => Native::Set(dst));
     dst.push(v);
     Ok(JValue::Int(1))
@@ -126,7 +140,9 @@ pub(super) fn extend_set(vm: &mut Vm, set: JValue, extra: Vec<JValue>) -> R {
     vm.retain_native_values(&out);
     let original = out.len();
     for value in extra {
-        if !already_present(vm, &out, value)? { out.push(value); }
+        if !already_present(vm, &out, value)? {
+            out.push(value);
+        }
     }
     require_payload!(mut vm, set => Native::Set(dst));
     let changed = out.len() != original;
@@ -151,7 +167,9 @@ fn snapshot_iterator(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn set_contains_all(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[1].is_null_ref() { return Err(npe(vm)); }
+    if args[1].is_null_ref() {
+        return Err(npe(vm));
+    }
     let items = coll_elems(vm, args[1])?;
     vm.retain_native_values(&items);
     for item in items {
