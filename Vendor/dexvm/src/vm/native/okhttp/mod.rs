@@ -9,10 +9,10 @@ pub(crate) const HTTP_URL: &str = "Lokhttp3/HttpUrl;";
 
 use log::{debug, warn};
 
+use super::http_cookie::{self as cookie, http_url_parts};
+use super::java::{form_decode, form_encode};
 use super::*;
 use crate::vm::object::{OkHttpConfig, ResponseContent};
-use super::java::{form_decode, form_encode};
-use super::http_cookie::{self as cookie, http_url_parts};
 
 mod multipart;
 mod websocket;
@@ -80,10 +80,16 @@ pub(crate) fn request_builder_method(vm: &mut Vm, args: &[JValue]) -> R {
     set_request_method(vm, args[0], name.to_uppercase(), content)
 }
 
-enum HeaderEdit { Append, Replace, Remove }
+enum HeaderEdit {
+    Append,
+    Replace,
+    Remove,
+}
 
 fn edit_headers(
-    vm: &mut Vm, args: &[JValue], edit: HeaderEdit,
+    vm: &mut Vm,
+    args: &[JValue],
+    edit: HeaderEdit,
     select: impl FnOnce(&mut Native) -> Option<&mut Vec<(String, String)>>,
 ) -> R {
     let name = jstr(vm, args[1])?;
@@ -102,20 +108,31 @@ fn edit_headers(
 }
 
 fn request_fields(native: &mut Native) -> Option<&mut Vec<(String, String)>> {
-    match native { Native::RequestBuilder { headers, .. } => Some(headers), _ => None }
+    match native {
+        Native::RequestBuilder { headers, .. } => Some(headers),
+        _ => None,
+    }
 }
 
 fn response_fields(native: &mut Native) -> Option<&mut Vec<(String, String)>> {
-    match native { Native::ResponseBuilder { headers, .. } => Some(headers), _ => None }
+    match native {
+        Native::ResponseBuilder { headers, .. } => Some(headers),
+        _ => None,
+    }
 }
 
 fn header_fields(native: &mut Native) -> Option<&mut Vec<(String, String)>> {
-    match native { Native::Headers(headers) => Some(headers), _ => None }
+    match native {
+        Native::Headers(headers) => Some(headers),
+        _ => None,
+    }
 }
 
 // OkHttp returns the last matching value, not the first.
 fn last_header(headers: &[(String, String)], name: &str) -> Option<String> {
-    http::header_values(headers, name).next_back().map(str::to_owned)
+    http::header_values(headers, name)
+        .next_back()
+        .map(str::to_owned)
 }
 
 pub(crate) fn request_builder_header(vm: &mut Vm, args: &[JValue]) -> R {
@@ -207,27 +224,6 @@ pub(crate) fn headers_builder_init(vm: &mut Vm, _args: &[JValue]) -> R {
 }
 
 pub(crate) fn headers_builder_add(vm: &mut Vm, args: &[JValue]) -> R {
-    if std::env::var("DEXVM_TRACE").is_ok() {
-        eprintln!(
-            "DEXVM_TRACE headers_builder_add args={:?}",
-            args.iter()
-                .map(|v| match v {
-                    JValue::Obj(o) => vm
-                        .arena
-                        .objects
-                        .get(*o as usize)
-                        .map(|obj| if obj.native.is_some() {
-                            "obj(payload)".into()
-                        } else {
-                            "obj(no payload)".into()
-                        })
-                        .unwrap_or_else(|| "obj(gone)".into()),
-                    JValue::Null => "null".into(),
-                    other => format!("{other:?}"),
-                })
-                .collect::<Vec<_>>()
-        );
-    }
     edit_headers(vm, args, HeaderEdit::Append, header_fields)
 }
 
@@ -266,11 +262,16 @@ pub(crate) fn headers_get(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn matching_values(headers: &[(String, String)], name: &str) -> Vec<String> {
-    http::header_values(headers, name).map(str::to_owned).collect()
+    http::header_values(headers, name)
+        .map(str::to_owned)
+        .collect()
 }
 
 fn string_list(vm: &mut Vm, values: Vec<String>) -> R {
-    let items = values.into_iter().map(|value| vm.alloc_owned_string(value)).collect();
+    let items = values
+        .into_iter()
+        .map(|value| vm.alloc_owned_string(value))
+        .collect();
     list_alloc(vm, items)
 }
 
@@ -301,11 +302,14 @@ pub(crate) fn cookie_companion_parse(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn cookie_parse_all(vm: &mut Vm, args: &[JValue]) -> R {
-    let [.., url, headers] = args else { return Err(npe(vm)); };
+    let [.., url, headers] = args else {
+        return Err(npe(vm));
+    };
     require_payload!(vm, *url => Native::HttpUrl(url));
     require_payload!(vm, *headers => Native::Headers(headers));
     let now = now_millis();
-    let parsed: Vec<_> = headers.iter()
+    let parsed: Vec<_> = headers
+        .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
         .filter_map(|(_, header)| cookie::parse(url, header, now))
         .collect();
@@ -318,7 +322,11 @@ fn cookie_parse_all(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn cookie_domain(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::Cookie { scope: Some(scope), .. });
-    let domain = scope.declared_domain.as_ref().unwrap_or(&scope.host).clone();
+    let domain = scope
+        .declared_domain
+        .as_ref()
+        .unwrap_or(&scope.host)
+        .clone();
     Ok(vm.alloc_string(&domain))
 }
 
@@ -353,21 +361,31 @@ pub(crate) fn response_is_successful(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) fn response_header(vm: &mut Vm, args: &[JValue]) -> R {
     let fallback = args.get(2).copied().unwrap_or(JValue::Null);
-    let Some(name) = peek_str(vm, args[1]) else { return Ok(fallback) };
-    let Some(Native::Response { headers, .. }) = payload(vm, args[0]) else { return Ok(fallback) };
+    let Some(name) = peek_str(vm, args[1]) else {
+        return Ok(fallback);
+    };
+    let Some(Native::Response { headers, .. }) = payload(vm, args[0]) else {
+        return Ok(fallback);
+    };
     Ok(last_header(headers, name).map_or(fallback, |value| vm.alloc_owned_string(value)))
 }
 
 pub(crate) fn response_body(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::Response { body, .. });
-    let body = body.clone().unwrap_or_else(|| ResponseContent::from(Vec::new()));
+    let body = body
+        .clone()
+        .unwrap_or_else(|| ResponseContent::from(Vec::new()));
     alloc(vm, "Lokhttp3/ResponseBody;", Native::RespBody(body))
 }
 
 pub(crate) fn response_body_bytes_stream(vm: &mut Vm, args: &[JValue]) -> R {
     if let Some(Native::RespBody(body)) = payload(vm, args[0]) {
         if let Some(bytes) = body.take_prefix() {
-            return alloc(vm, "Ljava/io/InputStream;", Native::InterruptedStream { bytes, pos: 0 });
+            return alloc(
+                vm,
+                "Ljava/io/InputStream;",
+                Native::InterruptedStream { bytes, pos: 0 },
+            );
         }
     }
     let bytes = resp_body_bytes(vm, args[0])?;
@@ -376,7 +394,9 @@ pub(crate) fn response_body_bytes_stream(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) fn response_body_bytes_arr(vm: &mut Vm, args: &[JValue]) -> R {
     let bytes = match payload(vm, args[0]) {
-        Some(Native::RespBody(body)) => body.take_bytes().ok_or_else(|| ioe(vm, "closed response body"))?,
+        Some(Native::RespBody(body)) => body
+            .take_bytes()
+            .ok_or_else(|| ioe(vm, "closed response body"))?,
         _ => resp_body_bytes(vm, args[0])?,
     };
     alloc_arr(vm, "B", bytes.len(), move || {
@@ -400,7 +420,12 @@ pub(crate) fn response_request(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) fn response_close(vm: &mut Vm, args: &[JValue]) -> R {
     match args.first().and_then(|&arg| payload(vm, arg)) {
-        Some(Native::Response { body: Some(body), .. } | Native::RespBody(body)) => {
+        Some(
+            Native::Response {
+                body: Some(body), ..
+            }
+            | Native::RespBody(body),
+        ) => {
             body.take_bytes();
         }
         _ => {}
@@ -414,7 +439,11 @@ pub(crate) fn response_body_len(vm: &mut Vm, args: &[JValue]) -> R {
         Some(Native::Str(s)) => s.len(),
         _ => return Err(npe(vm)),
     };
-    Ok(JValue::Long(if len == usize::MAX { -1 } else { len as i64 }))
+    Ok(JValue::Long(if len == usize::MAX {
+        -1
+    } else {
+        len as i64
+    }))
 }
 
 pub(crate) fn response_body_string(vm: &mut Vm, args: &[JValue]) -> R {
@@ -456,14 +485,25 @@ pub(crate) fn http_url_scheme(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn protocol_string(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::Enum { ordinal, .. });
-    let names = ["http/1.0", "http/1.1", "spdy/3.1", "h2", "h2_prior_knowledge", "quic"];
-    let Some(name) = names.get(*ordinal as usize) else { return Err(iae(vm, "invalid protocol")); };
+    let names = [
+        "http/1.0",
+        "http/1.1",
+        "spdy/3.1",
+        "h2",
+        "h2_prior_knowledge",
+        "quic",
+    ];
+    let Some(name) = names.get(*ordinal as usize) else {
+        return Err(iae(vm, "invalid protocol"));
+    };
     Ok(vm.alloc_string(name))
 }
 
 fn url_userinfo(vm: &mut Vm, receiver: JValue, password: bool) -> R {
     require_payload!(vm, receiver => Native::HttpUrl(url));
-    let authority = url.split_once("://").map_or("", |(_, s)| s.split(['/', '?', '#']).next().unwrap_or(""));
+    let authority = url
+        .split_once("://")
+        .map_or("", |(_, s)| s.split(['/', '?', '#']).next().unwrap_or(""));
     let info = authority.rsplit_once('@').map_or("", |(s, _)| s);
     let (user, pass) = info.split_once(':').unwrap_or((info, ""));
     // Plus is literal in userinfo, unlike form-encoded query parameters.
@@ -473,12 +513,20 @@ fn url_userinfo(vm: &mut Vm, receiver: JValue, password: bool) -> R {
 
 fn url_query_at(vm: &mut Vm, args: &[JValue], value: bool) -> R {
     require_payload!(vm, args[0] => Native::HttpUrl(url));
-    let query = url.split('#').next().and_then(|s| s.split_once('?')).map(|(_, q)| q);
+    let query = url
+        .split('#')
+        .next()
+        .and_then(|s| s.split_once('?'))
+        .map(|(_, q)| q);
     if args.len() == 1 {
-        return Ok(JValue::Int(query.map_or(0, |q| q.split('&').count() as i32)));
+        return Ok(JValue::Int(
+            query.map_or(0, |q| q.split('&').count() as i32),
+        ));
     }
     let i = args[1].as_int();
-    let Some(field) = query.and_then(|s| s.split('&').nth(i as usize)) else { return Err(ioobe(vm, i)); };
+    let Some(field) = query.and_then(|s| s.split('&').nth(i as usize)) else {
+        return Err(ioobe(vm, i));
+    };
     let raw = match (field.split_once('='), value) {
         (Some((_, v)), true) => v,
         (Some((k, _)), false) => k,
@@ -597,11 +645,17 @@ pub(crate) fn okhttp_client_new_builder(vm: &mut Vm, args: &[JValue]) -> R {
         Some(Native::OkHttpClient(config)) => config.clone(),
         _ => OkHttpConfig::default(),
     };
-    alloc(vm, "Lokhttp3/OkHttpClient$Builder;", Native::OkHttpBuilder(config))
+    alloc(
+        vm,
+        "Lokhttp3/OkHttpClient$Builder;",
+        Native::OkHttpBuilder(config),
+    )
 }
 
 fn okhttp_client_init(vm: &mut Vm, args: &[JValue]) -> R {
-    let JValue::Obj(id) = args[0] else { return Err(npe(vm)); };
+    let JValue::Obj(id) = args[0] else {
+        return Err(npe(vm));
+    };
     vm.arena.objects[id as usize].native = Some(Native::OkHttpClient(OkHttpConfig::default()));
     Ok(JValue::Null)
 }
@@ -622,7 +676,9 @@ pub(crate) fn okhttp_builder_follow_redirects(vm: &mut Vm, args: &[JValue]) -> R
 
 fn call_proxy(vm: &Vm, call: JValue) -> JValue {
     if let Some(Native::Call { client, .. }) = payload(vm, call) {
-        if let Some(Native::OkHttpClient(config)) = payload(vm, *client) { return proxy::value(config.proxy); }
+        if let Some(Native::OkHttpClient(config)) = payload(vm, *client) {
+            return proxy::value(config.proxy);
+        }
     }
     JValue::Null
 }
@@ -648,7 +704,8 @@ pub(crate) fn interceptor_pass_through(vm: &mut Vm, args: &[JValue]) -> R {
 /// `Request.cacheControl()` — parses the request's `Cache-Control` header
 /// into a real CacheControl (max-age in seconds, -1 when absent).
 pub(crate) fn request_cache_control(vm: &mut Vm, args: &[JValue]) -> R {
-    let headers = require_payload!(vm, args[0] => Native::Request { headers, .. } => headers.clone());
+    let headers =
+        require_payload!(vm, args[0] => Native::Request { headers, .. } => headers.clone());
     let mut max_age = -1i64;
     let mut no_cache = false;
     for (k, v) in &headers {
@@ -685,7 +742,8 @@ pub(crate) fn request_cache_control(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(crate) fn cache_control_no_cache(vm: &mut Vm, args: &[JValue]) -> R {
-    let no_cache = require_payload!(vm, args[0] => Native::CacheControl { no_cache, .. } => *no_cache);
+    let no_cache =
+        require_payload!(vm, args[0] => Native::CacheControl { no_cache, .. } => *no_cache);
     Ok(JValue::Int(i32::from(no_cache)))
 }
 
@@ -736,7 +794,8 @@ pub(crate) fn cache_control_builder_max_age(vm: &mut Vm, args: &[JValue]) -> R {
 
 /// `CacheControl$Builder.build()` — materialize the parsed CacheControl.
 pub(crate) fn cache_control_builder_build(vm: &mut Vm, args: &[JValue]) -> R {
-    let max_age = require_payload!(vm, args[0] => Native::CacheControlBuilder { max_age, .. } => *max_age);
+    let max_age =
+        require_payload!(vm, args[0] => Native::CacheControlBuilder { max_age, .. } => *max_age);
     alloc(
         vm,
         "Lokhttp3/CacheControl;",
@@ -843,14 +902,20 @@ pub(crate) fn okhttp_builder_build(vm: &mut Vm, args: &[JValue]) -> R {
 // The host owns transport reuse. Keep the guest pool identity across newBuilder().
 fn pool_init(vm: &mut Vm, args: &[JValue]) -> R {
     if args.len() > 1 {
-        if args[3].is_null_ref() { return Err(npe(vm)); }
-        if args[2].as_long() <= 0 { return Err(iae(vm, "keepAliveDuration must be positive")); }
+        if args[3].is_null_ref() {
+            return Err(npe(vm));
+        }
+        if args[2].as_long() <= 0 {
+            return Err(iae(vm, "keepAliveDuration must be positive"));
+        }
     }
     Ok(JValue::Null)
 }
 
 fn builder_pool(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[1].is_null_ref() { return Err(npe(vm)); }
+    if args[1].is_null_ref() {
+        return Err(npe(vm));
+    }
     require_payload!(mut vm, args[0] => Native::OkHttpBuilder(config));
     config.connection_pool = std::num::NonZeroU32::new(args[1].as_obj() + 1);
     Ok(args[0])
@@ -858,7 +923,9 @@ fn builder_pool(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn client_pool(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::OkHttpClient(config));
-    if let Some(pool) = config.connection_pool { return Ok(JValue::Obj(pool.get() - 1)); }
+    if let Some(pool) = config.connection_pool {
+        return Ok(JValue::Obj(pool.get() - 1));
+    }
     let pool = opaque_object(vm, "Lokhttp3/ConnectionPool;")?;
     require_payload!(mut vm, args[0] => Native::OkHttpClient(config));
     config.connection_pool = std::num::NonZeroU32::new(pool.as_obj() + 1);
@@ -866,7 +933,9 @@ fn client_pool(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn okhttp_builder_dispatcher(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[1].is_null_ref() { return Err(npe(vm)); }
+    if args[1].is_null_ref() {
+        return Err(npe(vm));
+    }
     require_payload!(mut vm, args[0] => Native::OkHttpBuilder(config));
     config.dispatcher = args[1];
     Ok(args[0])
@@ -878,7 +947,9 @@ fn okhttp_client_dispatcher(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn okhttp_builder_dns(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[1].is_null_ref() { return Err(npe(vm)); }
+    if args[1].is_null_ref() {
+        return Err(npe(vm));
+    }
     require_payload!(mut vm, args[0] => Native::OkHttpBuilder(config));
     config.dns = args[1];
     Ok(args[0])
@@ -886,7 +957,9 @@ fn okhttp_builder_dns(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn okhttp_client_dns(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::OkHttpClient(config));
-    if !config.dns.is_null_ref() { return Ok(config.dns); }
+    if !config.dns.is_null_ref() {
+        return Ok(config.dns);
+    }
     let dns = opaque_object(vm, "Lokhttp3/Dns;")?;
     require_payload!(mut vm, args[0] => Native::OkHttpClient(config));
     config.dns = dns;
@@ -945,10 +1018,20 @@ fn form_builder_add(vm: &mut Vm, args: &[JValue], encoded: bool) -> R {
     };
     require_payload!(mut vm, args[0] => Native::FormBody(fields));
     let encode = |value: &str| {
-        if !encoded { return form_encode(value.as_bytes()); }
-        value.bytes().filter(|b| !matches!(b, b'\t' | b'\n' | b'\r' | 12))
-            .map(|b| if b == b'%' || b == b'+' { char::from(b).to_string() }
-                 else { form_encode(&[b]) }).collect::<String>()
+        if !encoded {
+            return form_encode(value.as_bytes());
+        }
+        value
+            .bytes()
+            .filter(|b| !matches!(b, b'\t' | b'\n' | b'\r' | 12))
+            .map(|b| {
+                if b == b'%' || b == b'+' {
+                    char::from(b).to_string()
+                } else {
+                    form_encode(&[b])
+                }
+            })
+            .collect::<String>()
     };
     fields.push((encode(&name), encode(&value)));
     Ok(args[0])
@@ -1206,19 +1289,28 @@ pub(crate) fn okhttp_http_url_builder_to_string(vm: &mut Vm, args: &[JValue]) ->
 // audit-gap natives: companions, cookies, headers, HttpUrl building, misc
 // ---------------------------------------------------------------------------
 
-
 fn normalize_dot_segments(url: &str) -> String {
     let Some((scheme, authority, path, suffix)) = http_url_parts(url) else {
         return url.to_string();
     };
-    if path.is_empty() { return url.to_string(); }
+    if path.is_empty() {
+        return url.to_string();
+    }
     let mut segments = Vec::new();
-    let mut components = path.strip_prefix('/').unwrap_or(&path).split('/').peekable();
+    let mut components = path
+        .strip_prefix('/')
+        .unwrap_or(&path)
+        .split('/')
+        .peekable();
     while let Some(segment) = components.next() {
         match segment {
             "." | ".." => {
-                if segment == ".." { segments.pop(); }
-                if components.peek().is_none() { segments.push(""); }
+                if segment == ".." {
+                    segments.pop();
+                }
+                if components.peek().is_none() {
+                    segments.push("");
+                }
             }
             part => segments.push(part),
         }
@@ -1229,12 +1321,16 @@ fn normalize_dot_segments(url: &str) -> String {
 pub(crate) fn has_uri_scheme(uri: &str) -> bool {
     uri.split_once(':').is_some_and(|(scheme, _)| {
         scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
     })
 }
 
 pub(crate) fn http_resolve(base: &str, link: &str) -> String {
-    if has_uri_scheme(link) { return normalize_dot_segments(link); }
+    if has_uri_scheme(link) {
+        return normalize_dot_segments(link);
+    }
     let Some((scheme, authority, path, suffix)) = http_url_parts(base) else {
         return link.to_string();
     };
@@ -1249,7 +1345,10 @@ pub(crate) fn http_resolve(base: &str, link: &str) -> String {
         return format!("{origin}{path}{link}");
     }
     if link.starts_with('#') {
-        return format!("{origin}{path}{}{link}", suffix.split('#').next().unwrap_or(""));
+        return format!(
+            "{origin}{path}{}{link}",
+            suffix.split('#').next().unwrap_or("")
+        );
     }
     let joined = if link.starts_with('/') {
         format!("{origin}{link}")
@@ -1274,7 +1373,10 @@ fn query_pairs(query: &str) -> Vec<(String, String)> {
 fn split_query_fragment(suffix: &str) -> (String, String) {
     let index = suffix.find('#').unwrap_or(suffix.len());
     let (query, fragment) = suffix.split_at(index);
-    (query.strip_prefix('?').unwrap_or("").to_string(), fragment.to_string())
+    (
+        query.strip_prefix('?').unwrap_or("").to_string(),
+        fragment.to_string(),
+    )
 }
 
 fn append_raw_path_segment(url: &mut String, segment: &str) {
@@ -1302,9 +1404,17 @@ fn http_url_host_opt(vm: &Vm, v: JValue) -> Option<String> {
     )
 }
 
-fn build_response_body(vm: &mut Vm, bytes: impl Into<std::rc::Rc<Vec<u8>>>, media_type: JValue) -> R {
+fn build_response_body(
+    vm: &mut Vm,
+    bytes: impl Into<std::rc::Rc<Vec<u8>>>,
+    media_type: JValue,
+) -> R {
     let media_type = media_type_of(vm, media_type);
-    alloc(vm, "Lokhttp3/ResponseBody;", Native::RespBody(ResponseContent::new(bytes.into(), media_type)))
+    alloc(
+        vm,
+        "Lokhttp3/ResponseBody;",
+        Native::RespBody(ResponseContent::new(bytes.into(), media_type)),
+    )
 }
 
 pub(crate) fn response_body_companion_create_source(vm: &mut Vm, args: &[JValue]) -> R {
@@ -1330,7 +1440,9 @@ pub(crate) fn response_body_content_type(vm: &mut Vm, args: &[JValue]) -> R {
 fn declared_charset(media_type: &str) -> Option<&str> {
     media_type.split(';').skip(1).find_map(|parameter| {
         let (key, value) = parameter.split_once('=')?;
-        key.trim().eq_ignore_ascii_case("charset").then(|| value.trim().trim_matches(['"', '\'']))
+        key.trim()
+            .eq_ignore_ascii_case("charset")
+            .then(|| value.trim().trim_matches(['"', '\'']))
     })
 }
 
@@ -1375,17 +1487,23 @@ pub(crate) fn cookie_matches(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::Cookie { scope, .. });
     require_payload!(vm, args[1] => Native::HttpUrl(url));
     Ok(JValue::Int(i32::from(
-        scope.as_deref().is_none_or(|scope| cookie::matches(scope, url)),
+        scope
+            .as_deref()
+            .is_none_or(|scope| cookie::matches(scope, url)),
     )))
 }
 
 pub(crate) fn cookie_builder_init(vm: &mut Vm, args: &[JValue]) -> R {
-    initialize_receiver!(vm, args, Native::Cookie {
-        name: String::new(),
-        value: String::new(),
-        expires_at: cookie::MAX_DATE,
-        scope: None,
-    })
+    initialize_receiver!(
+        vm,
+        args,
+        Native::Cookie {
+            name: String::new(),
+            value: String::new(),
+            expires_at: cookie::MAX_DATE,
+            scope: None,
+        }
+    )
 }
 
 fn cookie_builder_set(vm: &mut Vm, args: &[JValue], set_value: bool) -> R {
@@ -1481,10 +1599,16 @@ pub(crate) fn headers_iterator(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) fn headers_names(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::Headers(headers));
     let mut seen = std::collections::HashSet::new();
-    let names: Vec<_> = headers.iter().map(|(key, _)| key)
+    let names: Vec<_> = headers
+        .iter()
+        .map(|(key, _)| key)
         .filter(|key| seen.insert(key.to_ascii_lowercase()))
-        .cloned().collect();
-    let items = names.into_iter().map(|name| vm.alloc_owned_string(name)).collect();
+        .cloned()
+        .collect();
+    let items = names
+        .into_iter()
+        .map(|name| vm.alloc_owned_string(name))
+        .collect();
     set_alloc(vm, items)
 }
 
@@ -1735,18 +1859,26 @@ pub(crate) fn http_url_builder_remove_path_segment(vm: &mut Vm, args: &[JValue])
 }
 
 fn request_builder_patch(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[1].is_null_ref() { return Err(npe(vm)); }
+    if args[1].is_null_ref() {
+        return Err(npe(vm));
+    }
     set_request_method(vm, args[0], "PATCH".into(), Some(args[1]))
 }
 
 pub(crate) fn response_peek_body(vm: &mut Vm, args: &[JValue]) -> R {
     let limit = usize::try_from(args[1].as_long()).map_err(|_| iae(vm, "negative byte count"))?;
     let content = match payload(vm, args[0]) {
-        Some(Native::Response { body: Some(body), .. }) => {
+        Some(Native::Response {
+            body: Some(body), ..
+        }) => {
             let Some(bytes) = body.bytes() else {
                 return Err(ioe(vm, "closed response body"));
             };
-            let bytes = if bytes.len() > limit { bytes[..limit].to_vec().into() } else { bytes };
+            let bytes = if bytes.len() > limit {
+                bytes[..limit].to_vec().into()
+            } else {
+                bytes
+            };
             ResponseContent::new(bytes, body.media_type().map(str::to_owned))
         }
         Some(Native::Response { body: None, .. }) => ResponseContent::from(Vec::new()),
@@ -1839,7 +1971,10 @@ pub(crate) fn request_body_content_type(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) fn request_body_write_to(vm: &mut Vm, args: &[JValue]) -> R {
     let data = match payload(vm, args[0]) {
         Some(Native::Str(s)) => s.as_bytes().to_vec(),
-        Some(Native::RespBody(b)) => b.bytes().ok_or_else(|| ioe(vm, "closed response body"))?.to_vec(),
+        Some(Native::RespBody(b)) => b
+            .bytes()
+            .ok_or_else(|| ioe(vm, "closed response body"))?
+            .to_vec(),
         Some(Native::RequestBody { data, .. }) => data.clone(),
         _ => return Err(npe(vm)),
     };
@@ -1881,7 +2016,11 @@ pub(crate) fn cache_init(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn default_dispatcher() -> Native {
-    Native::Dispatcher { executor: JValue::Null, max_requests: 64, max_requests_per_host: 5 }
+    Native::Dispatcher {
+        executor: JValue::Null,
+        max_requests: 64,
+        max_requests_per_host: 5,
+    }
 }
 
 fn dispatcher_executor(vm: &mut Vm, args: &[JValue]) -> R {
@@ -1889,10 +2028,14 @@ fn dispatcher_executor(vm: &mut Vm, args: &[JValue]) -> R {
     if !executor.is_null_ref() {
         return Ok(*executor);
     }
-    let service = vm.invoke_static(
-        "Ljava/util/concurrent/Executors;", "newCachedThreadPool",
-        "()Ljava/util/concurrent/ExecutorService;", vec![],
-    ).map_err(nat_fatal)?;
+    let service = vm
+        .invoke_static(
+            "Ljava/util/concurrent/Executors;",
+            "newCachedThreadPool",
+            "()Ljava/util/concurrent/ExecutorService;",
+            vec![],
+        )
+        .map_err(nat_fatal)?;
     require_payload!(mut vm, args[0] => Native::Dispatcher { executor, .. });
     *executor = service;
     Ok(service)
@@ -1909,7 +2052,9 @@ pub(crate) fn dispatcher_init(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) fn dispatcher_set_max_requests(vm: &mut Vm, args: &[JValue]) -> R {
     let value = int_of(vm, args[1]);
-    if value < 1 { return Err(iae(vm, "maximum requests must be positive")); }
+    if value < 1 {
+        return Err(iae(vm, "maximum requests must be positive"));
+    }
     require_payload!(mut vm, args[0] => Native::Dispatcher { max_requests, .. });
     *max_requests = value;
     Ok(JValue::Null)
@@ -1917,7 +2062,9 @@ pub(crate) fn dispatcher_set_max_requests(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) fn dispatcher_set_max_requests_per_host(vm: &mut Vm, args: &[JValue]) -> R {
     let value = int_of(vm, args[1]);
-    if value < 1 { return Err(iae(vm, "maximum requests must be positive")); }
+    if value < 1 {
+        return Err(iae(vm, "maximum requests must be positive"));
+    }
     match payload_mut(vm, args[0]) {
         Some(Native::Dispatcher {
             max_requests_per_host,
@@ -1977,9 +2124,10 @@ pub(crate) fn request_body_companion_create_bytes_default(vm: &mut Vm, args: &[J
     } else {
         int_of(vm, args[4])
     };
-    let Some(end) = offset.checked_add(byte_count).filter(|end| {
-        offset >= 0 && byte_count >= 0 && *end as usize <= length
-    }) else {
+    let Some(end) = offset
+        .checked_add(byte_count)
+        .filter(|end| offset >= 0 && byte_count >= 0 && *end as usize <= length)
+    else {
         return Err(aioobe(vm, offset, length as i32));
     };
     data.truncate(end as usize);
@@ -2042,7 +2190,12 @@ pub(crate) fn okhttp_call_execute(vm: &mut Vm, args: &[JValue]) -> R {
         _ => Vec::new(),
     };
     if interceptors.is_empty() {
-        return host_execute(vm, request, call_follow_redirects(vm, call), call_proxy(vm, call));
+        return host_execute(
+            vm,
+            request,
+            call_follow_redirects(vm, call),
+            call_proxy(vm, call),
+        );
     }
     let chain = alloc(
         vm,
@@ -2066,10 +2219,13 @@ fn interceptor_error(vm: &mut Vm, id: u32) -> NatErr {
     let Some(class) = vm.object_class(JValue::Obj(id)) else {
         return NatErr::Throw(id);
     };
-    let passthrough = vm.ensure_class_by_desc("Ljava/io/IOException;")
+    let passthrough = vm
+        .ensure_class_by_desc("Ljava/io/IOException;")
         .and_then(|io| vm.is_assignable(class, io))
         .and_then(|io| {
-            if io { return Ok(true); }
+            if io {
+                return Ok(true);
+            }
             let cancel = vm.ensure_class_by_desc("Ljava/util/concurrent/CancellationException;")?;
             vm.is_assignable(class, cancel)
         });
@@ -2135,9 +2291,10 @@ fn host_execute(vm: &mut Vm, request: JValue, follow_redirects: bool, route: JVa
             headers.push(("Content-Type".into(), content_type.into()));
         }
     }
-    if std::env::var("DEXVM_TRACE").is_ok() {
+    if vm.trace_enabled {
         eprintln!(
-            "DEXVM_TRACE host_execute {method} {url}\n  hdrs={headers:?}\n  body_bytes={:?}",
+            "DEXVM_TRACE http request: headers={} body_bytes={:?}",
+            headers.len(),
             body_bytes.as_ref().map(Vec::len)
         );
     }
@@ -2155,35 +2312,41 @@ fn host_execute(vm: &mut Vm, request: JValue, follow_redirects: bool, route: JVa
             use_caches: None,
         },
     )?;
-    if std::env::var("DEXVM_TRACE").is_ok() {
-        let preview: String = resp
-            .body
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .take(60)
-            .map(|b| char::from(*b))
-            .collect();
+    if vm.trace_enabled {
         eprintln!(
-            "DEXVM_TRACE http {} code={} set-cookie={:?} body={}",
+            "DEXVM_TRACE http response: status={} headers={} body_bytes={:?}",
             resp.code,
-            resp.message,
-            resp.headers
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
-                .map(|(_, v)| v.clone()),
-            preview.escape_default().take(120).collect::<String>()
+            resp.headers.len(),
+            resp.body.as_ref().map(Vec::len)
         );
     }
     let media_type = resp.header("Content-Type").map(str::to_owned);
     let request = if let Some(final_request) = resp.redirect {
         let (_, method, mut headers, body) = request_parts(vm, request)?;
-        headers.retain(|(name, _)| final_request.header_names.iter().any(|key| key.eq_ignore_ascii_case(name)));
-        let body = if final_request.method == method { body } else { None };
-        alloc(vm, "Lokhttp3/Request;", Native::Request {
-            url: final_request.url, method: final_request.method, headers, body,
-        })?
-    } else { request };
+        headers.retain(|(name, _)| {
+            final_request
+                .header_names
+                .iter()
+                .any(|key| key.eq_ignore_ascii_case(name))
+        });
+        let body = if final_request.method == method {
+            body
+        } else {
+            None
+        };
+        alloc(
+            vm,
+            "Lokhttp3/Request;",
+            Native::Request {
+                url: final_request.url,
+                method: final_request.method,
+                headers,
+                body,
+            },
+        )?
+    } else {
+        request
+    };
     alloc(
         vm,
         RESPONSE,
@@ -2193,7 +2356,9 @@ fn host_execute(vm: &mut Vm, request: JValue, follow_redirects: bool, route: JVa
             headers: resp.headers,
             body: match resp.body {
                 Some(bytes) => Some(ResponseContent::new(bytes.into(), media_type)),
-                None => resp.media_prefix.map(|prefix| ResponseContent::interrupted(prefix, media_type)),
+                None => resp
+                    .media_prefix
+                    .map(|prefix| ResponseContent::interrupted(prefix, media_type)),
             },
             request,
             prior: JValue::Null,
@@ -2241,7 +2406,12 @@ pub(crate) fn chain_proceed(vm: &mut Vm, args: &[JValue]) -> R {
             .map_err(nat_fatal),
         None => {
             let call = chain_call(vm, &[args[0]])?;
-            host_execute(vm, request, call_follow_redirects(vm, call), call_proxy(vm, call))
+            host_execute(
+                vm,
+                request,
+                call_follow_redirects(vm, call),
+                call_proxy(vm, call),
+            )
         }
     }
 }
@@ -2297,21 +2467,24 @@ pub(crate) fn request_body_create_string(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn string_request_body(vm: &mut Vm, content: String, mut content_type: Option<String>) -> R {
-    let charset = content_type.as_deref().and_then(declared_charset).and_then(normalize_charset);
+    let charset = content_type
+        .as_deref()
+        .and_then(declared_charset)
+        .and_then(normalize_charset);
     if charset.is_none() {
         if let Some(media_type) = content_type.as_mut() {
             media_type.push_str("; charset=utf-8");
         }
     }
-    let data = crate::vm::native::java::encode_bytes(&content, charset.as_deref().unwrap_or("UTF-8"))
-        .into_iter().map(|byte| byte as u8).collect();
+    let data =
+        crate::vm::native::java::encode_bytes(&content, charset.as_deref().unwrap_or("UTF-8"))
+            .into_iter()
+            .map(|byte| byte as u8)
+            .collect();
     alloc(
         vm,
         "Lokhttp3/RequestBody;",
-        Native::RequestBody {
-            data,
-            content_type,
-        },
+        Native::RequestBody { data, content_type },
     )
 }
 
@@ -2765,14 +2938,28 @@ mod tests;
 fn patch_builder_preserves_body_identity_and_rejects_null() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let builder = request_builder_init(&mut vm, &[]).unwrap();
-    let body = alloc(&mut vm, "Lokhttp3/RequestBody;", Native::RequestBody {
-        data: b"{}".to_vec(), content_type: Some("application/json".into()),
-    }).unwrap();
-    let result = vm.invoke_virtual_args(builder, "patch",
-        "(Lokhttp3/RequestBody;)Lokhttp3/Request$Builder;", vec![body]).unwrap();
+    let body = alloc(
+        &mut vm,
+        "Lokhttp3/RequestBody;",
+        Native::RequestBody {
+            data: b"{}".to_vec(),
+            content_type: Some("application/json".into()),
+        },
+    )
+    .unwrap();
+    let result = vm
+        .invoke_virtual_args(
+            builder,
+            "patch",
+            "(Lokhttp3/RequestBody;)Lokhttp3/Request$Builder;",
+            vec![body],
+        )
+        .unwrap();
     assert_eq!(result, builder);
-    assert!(matches!(payload(&vm, builder), Some(Native::RequestBuilder {
+    assert!(
+        matches!(payload(&vm, builder), Some(Native::RequestBuilder {
         method, body: Some(value), ..
-    }) if method == "PATCH" && *value == body));
+    }) if method == "PATCH" && *value == body)
+    );
     assert!(request_builder_patch(&mut vm, &[builder, JValue::Null]).is_err());
 }

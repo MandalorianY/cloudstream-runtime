@@ -1,8 +1,8 @@
 //! Unit tests for the okhttp3 host shims (Request/Response/Headers/HttpUrl).
 
-use crate::vm::native::test_support::{bool_of, int_of, s, s_of};
 use super::*;
 use crate::context::Context;
+use crate::vm::native::test_support::{bool_of, int_of, s, s_of};
 
 /// Build a Request via the standard builder chain.
 fn request_of(vm: &mut Vm, url: &str, method: &str) -> JValue {
@@ -134,10 +134,19 @@ fn headers_values_preserve_matching_entries_in_order() {
         }
         let headers = headers_builder_build(vm, &[builder]).unwrap();
         let name = s(vm, "SET-COOKIE");
-        let values = inv_virt(vm, headers, "values", "(Ljava/lang/String;)Ljava/util/List;", &[name])
-            .unwrap();
+        let values = inv_virt(
+            vm,
+            headers,
+            "values",
+            "(Ljava/lang/String;)Ljava/util/List;",
+            &[name],
+        )
+        .unwrap();
         let values = coll_elems(vm, values).unwrap();
-        let values: Vec<_> = values.into_iter().map(|value| jstr(vm, value).unwrap()).collect();
+        let values: Vec<_> = values
+            .into_iter()
+            .map(|value| jstr(vm, value).unwrap())
+            .collect();
         assert_eq!(values, ["first=one", "second=two"]);
         let missing = s(vm, "Missing");
         let values = headers_values(vm, &[headers, missing]).unwrap();
@@ -163,10 +172,14 @@ fn set_cookie_exposes_session_value_expiry_and_scope() {
             "parse",
             "(Lokhttp3/HttpUrl;Ljava/lang/String;)Lokhttp3/Cookie;",
             &[url, raw_cookie],
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(s_of!(vm, cookie_name(vm, &[cookie])), "PHPSESSID");
         assert_eq!(s_of!(vm, cookie_value(vm, &[cookie])), "abc=def");
-        assert!(matches!(cookie_expires_at(vm, &[cookie]).unwrap(), JValue::Long(cookie::MAX_DATE)));
+        assert!(matches!(
+            cookie_expires_at(vm, &[cookie]).unwrap(),
+            JValue::Long(cookie::MAX_DATE)
+        ));
 
         for (target, matches) in [
             ("https://example.com/engine/ajax", true),
@@ -175,14 +188,26 @@ fn set_cookie_exposes_session_value_expiry_and_scope() {
         ] {
             let string = s(vm, target);
             let target = okhttp_http_url_parse(vm, &[JValue::Null, string]).unwrap();
-            assert_eq!(bool_of(cookie_matches(vm, &[cookie, target]).unwrap()), matches);
+            assert_eq!(
+                bool_of(cookie_matches(vm, &[cookie, target]).unwrap()),
+                matches
+            );
         }
         let expired = s(vm, "PHPSESSID=old; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
         let expired = cookie_parse_static(vm, &[url, expired]).unwrap();
-        assert!(matches!(cookie_expires_at(vm, &[expired]).unwrap(), JValue::Long(0)));
-        let expired = s(vm, "PHPSESSID=old; Max-Age=0; Expires=Sun, 01 Jan 2090 00:00:00 GMT");
+        assert!(matches!(
+            cookie_expires_at(vm, &[expired]).unwrap(),
+            JValue::Long(0)
+        ));
+        let expired = s(
+            vm,
+            "PHPSESSID=old; Max-Age=0; Expires=Sun, 01 Jan 2090 00:00:00 GMT",
+        );
         let expired = cookie_parse_static(vm, &[url, expired]).unwrap();
-        assert!(matches!(cookie_expires_at(vm, &[expired]).unwrap(), JValue::Long(i64::MIN)));
+        assert!(matches!(
+            cookie_expires_at(vm, &[expired]).unwrap(),
+            JValue::Long(i64::MIN)
+        ));
     });
 }
 
@@ -291,14 +316,14 @@ fn response_accessors() {
         assert_eq!(s_of!(vm, response_header(vm, &[resp, k])), "text/html");
         let k = s(vm, "missing");
         let def = s(vm, "fallback");
-        assert_eq!(
-            s_of!(vm, response_header(vm, &[resp, k, def])),
-            "fallback"
-        );
+        assert_eq!(s_of!(vm, response_header(vm, &[resp, k, def])), "fallback");
 
         // A peek owns its consumed state even when it shares the byte allocation.
         let peek = response_peek_body(vm, &[resp, JValue::Long(32)]).unwrap();
-        assert_eq!(s_of!(vm, response_body_string(vm, &[peek])), "<html>hi</html>");
+        assert_eq!(
+            s_of!(vm, response_body_string(vm, &[peek])),
+            "<html>hi</html>"
+        );
 
         // Builders and body handles share the underlying one-shot response.
         let builder = response_new_builder(vm, &[resp]).unwrap();
@@ -310,7 +335,10 @@ fn response_accessors() {
             "<html>hi</html>"
         );
         assert!(response_body_string(vm, &[cloned_body]).is_err());
-        assert_eq!(response_body_len(vm, &[cloned_body]).unwrap(), JValue::Long(15));
+        assert_eq!(
+            response_body_len(vm, &[cloned_body]).unwrap(),
+            JValue::Long(15)
+        );
         assert_eq!(response_request(vm, &[cloned]).unwrap(), req);
 
         // request() returns the originating request.
@@ -382,23 +410,27 @@ fn okhttp_builder_direct_constructor_preserves_defaults_and_accepts_settings() {
     let vm = ctx.vm();
     assert!(matches!(
         payload(vm, builder),
-        Some(Native::OkHttpBuilder(OkHttpConfig { follow_redirects: true, .. }))
+        Some(Native::OkHttpBuilder(OkHttpConfig {
+            follow_redirects: true,
+            ..
+        }))
     ));
     vm.invoke_virtual_args(
         builder,
         "followRedirects",
         "(Z)Lokhttp3/OkHttpClient$Builder;",
         vec![JValue::Int(0)],
-    ).unwrap();
-    let client = vm.invoke_virtual_args(
-        builder,
-        "build",
-        "()Lokhttp3/OkHttpClient;",
-        vec![],
-    ).unwrap();
+    )
+    .unwrap();
+    let client = vm
+        .invoke_virtual_args(builder, "build", "()Lokhttp3/OkHttpClient;", vec![])
+        .unwrap();
     assert!(matches!(
         payload(vm, client),
-        Some(Native::OkHttpClient(OkHttpConfig { follow_redirects: false, .. }))
+        Some(Native::OkHttpClient(OkHttpConfig {
+            follow_redirects: false,
+            ..
+        }))
     ));
 }
 
@@ -537,7 +569,10 @@ mod chain_tests {
 
     fn fake_intercept(vm: &mut Vm, args: &[JValue]) -> R {
         let chain = args[1];
-        assert!(matches!(payload(vm, chain), Some(Native::Chain { pos: 1, .. })));
+        assert!(matches!(
+            payload(vm, chain),
+            Some(Native::Chain { pos: 1, .. })
+        ));
         let req = chain_request(vm, &[chain])?;
         chain_proceed(vm, &[chain, req])
     }
@@ -547,10 +582,13 @@ mod chain_tests {
         with_vm(|vm| {
             let io = vm.err_ioe("offline");
             assert!(matches!(interceptor_error(vm, io), NatErr::Throw(id) if id == io));
-            let cancel = vm.throwable_of("Ljava/util/concurrent/CancellationException;", "cancelled");
+            let cancel =
+                vm.throwable_of("Ljava/util/concurrent/CancellationException;", "cancelled");
             assert!(matches!(interceptor_error(vm, cancel), NatErr::Throw(id) if id == cancel));
             let original = vm.throwable_of("Ljava/lang/IllegalStateException;", "extension");
-            let NatErr::Throw(id) = interceptor_error(vm, original) else { panic!() };
+            let NatErr::Throw(id) = interceptor_error(vm, original) else {
+                panic!()
+            };
             let class = vm.object_class(JValue::Obj(id)).unwrap();
             assert_eq!(vm.class_desc_str(class), "java.io.IOException");
             assert!(matches!(payload(vm, JValue::Obj(id)),
@@ -679,7 +717,11 @@ fn a_redirect_exposes_the_final_request_without_reintroducing_stripped_headers()
     with_vm(|vm| {
         let destination = "https://cdn.example/media/playlist";
         vm.http = Some(std::rc::Rc::new(move |_| {
-            let mut reply = HttpResp::ok("ok");
+            let mut reply = HttpResp::ok("private-trace-fixture-body");
+            reply.message = "private-trace-fixture-reason".into();
+            reply
+                .headers
+                .push(("Set-Cookie".into(), "private-trace-fixture-cookie".into()));
             reply.redirect = Some(RedirectRequest {
                 url: destination.into(),
                 method: "GET".into(),
@@ -687,12 +729,16 @@ fn a_redirect_exposes_the_final_request_without_reintroducing_stripped_headers()
             });
             reply
         }));
-        let request = request_of(vm, "https://video.example/start", "POST");
+        let request = request_of(
+            vm,
+            "https://video.example/start?private-trace-fixture-query",
+            "POST",
+        );
         let Some(Native::Request { headers, .. }) = payload_mut(vm, request) else {
             panic!("request");
         };
         headers.extend([
-            ("Authorization".into(), "fixture".into()),
+            ("Authorization".into(), "private-trace-fixture-auth".into()),
             ("Accept".into(), "text/plain".into()),
         ]);
         let response = host_execute(vm, request, true, JValue::Null).unwrap();
@@ -714,6 +760,28 @@ fn a_redirect_exposes_the_final_request_without_reintroducing_stripped_headers()
 }
 
 #[test]
+fn http_trace_emits_counts_without_dumping_private_content() {
+    // The subprocess isolates the opt-in environment from parallel tests and
+    // exercises the real logging path with an in-memory HTTP response.
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "a_redirect_exposes_the_final_request_without_reintroducing_stripped_headers",
+            "--nocapture",
+        ])
+        .env("DEXVM_TRACE", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed;"));
+    let trace = String::from_utf8_lossy(&output.stderr);
+    assert!(!trace.contains("private-trace-fixture"));
+    assert!(!trace.contains("video.example"));
+    assert!(!trace.contains("Authorization"));
+    assert!(trace.contains("DEXVM_TRACE http request: headers=2"));
+    assert!(trace.contains("DEXVM_TRACE http response: status=200 headers=1"));
+}
+
+#[test]
 fn form_body_escapes_values_and_overrides_a_conflicting_content_type() {
     with_vm(|vm| {
         let builder = okhttp_form_builder_init(vm, &[]).unwrap();
@@ -725,17 +793,40 @@ fn form_body_escapes_values_and_overrides_a_conflicting_content_type() {
         okhttp_form_builder_add_encoded(vm, &[builder, key, value]).unwrap();
         let form = okhttp_form_builder_build(vm, &[builder]).unwrap();
         let encoded = "q+%26=%C3%A9%2B+x%3D1&encoded=a%2Bb+c%26d";
-        assert_eq!(request_body_bytes(vm, &Some(form)).as_deref(), Some(encoded.as_bytes()));
-        assert_eq!(form_body_content_length(vm, &[form]).unwrap(), JValue::Long(encoded.len() as i64));
-        assert_eq!(s_of!(vm, form_body_name(vm, &[form, JValue::Int(0)])), "q &");
-        assert_eq!(s_of!(vm, form_body_value(vm, &[form, JValue::Int(1)])), "a+b c&d");
-        let request = alloc(vm, REQUEST, Native::Request {
-            url: "https://fixture.example/form".into(), method: "POST".into(),
-            headers: vec![("content-type".into(), "application/json".into())], body: Some(form),
-        }).unwrap();
+        assert_eq!(
+            request_body_bytes(vm, &Some(form)).as_deref(),
+            Some(encoded.as_bytes())
+        );
+        assert_eq!(
+            form_body_content_length(vm, &[form]).unwrap(),
+            JValue::Long(encoded.len() as i64)
+        );
+        assert_eq!(
+            s_of!(vm, form_body_name(vm, &[form, JValue::Int(0)])),
+            "q &"
+        );
+        assert_eq!(
+            s_of!(vm, form_body_value(vm, &[form, JValue::Int(1)])),
+            "a+b c&d"
+        );
+        let request = alloc(
+            vm,
+            REQUEST,
+            Native::Request {
+                url: "https://fixture.example/form".into(),
+                method: "POST".into(),
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: Some(form),
+            },
+        )
+        .unwrap();
         vm.http = Some(std::rc::Rc::new(move |request| {
             assert_eq!(request.body.as_deref(), Some(encoded.as_bytes()));
-            let content_types: Vec<_> = request.headers.iter().filter(|(k,_)| k.eq_ignore_ascii_case("content-type")).collect();
+            let content_types: Vec<_> = request
+                .headers
+                .iter()
+                .filter(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                .collect();
             assert_eq!(content_types.len(), 1);
             assert_eq!(content_types[0].1, "application/x-www-form-urlencoded");
             crate::vm::native::http::HttpResp::ok("ok")
@@ -748,27 +839,50 @@ fn form_body_escapes_values_and_overrides_a_conflicting_content_type() {
 fn string_request_bodies_choose_charset_without_changing_byte_bodies() {
     with_vm(|vm| {
         for (media, expected_type, expected_bytes) in [
-            (Some("application/json"), Some("application/json; charset=utf-8"), vec![0xc3, 0xa9]),
-            (Some("text/plain; charset=ISO-8859-1"), Some("text/plain; charset=ISO-8859-1"), vec![0xe9]),
+            (
+                Some("application/json"),
+                Some("application/json; charset=utf-8"),
+                vec![0xc3, 0xa9],
+            ),
+            (
+                Some("text/plain; charset=ISO-8859-1"),
+                Some("text/plain; charset=ISO-8859-1"),
+                vec![0xe9],
+            ),
             (None, None, vec![0xc3, 0xa9]),
         ] {
             let content = s(vm, "é");
-            let media = media.map(|media| alloc(vm, "Lokhttp3/MediaType;", Native::Str(media.into())).unwrap()).unwrap_or(JValue::Null);
+            let media = media
+                .map(|media| alloc(vm, "Lokhttp3/MediaType;", Native::Str(media.into())).unwrap())
+                .unwrap_or(JValue::Null);
             for default in [false, true] {
                 let body = if default {
-                    request_body_companion_create_string_default(vm, &[JValue::Null, content, media, JValue::Int(0)]).unwrap()
+                    request_body_companion_create_string_default(
+                        vm,
+                        &[JValue::Null, content, media, JValue::Int(0)],
+                    )
+                    .unwrap()
                 } else {
                     request_body_create_string(vm, &[JValue::Null, content, media]).unwrap()
                 };
-                let Some(Native::RequestBody { data, content_type }) = payload(vm, body) else { panic!("body"); };
+                let Some(Native::RequestBody { data, content_type }) = payload(vm, body) else {
+                    panic!("body");
+                };
                 assert_eq!(data, &expected_bytes);
                 assert_eq!(content_type.as_deref(), expected_type);
             }
         }
-        let media = alloc(vm, "Lokhttp3/MediaType;", Native::Str("application/json".into())).unwrap();
+        let media = alloc(
+            vm,
+            "Lokhttp3/MediaType;",
+            Native::Str("application/json".into()),
+        )
+        .unwrap();
         let bytes = alloc_arr(vm, "B", 1, || ArrayData::Byte(vec![0x41])).unwrap();
         let body = request_body_companion_create_bytes(vm, &[JValue::Null, bytes, media]).unwrap();
-        let Some(Native::RequestBody { data, content_type }) = payload(vm, body) else { panic!("body"); };
+        let Some(Native::RequestBody { data, content_type }) = payload(vm, body) else {
+            panic!("body");
+        };
         assert_eq!(data, &[0x41]);
         assert_eq!(content_type.as_deref(), Some("application/json"));
     });
@@ -777,21 +891,49 @@ fn string_request_bodies_choose_charset_without_changing_byte_bodies() {
 #[test]
 fn byte_request_defaults_preserve_payload_and_validate_explicit_slices() {
     with_vm(|vm| {
-        let bytes = alloc_arr(vm, "B", 3, || ArrayData::Byte(b"abc".iter().map(|&byte| byte as i8).collect())).unwrap();
+        let bytes = alloc_arr(vm, "B", 3, || {
+            ArrayData::Byte(b"abc".iter().map(|&byte| byte as i8).collect())
+        })
+        .unwrap();
         let media = alloc(vm, "Lokhttp3/MediaType;", Native::Str("text/plain".into())).unwrap();
         for (mask, offset, count, expected, content_type) in [
             (6, 0, 0, &b"abc"[..], Some("text/plain")),
             (1, 1, 2, &b"bc"[..], None),
             (2, 0, 1, &b"a"[..], Some("text/plain")),
         ] {
-            let args = [JValue::Null, bytes, media, JValue::Int(offset), JValue::Int(count), JValue::Int(mask), JValue::Null];
+            let args = [
+                JValue::Null,
+                bytes,
+                media,
+                JValue::Int(offset),
+                JValue::Int(count),
+                JValue::Int(mask),
+                JValue::Null,
+            ];
             let body = request_body_companion_create_bytes_default(vm, &args).unwrap();
-            let Some(Native::RequestBody { data, content_type: actual_type }) = payload(vm, body) else { panic!("missing body"); };
+            let Some(Native::RequestBody {
+                data,
+                content_type: actual_type,
+            }) = payload(vm, body)
+            else {
+                panic!("missing body");
+            };
             assert_eq!(data, expected);
             assert_eq!(actual_type.as_deref(), content_type);
         }
-        let invalid = [JValue::Null, bytes, media, JValue::Int(1), JValue::Int(0), JValue::Int(4), JValue::Null];
-        assert!(matches!(request_body_companion_create_bytes_default(vm, &invalid), Err(NatErr::Throw(_))));
+        let invalid = [
+            JValue::Null,
+            bytes,
+            media,
+            JValue::Int(1),
+            JValue::Int(0),
+            JValue::Int(4),
+            JValue::Null,
+        ];
+        assert!(matches!(
+            request_body_companion_create_bytes_default(vm, &invalid),
+            Err(NatErr::Throw(_))
+        ));
     });
 }
 
@@ -802,26 +944,58 @@ fn dispatcher_is_shared_by_client_copies_and_can_be_replaced_on_the_builder() {
         let client = okhttp_builder_build(vm, &[builder]).unwrap();
         let dispatcher = okhttp_client_dispatcher(vm, &[client]).unwrap();
         let signature = "()Ljava/util/concurrent/ExecutorService;";
-        let service = vm.invoke_virtual_args(dispatcher, "executorService", signature, vec![]).unwrap();
+        let service = vm
+            .invoke_virtual_args(dispatcher, "executorService", signature, vec![])
+            .unwrap();
         vm.gc(&[client.as_obj()]);
-        assert_eq!(vm.invoke_virtual_args(dispatcher, "executorService", signature, vec![]).unwrap(), service);
-        assert_eq!(vm.invoke_virtual_args(service, "isShutdown", "()Z", vec![]).unwrap(), JValue::Int(0));
-        vm.invoke_virtual_args(service, "shutdown", "()V", vec![]).unwrap();
-        assert_eq!(vm.invoke_virtual_args(service, "isTerminated", "()Z", vec![]).unwrap(), JValue::Int(1));
-        assert!(vm.invoke_virtual_args(service, "execute", "(Ljava/lang/Runnable;)V", vec![client]).is_err());
-        assert_eq!(dispatcher_max_requests(vm, &[dispatcher]).unwrap(), JValue::Int(64));
+        assert_eq!(
+            vm.invoke_virtual_args(dispatcher, "executorService", signature, vec![])
+                .unwrap(),
+            service
+        );
+        assert_eq!(
+            vm.invoke_virtual_args(service, "isShutdown", "()Z", vec![])
+                .unwrap(),
+            JValue::Int(0)
+        );
+        vm.invoke_virtual_args(service, "shutdown", "()V", vec![])
+            .unwrap();
+        assert_eq!(
+            vm.invoke_virtual_args(service, "isTerminated", "()Z", vec![])
+                .unwrap(),
+            JValue::Int(1)
+        );
+        assert!(vm
+            .invoke_virtual_args(service, "execute", "(Ljava/lang/Runnable;)V", vec![client])
+            .is_err());
+        assert_eq!(
+            dispatcher_max_requests(vm, &[dispatcher]).unwrap(),
+            JValue::Int(64)
+        );
         dispatcher_set_max_requests(vm, &[dispatcher, JValue::Int(12)]).unwrap();
         let copy_builder = okhttp_client_new_builder(vm, &[client]).unwrap();
         let copy = okhttp_builder_build(vm, &[copy_builder]).unwrap();
         assert_eq!(okhttp_client_dispatcher(vm, &[copy]).unwrap(), dispatcher);
-        assert_eq!(dispatcher_max_requests(vm, &[dispatcher]).unwrap(), JValue::Int(12));
+        assert_eq!(
+            dispatcher_max_requests(vm, &[dispatcher]).unwrap(),
+            JValue::Int(12)
+        );
         let replacement = alloc(vm, "Lokhttp3/Dispatcher;", default_dispatcher()).unwrap();
-        let other = vm.invoke_virtual_args(replacement, "executorService", signature, vec![]).unwrap();
+        let other = vm
+            .invoke_virtual_args(replacement, "executorService", signature, vec![])
+            .unwrap();
         assert_ne!(other, service);
-        assert_eq!(vm.invoke_virtual_args(other, "isShutdown", "()Z", vec![]).unwrap(), JValue::Int(0));
+        assert_eq!(
+            vm.invoke_virtual_args(other, "isShutdown", "()Z", vec![])
+                .unwrap(),
+            JValue::Int(0)
+        );
         okhttp_builder_dispatcher(vm, &[copy_builder, replacement]).unwrap();
         let replaced = okhttp_builder_build(vm, &[copy_builder]).unwrap();
-        assert_eq!(okhttp_client_dispatcher(vm, &[replaced]).unwrap(), replacement);
+        assert_eq!(
+            okhttp_client_dispatcher(vm, &[replaced]).unwrap(),
+            replacement
+        );
         assert_eq!(okhttp_client_dispatcher(vm, &[client]).unwrap(), dispatcher);
     });
 }
@@ -853,10 +1027,18 @@ fn legacy_media_first_body_preserves_content_type_and_text() {
         let companion = opaque_inst(vm, "Lokhttp3/RequestBody$Companion;");
         let media = s(vm, "application/json");
         let text = s(vm, "é");
-        let body = vm.invoke_virtual_args(companion, "create",
-            "(Lokhttp3/MediaType;Ljava/lang/String;)Lokhttp3/RequestBody;", vec![media, text]).unwrap();
-        assert!(matches!(payload(vm, body), Some(Native::RequestBody { data, content_type })
-            if data == "é".as_bytes() && content_type.as_deref() == Some("application/json; charset=utf-8")));
+        let body = vm
+            .invoke_virtual_args(
+                companion,
+                "create",
+                "(Lokhttp3/MediaType;Ljava/lang/String;)Lokhttp3/RequestBody;",
+                vec![media, text],
+            )
+            .unwrap();
+        assert!(
+            matches!(payload(vm, body), Some(Native::RequestBody { data, content_type })
+            if data == "é".as_bytes() && content_type.as_deref() == Some("application/json; charset=utf-8"))
+        );
     });
 }
 
@@ -865,16 +1047,40 @@ fn protocol_constants_and_indexed_url_fields_match_okhttp() {
     with_vm(|vm| {
         let class_desc = vm.intern("Lokhttp3/Protocol;");
         let name = vm.intern("HTTP_1_1");
-        let p = vm.static_field_get(crate::vm::FieldRef { class_desc, name, ty: class_desc }).unwrap();
-        assert_eq!(s_of!(vm, vm.invoke_virtual_args(p, "toString", "()Ljava/lang/String;", vec![])), "http/1.1");
-        let request = request_of(vm, "https://a+b:p%40ss@example.org/x?a=one+two&a=&empty#?secret", "GET");
+        let p = vm
+            .static_field_get(crate::vm::FieldRef {
+                class_desc,
+                name,
+                ty: class_desc,
+            })
+            .unwrap();
+        assert_eq!(
+            s_of!(
+                vm,
+                vm.invoke_virtual_args(p, "toString", "()Ljava/lang/String;", vec![])
+            ),
+            "http/1.1"
+        );
+        let request = request_of(
+            vm,
+            "https://a+b:p%40ss@example.org/x?a=one+two&a=&empty#?secret",
+            "GET",
+        );
         let url = request_url(vm, &[request]).unwrap();
         assert_eq!(s_of!(vm, url_userinfo(vm, url, false)), "a+b");
         assert_eq!(s_of!(vm, url_userinfo(vm, url, true)), "p@ss");
         assert_eq!(url_query_at(vm, &[url], false).unwrap(), JValue::Int(3));
-        assert_eq!(s_of!(vm, url_query_at(vm, &[url, JValue::Int(0)], true)), "one two");
-        assert_eq!(s_of!(vm, url_query_at(vm, &[url, JValue::Int(1)], true)), "");
-        assert!(url_query_at(vm, &[url, JValue::Int(2)], true).unwrap().is_null());
+        assert_eq!(
+            s_of!(vm, url_query_at(vm, &[url, JValue::Int(0)], true)),
+            "one two"
+        );
+        assert_eq!(
+            s_of!(vm, url_query_at(vm, &[url, JValue::Int(1)], true)),
+            ""
+        );
+        assert!(url_query_at(vm, &[url, JValue::Int(2)], true)
+            .unwrap()
+            .is_null());
         assert!(url_query_at(vm, &[url, JValue::Int(3)], true).is_err());
     });
 }
@@ -885,24 +1091,55 @@ fn parsed_headers_preserve_cookie_order_scope_and_defaults() {
         let raw = s(vm, "https://media.example.com/videos/file");
         let url = okhttp_http_url_parse(vm, &[JValue::Null, raw]).unwrap();
         let builder = headers_builder_init(vm, &[]).unwrap();
-        for header in ["a=1", "broken", "b=2; Domain=.example.com; Path=/custom", "c=3; Domain=other.org"] {
+        for header in [
+            "a=1",
+            "broken",
+            "b=2; Domain=.example.com; Path=/custom",
+            "c=3; Domain=other.org",
+        ] {
             let name = s(vm, "set-cookie");
             let value = s(vm, header);
             headers_builder_add(vm, &[builder, name, value]).unwrap();
         }
         let headers = headers_builder_build(vm, &[builder]).unwrap();
-        let list = vm.invoke_static("Lokhttp3/Cookie;", "parseAll",
-            "(Lokhttp3/HttpUrl;Lokhttp3/Headers;)Ljava/util/List;", vec![url, headers]).unwrap();
+        let list = vm
+            .invoke_static(
+                "Lokhttp3/Cookie;",
+                "parseAll",
+                "(Lokhttp3/HttpUrl;Lokhttp3/Headers;)Ljava/util/List;",
+                vec![url, headers],
+            )
+            .unwrap();
         let items = coll_elems(vm, list).unwrap();
         assert_eq!(items.len(), 2);
-        for (item, domain, path) in [(items[0], "media.example.com", "/videos"), (items[1], "example.com", "/custom")] {
-            assert_eq!(s_of!(vm, inv_virt(vm, item, "domain", "()Ljava/lang/String;", &[])), domain);
-            assert_eq!(s_of!(vm, inv_virt(vm, item, "path", "()Ljava/lang/String;", &[])), path);
+        for (item, domain, path) in [
+            (items[0], "media.example.com", "/videos"),
+            (items[1], "example.com", "/custom"),
+        ] {
+            assert_eq!(
+                s_of!(
+                    vm,
+                    inv_virt(vm, item, "domain", "()Ljava/lang/String;", &[])
+                ),
+                domain
+            );
+            assert_eq!(
+                s_of!(vm, inv_virt(vm, item, "path", "()Ljava/lang/String;", &[])),
+                path
+            );
         }
         for (scheme, port) in [("https", 443), ("http", 80), ("other", -1)] {
             let arg = s(vm, scheme);
-            assert_eq!(vm.invoke_static("Lokhttp3/HttpUrl;", "defaultPort",
-                "(Ljava/lang/String;)I", vec![arg]).unwrap(), JValue::Int(port));
+            assert_eq!(
+                vm.invoke_static(
+                    "Lokhttp3/HttpUrl;",
+                    "defaultPort",
+                    "(Ljava/lang/String;)I",
+                    vec![arg]
+                )
+                .unwrap(),
+                JValue::Int(port)
+            );
         }
     });
 }
@@ -910,7 +1147,12 @@ fn parsed_headers_preserve_cookie_order_scope_and_defaults() {
 #[test]
 fn explicit_connection_pool_is_retained_when_cloning_a_client() {
     with_vm(|vm| {
-        let builder = alloc(vm, "Lokhttp3/OkHttpClient$Builder;", Native::OkHttpBuilder(OkHttpConfig::default())).unwrap();
+        let builder = alloc(
+            vm,
+            "Lokhttp3/OkHttpClient$Builder;",
+            Native::OkHttpBuilder(OkHttpConfig::default()),
+        )
+        .unwrap();
         let pool = alloc(vm, "Lokhttp3/ConnectionPool;", Native::Opaque).unwrap();
         assert_eq!(builder_pool(vm, &[builder, pool]).unwrap(), builder);
         let client = okhttp_builder_build(vm, &[builder]).unwrap();
@@ -1064,7 +1306,8 @@ fn websocket_guest_callbacks_are_ordered_and_isolated() {
         }
         assert_eq!(
             requests
-                .lock().unwrap()
+                .lock()
+                .unwrap()
                 .iter()
                 .filter(|c| c["op"] == "text")
                 .count(),
@@ -1146,43 +1389,95 @@ fn proxy_routes_survive_client_copy_and_url_connection() {
         let address = alloc(vm, "Ljava/net/InetSocketAddress;", Native::Opaque).unwrap();
         let host = vm.alloc_string("proxy.example");
         let init = "(Ljava/lang/String;I)V";
-        assert!(vm.invoke_virtual_args(address, "<init>", init, vec![host, JValue::Int(-1)]).is_err());
-        vm.invoke_virtual_args(address, "<init>", init, vec![host, JValue::Int(8080)]).unwrap();
-        let inet = alloc(vm, "Ljava/net/InetAddress;", Native::Str("proxy.example".into())).unwrap();
+        assert!(vm
+            .invoke_virtual_args(address, "<init>", init, vec![host, JValue::Int(-1)])
+            .is_err());
+        vm.invoke_virtual_args(address, "<init>", init, vec![host, JValue::Int(8080)])
+            .unwrap();
+        let inet = alloc(
+            vm,
+            "Ljava/net/InetAddress;",
+            Native::Str("proxy.example".into()),
+        )
+        .unwrap();
         let other = alloc(vm, "Ljava/net/InetSocketAddress;", Native::Opaque).unwrap();
-        vm.invoke_virtual_args(other, "<init>", "(Ljava/net/InetAddress;I)V", vec![inet, JValue::Int(8080)]).unwrap();
-        let value = vm.invoke_virtual_args(other, "getHostString", "()Ljava/lang/String;", vec![]).unwrap();
+        vm.invoke_virtual_args(
+            other,
+            "<init>",
+            "(Ljava/net/InetAddress;I)V",
+            vec![inet, JValue::Int(8080)],
+        )
+        .unwrap();
+        let value = vm
+            .invoke_virtual_args(other, "getHostString", "()Ljava/lang/String;", vec![])
+            .unwrap();
         assert_eq!(jstr(vm, value).unwrap(), "proxy.example");
         let types = vm.ensure_class_by_desc("Ljava/net/Proxy$Type;").unwrap();
         let make = |vm: &mut Vm, index: usize| {
             let kind = vm.classes[types as usize].statics[index];
             let proxy = alloc(vm, "Ljava/net/Proxy;", Native::Opaque).unwrap();
-            vm.invoke_virtual_args(proxy, "<init>", "(Ljava/net/Proxy$Type;Ljava/net/SocketAddress;)V", vec![kind, if index == 2 { other } else { address }]).unwrap();
+            vm.invoke_virtual_args(
+                proxy,
+                "<init>",
+                "(Ljava/net/Proxy$Type;Ljava/net/SocketAddress;)V",
+                vec![kind, if index == 2 { other } else { address }],
+            )
+            .unwrap();
             proxy
         };
         let http = make(vm, 1);
         let socks = make(vm, 2);
         let builder = okhttp_client_new_builder(vm, &[]).unwrap();
         let signature = "(Ljava/net/Proxy;)Lokhttp3/OkHttpClient$Builder;";
-        vm.invoke_virtual_args(builder, "proxy", signature, vec![http]).unwrap();
+        vm.invoke_virtual_args(builder, "proxy", signature, vec![http])
+            .unwrap();
         let original = okhttp_builder_build(vm, &[builder]).unwrap();
         let copy = okhttp_client_new_builder(vm, &[original]).unwrap();
         let cloned = okhttp_builder_build(vm, &[copy]).unwrap();
         let direct = proxy::direct(vm);
-        vm.invoke_virtual_args(copy, "proxy", signature, vec![direct]).unwrap();
+        vm.invoke_virtual_args(copy, "proxy", signature, vec![direct])
+            .unwrap();
         let reset = okhttp_builder_build(vm, &[copy]).unwrap();
         let request = request_of(vm, "https://example.com/player", "GET");
         for client in [original, cloned, reset, original] {
             let call = okhttp_client_new_call(vm, &[client, request]).unwrap();
             okhttp_call_execute(vm, &[call]).unwrap();
         }
-        let url = alloc(vm, "Ljava/net/URL;", Native::URI("https://example.com/player".into())).unwrap();
-        let connection = vm.invoke_virtual_args(url, "openConnection", "(Ljava/net/Proxy;)Ljava/net/URLConnection;", vec![socks]).unwrap();
-        vm.invoke_virtual_args(connection, "getResponseCode", "()I", vec![]).unwrap();
+        let url = alloc(
+            vm,
+            "Ljava/net/URL;",
+            Native::URI("https://example.com/player".into()),
+        )
+        .unwrap();
+        let connection = vm
+            .invoke_virtual_args(
+                url,
+                "openConnection",
+                "(Ljava/net/Proxy;)Ljava/net/URLConnection;",
+                vec![socks],
+            )
+            .unwrap();
+        vm.invoke_virtual_args(connection, "getResponseCode", "()I", vec![])
+            .unwrap();
         let observed = captured.borrow();
-        let kinds: Vec<_> = observed.iter().map(|route| route.as_ref().map(|p| p.kind)).collect();
-        assert_eq!(kinds, [Some("http"), Some("http"), None, Some("http"), Some("socks5")]);
-        assert!(observed.iter().flatten().all(|p| p.host == "proxy.example" && p.port == 8080));
+        let kinds: Vec<_> = observed
+            .iter()
+            .map(|route| route.as_ref().map(|p| p.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                Some("http"),
+                Some("http"),
+                None,
+                Some("http"),
+                Some("socks5")
+            ]
+        );
+        assert!(observed
+            .iter()
+            .flatten()
+            .all(|p| p.host == "proxy.example" && p.port == 8080));
     });
 }
 
@@ -1193,7 +1488,10 @@ fn interrupted_media_can_only_be_opened_as_a_one_shot_stream() {
         let value = alloc(vm, "Lokhttp3/ResponseBody;", Native::RespBody(body)).unwrap();
         assert_eq!(response_body_len(vm, &[value]).unwrap(), JValue::Long(-1));
         let stream = response_body_bytes_stream(vm, &[value]).unwrap();
-        assert!(matches!(payload(vm, stream), Some(Native::InterruptedStream { .. })));
+        assert!(matches!(
+            payload(vm, stream),
+            Some(Native::InterruptedStream { .. })
+        ));
         assert!(response_body_bytes_stream(vm, &[value]).is_err());
         let body = ResponseContent::interrupted(vec![0x47], None);
         let value = alloc(vm, "Lokhttp3/ResponseBody;", Native::RespBody(body)).unwrap();
