@@ -69,8 +69,12 @@ fn layer_id(vm: &mut Vm, a: &[JValue]) -> R {
 macro_rules! widget_field {
     ($class:expr, $set:literal, $get:literal, $ty:literal, $field:literal) => {
         &[
-            ne!($class, $set, concat!("(", $ty, ")V"), true, |vm, a| store(vm, a, $field)),
-            ne!($class, $get, concat!("()", $ty), true, |vm, a| read(vm, a, $field)),
+            ne!($class, $set, concat!("(", $ty, ")V"), true, |vm, a| store(
+                vm, a, $field
+            )),
+            ne!($class, $get, concat!("()", $ty), true, |vm, a| read(
+                vm, a, $field
+            )),
         ]
     };
 }

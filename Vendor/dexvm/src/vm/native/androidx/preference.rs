@@ -47,7 +47,10 @@ fn prefs_add_preference(vm: &mut Vm, args: &[JValue]) -> R {
 fn prefs_find_index_of_value(vm: &mut Vm, args: &[JValue]) -> R {
     let target = peek_str(vm, args[1]).unwrap_or_default();
     require_payload!(vm, args[0] => Native::Preference { options, .. });
-    let index = options.entry_values.iter().position(|&v| peek_str(vm, v).unwrap_or_default() == target);
+    let index = options
+        .entry_values
+        .iter()
+        .position(|&v| peek_str(vm, v).unwrap_or_default() == target);
     Ok(JValue::Int(index.map_or(-1, |i| i as i32)))
 }
 
@@ -88,11 +91,19 @@ fn choices<const VALUES: bool>(vm: &mut Vm, args: &[JValue]) -> R {
             _ => Vec::new(),
         };
         require_payload!(mut vm, args[0] => Native::Preference { options, .. });
-        if VALUES { options.entry_values = items; } else { options.entries = items; }
+        if VALUES {
+            options.entry_values = items;
+        } else {
+            options.entries = items;
+        }
         return Ok(JValue::Null);
     }
     require_payload!(vm, args[0] => Native::Preference { options, .. });
-    let items = if VALUES { &options.entry_values } else { &options.entries };
+    let items = if VALUES {
+        &options.entry_values
+    } else {
+        &options.entries
+    };
     object_array(vm, "Ljava/lang/CharSequence;", items.clone())
 }
 
@@ -174,10 +185,17 @@ fn preference_listeners_and_metadata_do_not_replace_defaults() {
         ("setOnPreferenceChangeListener", signature, listener),
         ("setEnabled", "(Z)V", JValue::Int(0)),
     ] {
-        vm.invoke_virtual_args(pref, name, sig, vec![value]).unwrap();
+        vm.invoke_virtual_args(pref, name, sig, vec![value])
+            .unwrap();
     }
     vm.gc(&[pref.as_obj()]);
-    let Some(Native::Preference { default_value, enabled, options, .. }) = payload(&vm, pref) else {
+    let Some(Native::Preference {
+        default_value,
+        enabled,
+        options,
+        ..
+    }) = payload(&vm, pref)
+    else {
         panic!("lost preference");
     };
     assert_eq!(*default_value, initial);
@@ -186,7 +204,13 @@ fn preference_listeners_and_metadata_do_not_replace_defaults() {
     assert_eq!(options.change_listener, Some(listener));
     assert_eq!(peek_str(&vm, title), Some("title"));
     assert!(vm.arena.is_allocated(listener.as_obj()));
-    vm.invoke_virtual_args(pref, "setOnPreferenceChangeListener", signature, vec![JValue::Null]).unwrap();
+    vm.invoke_virtual_args(
+        pref,
+        "setOnPreferenceChangeListener",
+        signature,
+        vec![JValue::Null],
+    )
+    .unwrap();
     vm.gc(&[pref.as_obj()]);
     assert!(!vm.arena.is_allocated(listener.as_obj()));
 }

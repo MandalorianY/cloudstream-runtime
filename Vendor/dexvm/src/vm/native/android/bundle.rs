@@ -8,12 +8,24 @@ fn store(vm: &mut Vm, args: &[JValue], value: JValue) -> R {
 }
 
 fn put_string(vm: &mut Vm, args: &[JValue]) -> R {
-    store(vm, args, if args[2].is_null_ref() { JValue::Null } else { args[2] })
+    store(
+        vm,
+        args,
+        if args[2].is_null_ref() {
+            JValue::Null
+        } else {
+            args[2]
+        },
+    )
 }
 
 fn get_string(vm: &mut Vm, args: &[JValue]) -> R {
     let value = map_get(vm, args)?;
-    Ok(if peek_str(vm, value).is_some() { value } else { args.get(2).copied().unwrap_or(JValue::Null) })
+    Ok(if peek_str(vm, value).is_some() {
+        value
+    } else {
+        args.get(2).copied().unwrap_or(JValue::Null)
+    })
 }
 
 // Keep the primitive type tag: getInt on a Boolean must return the supplied
@@ -26,7 +38,8 @@ fn put<T: Operand>(vm: &mut Vm, args: &[JValue]) -> R {
 fn get<T: Operand + Default>(vm: &mut Vm, args: &[JValue]) -> R {
     let value = map_get(vm, args)?;
     Ok(unbox_exact(vm, T::DESC, value)
-        .or_else(|| args.get(2).copied()).unwrap_or_else(|| T::default().register()))
+        .or_else(|| args.get(2).copied())
+        .unwrap_or_else(|| T::default().register()))
 }
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
