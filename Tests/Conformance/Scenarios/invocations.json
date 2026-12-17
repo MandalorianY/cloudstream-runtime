@@ -1,10 +1,19 @@
 [
-  {"fixture":"concurrent-lookup","operation":"discover"},
-  {"fixture":"concurrent-lookup","operation":"search"},
-  {"fixture":"concurrent-lookup","operation":"details"},
-  {"fixture":"concurrent-lookup","operation":"streams"},
-  {"fixture":"custom-settings","operation":"preferences"},
-  {"fixture":"concurrent-lookup","operation":"describe","cancelled":true,"error":"cancelled"},
-  {"fixture":"concurrent-lookup","operation":"unsupported","error":"unsupportedOperation"},
-  {"fixture":"concurrent-lookup","operation":"describe"}
+  { "fixture": "concurrent-lookup", "operation": "discover" },
+  { "fixture": "concurrent-lookup", "operation": "search" },
+  { "fixture": "concurrent-lookup", "operation": "details" },
+  { "fixture": "concurrent-lookup", "operation": "streams" },
+  { "fixture": "custom-settings", "operation": "preferences" },
+  {
+    "fixture": "concurrent-lookup",
+    "operation": "describe",
+    "cancelled": true,
+    "error": "cancelled"
+  },
+  {
+    "fixture": "concurrent-lookup",
+    "operation": "unsupported",
+    "error": "unsupportedOperation"
+  },
+  { "fixture": "concurrent-lookup", "operation": "describe" }
 ]

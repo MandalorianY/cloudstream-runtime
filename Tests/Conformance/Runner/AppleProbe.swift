@@ -34,7 +34,8 @@ enum AppleProbe {
 				throw RuntimeHostError.unavailable
 			}
 
-		case "details":
+		case "details",
+		     "seasonDetails":
 			_ = try decoder.decode(RuntimeEnvelope<CS3LoadResponse<Variant>>.self, from: data)
 
 		case "search":

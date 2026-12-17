@@ -1,15 +1,31 @@
 {
   "redirects": [
-    ["HTTPS://Example.org/a?sig=1","https://example.org:443/b"],
-    ["https://[::1]/","https://[0:0:0:0:0:0:0:1]:443/"],
-    ["https://a.org/","http://a.org/"],
-    ["https://a.org/","https://a.org:8443/"],
-    ["https://a.org/","https://a.org@b.org/"],
-    ["https://a.org/","https://b.org/"]
+    ["HTTPS://Example.org/a?sig=1", "https://example.org:443/b"],
+    ["https://[::1]/", "https://[0:0:0:0:0:0:0:1]:443/"],
+    ["https://a.org/", "http://a.org/"],
+    ["https://a.org/", "https://a.org:8443/"],
+    ["https://a.org/", "https://a.org@b.org/"],
+    ["https://a.org/", "https://b.org/"]
   ],
-  "cookies": [[false,false],[true,false],[true,true],[false,true]],
-  "text": [[[255,254,65,0],"UTF-8"],[[239,187,191,65],"ISO-8859-1"],[[128],"windows-1252"],[[233],"ISO-8859-1"]],
-  "identity": [[],[["user-agent","guest"],["Cookie","explicit"]]],
+  "cookies": [
+    [false, false],
+    [true, false],
+    [true, true],
+    [false, true]
+  ],
+  "text": [
+    [[255, 254, 65, 0], "UTF-8"],
+    [[239, 187, 191, 65], "ISO-8859-1"],
+    [[128], "windows-1252"],
+    [[233], "ISO-8859-1"]
+  ],
+  "identity": [
+    [],
+    [
+      ["user-agent", "guest"],
+      ["Cookie", "explicit"]
+    ]
+  ],
   "agent": "Device",
   "cookie": "session=test"
 }

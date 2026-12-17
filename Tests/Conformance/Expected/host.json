@@ -1,12 +1,24 @@
 {
-  "package":{"fingerprint":"10749c7e29f4a52ce8e8db428980d9fdd221c61c604856d491d606a00dc92298","pluginClassName":"app.cloudstream.ConcurrentLookupFixture","providers":1},
-  "catalog":{"items":[{"normalizedRating":8.25}],"hasNext":true},
-  "episodes":[{"data":"a","variant":null,"displayNumber":1},{"data":"a","variant":"Subbed","normalizedRating":9.0,"displayNumber":1}],
-  "cookies":[true,false,false,false,false],
-  "browser":{"events":["first","second"],"sessions":0},
-  "settings":{"file":{"peer":3},"other":{"key":4}},
-  "streams":[{"lang":"A B en","url":"x","resolvedSource":"a b"}],
-  "drm":{"type":"DASH","uuid":"00000000-0000-0000-ffff-ffffffffffff"},
-  "cancellation":{"pending":0,"delivered":[]},
-  "concurrency":{"a":"first","b":"second"}
+  "package": {
+    "fingerprint": "10749c7e29f4a52ce8e8db428980d9fdd221c61c604856d491d606a00dc92298",
+    "pluginClassName": "app.cloudstream.ConcurrentLookupFixture",
+    "providers": 1
+  },
+  "catalog": { "items": [{ "normalizedRating": 8.25 }], "hasNext": true },
+  "episodes": [
+    { "data": "a", "variant": null, "displayNumber": 1 },
+    {
+      "data": "a",
+      "variant": "Subbed",
+      "normalizedRating": 9.0,
+      "displayNumber": 1
+    }
+  ],
+  "cookies": [true, false, false, false, false],
+  "browser": { "events": ["first", "second"], "sessions": 0 },
+  "settings": { "file": { "peer": 3 }, "other": { "key": 4 } },
+  "streams": [{ "lang": "A B en", "url": "x", "langTag": "en", "resolvedSource": "a b" }],
+  "drm": { "type": "DASH", "uuid": "00000000-0000-0000-ffff-ffffffffffff" },
+  "cancellation": { "pending": 0, "delivered": [] },
+  "concurrency": { "a": "first", "b": "second" }
 }
