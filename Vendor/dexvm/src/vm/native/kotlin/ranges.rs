@@ -91,7 +91,13 @@ fn coerce_in<T: Operand>(vm: &mut Vm, args: &[JValue]) -> R {
         return Err(iae(vm, "cannot coerce a value into an empty range"));
     }
     // Ordinary comparisons preserve signed zero and leave NaN untouched.
-    let result = if value < min { min } else if value > max { max } else { value };
+    let result = if value < min {
+        min
+    } else if value > max {
+        max
+    } else {
+        value
+    };
     Ok(result.register())
 }
 
@@ -160,7 +166,11 @@ pub(super) fn progression_step(vm: &mut Vm, args: &[JValue]) -> R {
 pub(super) fn progression_reversed(vm: &mut Vm, args: &[JValue]) -> R {
     let (first, last, step) = progression_bounds(vm, args[0])?;
     if step == i32::MIN {
-        return Err(guest_exception(vm, "Ljava/lang/ArithmeticException;", "step overflow"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/ArithmeticException;",
+            "step overflow",
+        ));
     }
     alloc(
         vm,
@@ -213,7 +223,11 @@ pub(super) fn rangeskt_until_long(vm: &mut Vm, args: &[JValue]) -> R {
 pub(super) fn rangeskt_random(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::IntRange(first, last));
     if first > last {
-        return Err(guest_exception(vm, "Ljava/lang/IllegalArgumentException;", "empty random range"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IllegalArgumentException;",
+            "empty random range",
+        ));
     }
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -225,13 +239,19 @@ pub(super) fn rangeskt_random(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn ordered_upper_bound<T: PartialOrd>(value: T, maximum: T) -> T {
     // Kotlin uses an ordered comparison, preserving NaN and signed zero.
-    if value > maximum { maximum } else { value }
+    if value > maximum {
+        maximum
+    } else {
+        value
+    }
 }
 
 fn coerce_in_long(vm: &mut Vm, args: &[JValue]) -> R {
     let lower = long_of(vm, args[1]);
     let upper = long_of(vm, args[2]);
-    if lower > upper { return Err(iae(vm, "empty coercion range")); }
+    if lower > upper {
+        return Err(iae(vm, "empty coercion range"));
+    }
     Ok(JValue::Long(long_of(vm, args[0]).clamp(lower, upper)))
 }
 fn coerce_in_closed_range(vm: &mut Vm, args: &[JValue]) -> R {
@@ -284,23 +304,25 @@ fn random_long_range(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 const DOUBLE_RANGE: &str = "Lkotlin/ranges/ClosedDoubleRange;";
-fn bounds(vm:&mut Vm, v:JValue) -> Result<(f64,f64),NatErr> {
-    if let Some(Native::List(values))=payload(vm,v) {
+fn bounds(vm: &mut Vm, v: JValue) -> Result<(f64, f64), NatErr> {
+    if let Some(Native::List(values)) = payload(vm, v) {
         if let [JValue::Double(start), JValue::Double(end)] = values.as_slice() {
-            return Ok((*start,*end));
+            return Ok((*start, *end));
         }
     }
-    Err(iae(vm,"invalid floating-point range"))
+    Err(iae(vm, "invalid floating-point range"))
 }
-fn contains_double(vm:&mut Vm, a:&[JValue]) -> R {
-    if a[1].is_null_ref() { return Err(npe(vm)); }
-    let (start,end)=bounds(vm,a[0])?;
-    let value=double_of(vm,a[1]);
-    Ok(JValue::Int(i32::from(start<=value && value<=end)))
+fn contains_double(vm: &mut Vm, a: &[JValue]) -> R {
+    if a[1].is_null_ref() {
+        return Err(npe(vm));
+    }
+    let (start, end) = bounds(vm, a[0])?;
+    let value = double_of(vm, a[1]);
+    Ok(JValue::Int(i32::from(start <= value && value <= end)))
 }
-fn double_endpoint(vm:&mut Vm, v:JValue, first:bool) -> R {
-    let (start,end)=bounds(vm,v)?;
-    box_value::<f64>(vm, if first {start}else{end})
+fn double_endpoint(vm: &mut Vm, v: JValue, first: bool) -> R {
+    let (start, end) = bounds(vm, v)?;
+    box_value::<f64>(vm, if first { start } else { end })
 }
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     ["Lkotlin/ranges/RangesKt;"]
@@ -397,20 +419,44 @@ fn long_random_includes_max_without_overflow() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let rng = alloc(&mut vm, "Lkotlin/random/Random$Default;", Native::Opaque).unwrap();
     for x in [i64::MIN, 0, i64::MAX] {
-        let range = alloc(&mut vm,"Lkotlin/ranges/LongRange;",Native::LongRange(x,x)).unwrap();
-        assert_eq!(random_long_range(&mut vm, &[range,rng]).unwrap(),JValue::Long(x));
+        let range = alloc(
+            &mut vm,
+            "Lkotlin/ranges/LongRange;",
+            Native::LongRange(x, x),
+        )
+        .unwrap();
+        assert_eq!(
+            random_long_range(&mut vm, &[range, rng]).unwrap(),
+            JValue::Long(x)
+        );
     }
     let empty = rangeskt_until_long(&mut vm, &[JValue::Int(0), JValue::Long(i64::MIN)]).unwrap();
-    assert!(random_long_range(&mut vm, &[empty,rng]).is_err());
+    assert!(random_long_range(&mut vm, &[empty, rng]).is_err());
 }
 
 #[test]
 fn closed_double_range_includes_endpoints_and_excludes_nan() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    let range = vm.invoke_static("Lkotlin/ranges/RangesKt;", "rangeTo",
-        "(DD)Lkotlin/ranges/ClosedFloatingPointRange;", vec![JValue::Double(-0.25), JValue::Double(1.5)]).unwrap();
-    for (number,expected) in [(-0.25,1),(1.5,1),(1.6,0),(f64::NAN,0)] {
+    let range = vm
+        .invoke_static(
+            "Lkotlin/ranges/RangesKt;",
+            "rangeTo",
+            "(DD)Lkotlin/ranges/ClosedFloatingPointRange;",
+            vec![JValue::Double(-0.25), JValue::Double(1.5)],
+        )
+        .unwrap();
+    for (number, expected) in [(-0.25, 1), (1.5, 1), (1.6, 0), (f64::NAN, 0)] {
         let value = box_value::<f64>(&mut vm, number).unwrap();
-        assert_eq!(inv_virt(&mut vm,range,"contains","(Ljava/lang/Comparable;)Z",&[value]).unwrap(),JValue::Int(expected));
+        assert_eq!(
+            inv_virt(
+                &mut vm,
+                range,
+                "contains",
+                "(Ljava/lang/Comparable;)Z",
+                &[value]
+            )
+            .unwrap(),
+            JValue::Int(expected)
+        );
     }
 }

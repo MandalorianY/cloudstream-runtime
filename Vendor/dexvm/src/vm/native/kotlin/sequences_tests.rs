@@ -310,8 +310,14 @@ fn none_checks_lazily_and_respects_constrained_sequences() {
         let list = list_alloc(&mut vm, values).unwrap();
         let iterator = list_iterator(&mut vm, &[list]).unwrap();
         let sequence = wrap(&mut vm, iterator);
-        let none = |vm: &mut Vm| vm.invoke_static("Lkotlin/sequences/SequencesKt;", "none",
-            "(Lkotlin/sequences/Sequence;)Z", vec![sequence]);
+        let none = |vm: &mut Vm| {
+            vm.invoke_static(
+                "Lkotlin/sequences/SequencesKt;",
+                "none",
+                "(Lkotlin/sequences/Sequence;)Z",
+                vec![sequence],
+            )
+        };
         assert_eq!(none(&mut vm).unwrap(), JValue::Int(i32::from(empty)));
         assert!(none(&mut vm).is_err());
         if !empty {
@@ -331,7 +337,10 @@ fn yield_all_retains_delegate_across_gc_and_resumes_once() {
         |vm, args| {
             let empty = list_alloc(vm, vec![])?;
             let unit = sequence_yield_all(vm, &[args[1], empty, args[0]])?;
-            assert_eq!(vm.class_desc_str(vm.arena.objects[unit.as_obj() as usize].class), "kotlin.Unit");
+            assert_eq!(
+                vm.class_desc_str(vm.arena.objects[unit.as_obj() as usize].class),
+                "kotlin.Unit"
+            );
             let tail = vm.alloc_string("tail");
             let list = list_alloc(vm, vec![JValue::Null, tail])?;
             inv_virt(
@@ -358,9 +367,15 @@ fn yield_all_retains_delegate_across_gc_and_resumes_once() {
     assert_eq!(generator_next(&mut vm, &[iterator]).unwrap(), JValue::Null);
     vm.gc(&[iterator.as_obj()]);
     for _ in 0..2 {
-        assert_eq!(generator_has_next(&mut vm, &[iterator]).unwrap(), JValue::Int(1));
+        assert_eq!(
+            generator_has_next(&mut vm, &[iterator]).unwrap(),
+            JValue::Int(1)
+        );
     }
     let tail = generator_next(&mut vm, &[iterator]).unwrap();
     assert_eq!(jstr(&mut vm, tail).unwrap(), "tail");
-    assert_eq!(generator_has_next(&mut vm, &[iterator]).unwrap(), JValue::Int(0));
+    assert_eq!(
+        generator_has_next(&mut vm, &[iterator]).unwrap(),
+        JValue::Int(0)
+    );
 }

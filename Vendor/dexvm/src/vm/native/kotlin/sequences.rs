@@ -2,9 +2,9 @@
 use crate::vm::native::*;
 
 use super::collections::{
-    CollectionOutput, collections_to_list_iterable as sequence_to_list,
     collections_first_or_null, collections_join_to_string_default, collections_last_or_null,
-    collections_max_or_null, setskt_to_set,
+    collections_max_or_null, collections_to_list_iterable as sequence_to_list, setskt_to_set,
+    CollectionOutput,
 };
 
 fn sequence_plus(vm: &mut Vm, args: &[JValue]) -> R {
@@ -68,13 +68,19 @@ fn sequence_iterator(vm: &mut Vm, args: &[JValue]) -> R {
         if let Some(iterator) = iterator.take() {
             return Ok(iterator);
         }
-        return Err(guest_exception(vm, "Ljava/lang/IllegalStateException;", "This sequence can be consumed only once."));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IllegalStateException;",
+            "This sequence can be consumed only once.",
+        ));
     }
     list_iterator(vm, args)
 }
 
 fn sequence_none(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[0].is_null_ref() { return Err(npe(vm)); }
+    if args[0].is_null_ref() {
+        return Err(npe(vm));
+    }
     let iterator = inv_virt(vm, args[0], "iterator", "()Ljava/util/Iterator;", &[])?;
     vm.retain_native_values(&[iterator]);
     let available = inv_virt(vm, iterator, "hasNext", "()Z", &[])?;
@@ -85,7 +91,11 @@ fn sequence_first(vm: &mut Vm, args: &[JValue]) -> R {
     let iterator = sequence_iterator(vm, args)?;
     let available = inv_virt(vm, iterator, "hasNext", "()Z", &[])?;
     if available.is_zero() {
-        return Err(guest_exception(vm, "Ljava/util/NoSuchElementException;", "Sequence is empty."));
+        return Err(guest_exception(
+            vm,
+            "Ljava/util/NoSuchElementException;",
+            "Sequence is empty.",
+        ));
     }
     inv_virt(vm, iterator, "next", "()Ljava/lang/Object;", &[])
 }
@@ -108,7 +118,11 @@ fn sequence_single_or_null(vm: &mut Vm, args: &[JValue]) -> R {
 }
 fn map_values(vm: &mut Vm, args: &[JValue], skip_nulls: bool) -> R {
     let values = coll_elems(vm, args[0])?;
-    let mut out = if skip_nulls { Vec::new() } else { Vec::with_capacity(values.len()) };
+    let mut out = if skip_nulls {
+        Vec::new()
+    } else {
+        Vec::with_capacity(values.len())
+    };
     for value in values {
         let mapped = invoke_one(vm, args[1], value)?;
         if !skip_nulls || !mapped.is_null_ref() {
@@ -252,7 +266,8 @@ fn sequence_yield_all(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn sequence_yield(vm: &mut Vm, args: &[JValue]) -> R {
-    let iterator = require_payload!(vm, args[0] => Native::GeneratorScope { iterator } => *iterator);
+    let iterator =
+        require_payload!(vm, args[0] => Native::GeneratorScope { iterator } => *iterator);
     match payload_mut(vm, iterator) {
         Some(Native::GeneratorIterator {
             continuation,
@@ -306,7 +321,13 @@ fn generator_has_next(vm: &mut Vm, args: &[JValue]) -> R {
         } else {
             None
         };
-        if let Some(Native::GeneratorIterator { delegate, next, failed, .. }) = payload_mut(vm, args[0]) {
+        if let Some(Native::GeneratorIterator {
+            delegate,
+            next,
+            failed,
+            ..
+        }) = payload_mut(vm, args[0])
+        {
             if value.is_some() {
                 *next = value;
                 *failed = false;
@@ -348,7 +369,11 @@ fn generator_has_next(vm: &mut Vm, args: &[JValue]) -> R {
 }
 fn generator_next(vm: &mut Vm, args: &[JValue]) -> R {
     if generator_has_next(vm, args)?.as_int() == 0 {
-        return Err(guest_exception(vm, "Ljava/util/NoSuchElementException;", "sequence exhausted"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/util/NoSuchElementException;",
+            "sequence exhausted",
+        ));
     }
     require_payload!(mut vm, args[0] => Native::GeneratorIterator { next, .. });
     Ok(next.take().unwrap_or(JValue::Null))
