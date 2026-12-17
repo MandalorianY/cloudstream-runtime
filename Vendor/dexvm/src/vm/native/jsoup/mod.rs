@@ -123,12 +123,18 @@ fn node_ref_of<'a>(doc: &'a Document, id: NodeId) -> NodeRef<'a> {
 // A terminal Jsoup data predicate applies to raw script/style contents,
 // not ordinary visible text. Keep the CSS prefix scoped to the caller's root.
 fn data_selector(selector: &str) -> Option<(&str, String)> {
-    let (base, argument) = selector.trim().strip_suffix(')')?.rsplit_once(":containsData(")?;
+    let (base, argument) = selector
+        .trim()
+        .strip_suffix(')')?
+        .rsplit_once(":containsData(")?;
     let argument = argument.trim();
     if argument.is_empty() || base.contains(',') || base.ends_with(char::is_whitespace) {
         return None;
     }
-    Some((if base.is_empty() { "*" } else { base }, argument.to_lowercase()))
+    Some((
+        if base.is_empty() { "*" } else { base },
+        argument.to_lowercase(),
+    ))
 }
 
 fn retain_data_matches(root: NodeRef, needle: &str, ids: &mut Vec<NodeId>) {
@@ -137,7 +143,8 @@ fn retain_data_matches(root: NodeRef, needle: &str, ids: &mut Vec<NodeId>) {
     for child in std::iter::once(root).chain(root.descendants_it()) {
         if !child.node_name().is_some_and(|tag| {
             tag.eq_ignore_ascii_case("script") || tag.eq_ignore_ascii_case("style")
-        }) || !child.text().to_lowercase().contains(needle) {
+        }) || !child.text().to_lowercase().contains(needle)
+        {
             continue;
         }
         for node in std::iter::once(child).chain(child.ancestors_it(None)) {
@@ -210,7 +217,11 @@ fn soup_text(node: NodeRef) -> String {
 }
 
 fn jsoup_element(vm: &mut Vm, doc: JsoupDocRef, id: NodeId) -> R {
-    alloc(vm, "Lorg/jsoup/nodes/Element;", Native::JsoupElement { doc, id })
+    alloc(
+        vm,
+        "Lorg/jsoup/nodes/Element;",
+        Native::JsoupElement { doc, id },
+    )
 }
 
 fn jsoup_elements(vm: &mut Vm, doc: JsoupDocRef, ids: Vec<NodeId>) -> R {
@@ -236,7 +247,9 @@ fn parse_document(vm: &mut Vm, html: JValue, uri: JValue, class: &str) -> R {
 }
 
 fn ksoup_parse(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[0].is_null_ref() { return Err(npe(vm)); }
+    if args[0].is_null_ref() {
+        return Err(npe(vm));
+    }
     let base = if args.get(3).is_some_and(|mask| mask.as_int() & 2 != 0) {
         new_str(vm, "")
     } else {
@@ -249,7 +262,11 @@ fn ksoup_first(vm: &mut Vm, args: &[JValue]) -> R {
     let selector = jsoup_first_selector_arg(vm, args)?;
     let (doc, ids) = document_matches(vm, args[0], &selector)?;
     match ids.first() {
-        Some(&id) => alloc(vm, "Lcom/fleeksoft/ksoup/nodes/Element;", Native::JsoupElement { doc, id }),
+        Some(&id) => alloc(
+            vm,
+            "Lcom/fleeksoft/ksoup/nodes/Element;",
+            Native::JsoupElement { doc, id },
+        ),
         None => Ok(JValue::Null),
     }
 }
@@ -259,8 +276,14 @@ fn ksoup_iterator(vm: &mut Vm, args: &[JValue]) -> R {
     let (doc, ids) = (doc.clone(), ids.clone());
     let mut values = Vec::with_capacity(ids.len());
     for id in ids {
-        values.push(alloc(vm, "Lcom/fleeksoft/ksoup/nodes/Element;",
-            Native::JsoupElement { doc: doc.clone(), id })?);
+        values.push(alloc(
+            vm,
+            "Lcom/fleeksoft/ksoup/nodes/Element;",
+            Native::JsoupElement {
+                doc: doc.clone(),
+                id,
+            },
+        )?);
     }
     let list = list_alloc(vm, values)?;
     list_iterator(vm, &[list])
@@ -269,7 +292,11 @@ fn ksoup_iterator(vm: &mut Vm, args: &[JValue]) -> R {
 fn ksoup_select(vm: &mut Vm, args: &[JValue]) -> R {
     let selector = jsoup_first_selector_arg(vm, args)?;
     let (doc, ids) = document_matches(vm, args[0], &selector)?;
-    alloc(vm, "Lcom/fleeksoft/ksoup/select/Elements;", Native::JsoupElements { doc, ids })
+    alloc(
+        vm,
+        "Lcom/fleeksoft/ksoup/select/Elements;",
+        Native::JsoupElements { doc, ids },
+    )
 }
 
 /// `Jsoup.parse(InputStream, charsetName, baseUri)` consumes an OkHttp body
@@ -345,7 +372,9 @@ pub(crate) fn doc_of_payload(n: &Native) -> Option<JsoupDocRef> {
 
 fn element_parts(vm: &mut Vm, value: JValue) -> Result<(JsoupDocRef, NodeId), NatErr> {
     let doc = doc_of(vm, value)?;
-    let id = payload(vm, value).and_then(element_id_of).ok_or_else(|| npe(vm))?;
+    let id = payload(vm, value)
+        .and_then(element_id_of)
+        .ok_or_else(|| npe(vm))?;
     Ok((doc, id))
 }
 
@@ -367,7 +396,11 @@ fn document_select_impl(vm: &mut Vm, args: &[JValue], selector: String) -> R {
     jsoup_elements(vm, doc, ids)
 }
 
-fn document_matches(vm: &mut Vm, value: JValue, selector: &str) -> Result<(JsoupDocRef, Vec<NodeId>), NatErr> {
+fn document_matches(
+    vm: &mut Vm,
+    value: JValue,
+    selector: &str,
+) -> Result<(JsoupDocRef, Vec<NodeId>), NatErr> {
     let doc = doc_of(vm, value)?;
     let ids = {
         let d = &*doc.document();
@@ -496,9 +529,16 @@ pub(crate) fn element_attr(vm: &mut Vm, args: &[JValue]) -> R {
         Some(n) => (true, n.to_string()),
         None => (false, name),
     };
-    let v = node.attr(&name).map(|value| if abs {
-        jsoup_abs_attr(&doc, &value)
-    } else { value.to_string() }).unwrap_or_default();
+    let v = node
+        .attr(&name)
+        .map(|value| {
+            if abs {
+                jsoup_abs_attr(&doc, &value)
+            } else {
+                value.to_string()
+            }
+        })
+        .unwrap_or_default();
     Ok(vm.alloc_string(&v))
 }
 
@@ -539,7 +579,9 @@ fn unwrap_element(vm: &mut Vm, a: &[JValue]) -> R {
         wrapper.remove_from_parent();
         children.first().map(|n| n.id)
     };
-    let Some(id) = first else { return Ok(JValue::Null) };
+    let Some(id) = first else {
+        return Ok(JValue::Null);
+    };
     let d = doc.document();
     let node = node_ref_of(&d, id);
     if node.is_text() {
@@ -623,8 +665,12 @@ fn element_sibling(vm: &mut Vm, args: &[JValue], previous: bool) -> R {
     let sibling = {
         let document = doc.document();
         let node = node_ref_of(&document, id);
-        if previous { node.prev_element_sibling() } else { node.next_element_sibling() }
-            .map(|node| node.id)
+        if previous {
+            node.prev_element_sibling()
+        } else {
+            node.next_element_sibling()
+        }
+        .map(|node| node.id)
     };
     match sibling {
         Some(id) => jsoup_element(vm, doc, id),
@@ -638,7 +684,10 @@ pub(crate) fn element_abs_url(vm: &mut Vm, args: &[JValue]) -> R {
     let id = payload0.and_then(element_id_of).ok_or_else(|| npe(vm))?;
     let d = &*doc.document();
     let node = node_ref_of(d, id);
-    let v = node.attr(&name).map(|value| jsoup_abs_attr(&doc, &value)).unwrap_or_default();
+    let v = node
+        .attr(&name)
+        .map(|value| jsoup_abs_attr(&doc, &value))
+        .unwrap_or_default();
     Ok(vm.alloc_string(&v))
 }
 
@@ -691,7 +740,17 @@ fn output_html(doc: &JsoupDocRef, node: NodeRef<'_>) -> String {
             n.node_name().is_some_and(|tag| {
                 matches!(
                     tag.as_ref(),
-                    "div" | "section" | "article" | "p" | "ul" | "ol" | "li" | "table" | "tr" | "head" | "body"
+                    "div"
+                        | "section"
+                        | "article"
+                        | "p"
+                        | "ul"
+                        | "ol"
+                        | "li"
+                        | "table"
+                        | "tr"
+                        | "head"
+                        | "body"
                 )
             })
         })
@@ -711,9 +770,10 @@ fn output_html(doc: &JsoupDocRef, node: NodeRef<'_>) -> String {
 fn inner_html(node: NodeRef<'_>) -> String {
     // Serializing children in isolation loses the raw-text parent context.
     // Script/style data is already literal; decoding entities also corrupts it.
-    if node.node_name().is_some_and(|tag| {
-        tag.eq_ignore_ascii_case("script") || tag.eq_ignore_ascii_case("style")
-    }) {
+    if node
+        .node_name()
+        .is_some_and(|tag| tag.eq_ignore_ascii_case("script") || tag.eq_ignore_ascii_case("style"))
+    {
         node.text().to_string()
     } else {
         node.inner_html().to_string()
@@ -828,7 +888,11 @@ pub(crate) fn elements_attr(vm: &mut Vm, args: &[JValue]) -> R {
     let mut value = String::new();
     for id in &ids {
         if let Some(v) = node_ref_of(d, *id).attr(&name) {
-            value = if abs { jsoup_abs_attr(&doc, &v) } else { v.to_string() };
+            value = if abs {
+                jsoup_abs_attr(&doc, &v)
+            } else {
+                v.to_string()
+            };
             break;
         }
     }
@@ -846,11 +910,18 @@ pub(crate) fn elements_each_attr(vm: &mut Vm, args: &[JValue]) -> R {
         None => (false, name),
     };
     let d = &*doc.document();
-    let items = ids.iter().filter_map(|id| node_ref_of(d, *id).attr(&name))
+    let items = ids
+        .iter()
+        .filter_map(|id| node_ref_of(d, *id).attr(&name))
         .map(|raw| {
-            let v = if abs { jsoup_abs_attr(&doc, &raw) } else { raw.to_string() };
+            let v = if abs {
+                jsoup_abs_attr(&doc, &raw)
+            } else {
+                raw.to_string()
+            };
             vm.alloc_string(&v)
-        }).collect();
+        })
+        .collect();
     list_alloc(vm, items)
 }
 
@@ -864,7 +935,11 @@ pub(crate) fn elements_select(vm: &mut Vm, args: &[JValue]) -> R {
     let mut out = Vec::new();
     if let Some((matcher, needle)) = compile_selector(&selector) {
         for id in ids {
-            out.extend(matching_nodes(node_ref_of(d, id), &matcher, needle.as_deref()));
+            out.extend(matching_nodes(
+                node_ref_of(d, id),
+                &matcher,
+                needle.as_deref(),
+            ));
         }
     }
     jsoup_elements(vm, doc, out)
@@ -969,257 +1044,108 @@ fn elements_matching(
     jsoup_elements(vm, doc, ids)
 }
 
-fn unescape_entities(s: &str, strict: bool) -> String {
-    let b = s.as_bytes();
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] != b'&' {
-            let c = s[i..].chars().next().unwrap();
-            out.push(c);
-            i += c.len_utf8();
-            continue;
-        }
-        let start = i + 1;
-        let mut j = start;
-        if j < b.len() && b[j] == b'#' {
-            j += 1;
-            while j < b.len() && b[j].is_ascii_hexdigit() {
-                j += 1;
+fn unescape_entities(mut text: &str, in_attribute: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    while let Some((literal, tail)) = text.split_once('&') {
+        out.push_str(literal);
+        if let Some((used, first, second)) = entity_reference(tail, in_attribute) {
+            out.push(first);
+            if let Some(c) = second {
+                out.push(c);
             }
+            text = &tail[used..];
         } else {
-            while j < b.len() && b[j].is_ascii_alphanumeric() {
-                j += 1;
-            }
-        }
-        let terminated = j < b.len() && b[j] == b';';
-        let name = &s[start..j];
-        let lenient = !strict && j > start;
-        let decoded = if terminated || lenient {
-            named_entity(name)
-        } else {
-            None
-        };
-        match decoded {
-            Some(repl) => {
-                out.push_str(&repl);
-                i = j + usize::from(terminated);
-            }
-            None => {
-                out.push('&');
-                i += 1;
-            }
+            out.push('&');
+            text = tail;
         }
     }
+    out.push_str(text);
     out
 }
 
-fn named_entity(name: &str) -> Option<String> {
-    if let Some(digits) = name.strip_prefix('#') {
-        let code = if let Some(hex) = digits
-            .strip_prefix('x')
-            .or_else(|| digits.strip_prefix('X'))
-        {
-            u32::from_str_radix(hex, 16)
-        } else {
-            digits.parse::<u32>()
+fn entity_reference(tail: &str, in_attribute: bool) -> Option<(usize, char, Option<char>)> {
+    let bytes = tail.as_bytes();
+    if let Some(number) = tail.strip_prefix('#') {
+        let hex = number.starts_with(['x', 'X']);
+        let digits = &number[usize::from(hex)..];
+        let n = digits
+            .bytes()
+            .take_while(|c| {
+                if hex {
+                    c.is_ascii_hexdigit()
+                } else {
+                    c.is_ascii_digit()
+                }
+            })
+            .count();
+        if n == 0 {
+            return None;
+        }
+        let value =
+            u32::from_str_radix(&digits[..n], if hex { 16 } else { 10 }).unwrap_or(u32::MAX);
+        let c = match value {
+            0x80..=0x9f => {
+                web_atoms::C1_REPLACEMENTS[(value - 0x80) as usize].unwrap_or(value as u8 as char)
+            }
+            // VM strings are UTF-8. Preserve a lone surrogate reference as text.
+            0xd800..=0xdfff => return None,
+            _ => char::from_u32(value).unwrap_or(char::REPLACEMENT_CHARACTER),
         };
-        return code.ok().and_then(char::from_u32).map(|c| c.to_string());
+        let used = 1 + usize::from(hex) + n + usize::from(digits.as_bytes().get(n) == Some(&b';'));
+        return Some((used, c, None));
     }
-    let s = match name {
-        "amp" => "&",
-        "lt" => "<",
-        "gt" => ">",
-        "quot" => "\"",
-        "apos" => "'",
-        "nbsp" => "\u{a0}",
-        "copy" => "\u{a9}",
-        "reg" => "\u{ae}",
-        "trade" => "\u{2122}",
-        "hellip" => "\u{2026}",
-        "mdash" => "\u{2014}",
-        "ndash" => "\u{2013}",
-        "lsquo" => "\u{2018}",
-        "rsquo" => "\u{2019}",
-        "ldquo" => "\u{201c}",
-        "rdquo" => "\u{201d}",
-        "sbquo" => "\u{201a}",
-        "bdquo" => "\u{201e}",
-        "laquo" => "\u{ab}",
-        "raquo" => "\u{bb}",
-        "bull" => "\u{2022}",
-        "middot" => "\u{b7}",
-        "dagger" => "\u{2020}",
-        "Dagger" => "\u{2021}",
-        "permil" => "\u{2030}",
-        "prime" => "\u{2032}",
-        "Prime" => "\u{2033}",
-        "larr" => "\u{2190}",
-        "uarr" => "\u{2191}",
-        "rarr" => "\u{2192}",
-        "darr" => "\u{2193}",
-        "harr" => "\u{2194}",
-        "prop" => "\u{221d}",
-        "infin" => "\u{221e}",
-        "sum" => "\u{2211}",
-        "prod" => "\u{220f}",
-        "radic" => "\u{221a}",
-        "le" => "\u{2264}",
-        "ge" => "\u{2265}",
-        "ne" => "\u{2260}",
-        "asymp" => "\u{2248}",
-        "equiv" => "\u{2261}",
-        "sub" => "\u{2282}",
-        "sup" => "\u{2283}",
-        "nsub" => "\u{2284}",
-        "sube" => "\u{2286}",
-        "supe" => "\u{2287}",
-        "oplus" => "\u{2295}",
-        "otimes" => "\u{2297}",
-        "cap" => "\u{2229}",
-        "cup" => "\u{222a}",
-        "in" => "\u{2208}",
-        "notin" => "\u{2209}",
-        "empty" => "\u{2205}",
-        "exists" => "\u{2203}",
-        "forall" => "\u{2200}",
-        "and" => "\u{2227}",
-        "or" => "\u{2228}",
-        "not" => "\u{ac}",
-        "plusmn" => "\u{b1}",
-        "times" => "\u{d7}",
-        "divide" => "\u{f7}",
-        "deg" => "\u{b0}",
-        "para" => "\u{b6}",
-        "sect" => "\u{a7}",
-        "micro" => "\u{b5}",
-        "cent" => "\u{a2}",
-        "pound" => "\u{a3}",
-        "euro" => "\u{20ac}",
-        "yen" => "\u{a5}",
-        "curren" => "\u{a4}",
-        "brvbar" => "\u{a6}",
-        "frac12" => "\u{bd}",
-        "frac14" => "\u{bc}",
-        "frac34" => "\u{be}",
-        "sup2" => "\u{b2}",
-        "sup3" => "\u{b3}",
-        "sup1" => "\u{b9}",
-        "shy" => "\u{ad}",
-        "auml" => "\u{e4}",
-        "ouml" => "\u{f6}",
-        "uuml" => "\u{fc}",
-        "aacute" => "\u{e1}",
-        "eacute" => "\u{e9}",
-        "iacute" => "\u{ed}",
-        "oacute" => "\u{f3}",
-        "uacute" => "\u{fa}",
-        "acirc" => "\u{e2}",
-        "ecirc" => "\u{ea}",
-        "icirc" => "\u{ee}",
-        "ocirc" => "\u{f4}",
-        "ucirc" => "\u{fb}",
-        "atilde" => "\u{e3}",
-        "otilde" => "\u{f5}",
-        "ntilde" => "\u{f1}",
-        "ccedil" => "\u{e7}",
-        "szlig" => "\u{df}",
-        "agrave" => "\u{e0}",
-        "egrave" => "\u{e8}",
-        "igrave" => "\u{ec}",
-        "ograve" => "\u{f2}",
-        "ugrave" => "\u{f9}",
-        "AElig" => "\u{c6}",
-        "Aacute" => "\u{c1}",
-        "Eacute" => "\u{c9}",
-        "Iacute" => "\u{cd}",
-        "Oacute" => "\u{d3}",
-        "Uacute" => "\u{da}",
-        "Acirc" => "\u{c2}",
-        "Ecirc" => "\u{ca}",
-        "Icirc" => "\u{ce}",
-        "Ocirc" => "\u{d4}",
-        "Ucirc" => "\u{db}",
-        "Atilde" => "\u{c3}",
-        "Otilde" => "\u{d5}",
-        "Ntilde" => "\u{d1}",
-        "Ccedil" => "\u{c7}",
-        "Aring" => "\u{c5}",
-        "aring" => "\u{e5}",
-        "Oslash" => "\u{d8}",
-        "oslash" => "\u{f8}",
-        "ETH" => "\u{d0}",
-        "eth" => "\u{f0}",
-        "THORN" => "\u{de}",
-        "thorn" => "\u{fe}",
-        "yuml" => "\u{ff}",
-        "iexcl" => "\u{a1}",
-        "iquest" => "\u{bf}",
-        "uml" => "\u{a8}",
-        "acute" => "\u{b4}",
-        "cedil" => "\u{b8}",
-        "macr" => "\u{af}",
-        "tilde" => "\u{2dc}",
-        "circ" => "\u{2c6}",
-        "zwnj" => "\u{200c}",
-        "zwj" => "\u{200d}",
-        "lrm" => "\u{200e}",
-        "rlm" => "\u{200f}",
-        "alpha" => "\u{3b1}",
-        "beta" => "\u{3b2}",
-        "gamma" => "\u{3b3}",
-        "delta" => "\u{3b4}",
-        "epsilon" => "\u{3b5}",
-        "zeta" => "\u{3b6}",
-        "eta" => "\u{3b7}",
-        "theta" => "\u{3b8}",
-        "iota" => "\u{3b9}",
-        "kappa" => "\u{3ba}",
-        "lambda" => "\u{3bb}",
-        "mu" => "\u{3bc}",
-        "nu" => "\u{3bd}",
-        "xi" => "\u{3be}",
-        "omicron" => "\u{3bf}",
-        "pi" => "\u{3c0}",
-        "rho" => "\u{3c1}",
-        "sigma" => "\u{3c3}",
-        "tau" => "\u{3c4}",
-        "upsilon" => "\u{3c5}",
-        "phi" => "\u{3c6}",
-        "chi" => "\u{3c7}",
-        "psi" => "\u{3c8}",
-        "omega" => "\u{3c9}",
-        "Alpha" => "\u{391}",
-        "Beta" => "\u{392}",
-        "Gamma" => "\u{393}",
-        "Delta" => "\u{394}",
-        "Epsilon" => "\u{395}",
-        "Zeta" => "\u{396}",
-        "Eta" => "\u{397}",
-        "Theta" => "\u{398}",
-        "Iota" => "\u{399}",
-        "Kappa" => "\u{39a}",
-        "Lambda" => "\u{39b}",
-        "Mu" => "\u{39c}",
-        "Nu" => "\u{39d}",
-        "Xi" => "\u{39e}",
-        "Omicron" => "\u{39f}",
-        "Pi" => "\u{3a0}",
-        "Rho" => "\u{3a1}",
-        "Sigma" => "\u{3a3}",
-        "Tau" => "\u{3a4}",
-        "Upsilon" => "\u{3a5}",
-        "Phi" => "\u{3a6}",
-        "Chi" => "\u{3a7}",
-        "Psi" => "\u{3a8}",
-        "Omega" => "\u{3a9}",
-        "sigmaf" => "\u{3c2}",
-        "thetasym" => "\u{3d1}",
-        "upsih" => "\u{3d2}",
-        "piv" => "\u{3d6}",
-        _ => return None,
+
+    // HTML names have at most 31 ASCII characters; legacy names without ';' at most six.
+    let head = web_atoms::NAMED_ENTITIES.get(tail.get(..2)?)?;
+    let n = 2 + bytes[2..]
+        .iter()
+        .take(29)
+        .take_while(|b| b.is_ascii_alphanumeric())
+        .count();
+    let entry = |len| {
+        web_atoms::NAMED_ENTITIES
+            .get(&tail[..len])
+            .map(|&points| (len, points))
     };
-    Some(s.to_string())
+    let full = if bytes.get(n) == Some(&b';') {
+        entry(n + 1)
+    } else {
+        None
+    };
+    let (used, (first, second)) = if let Some(full) = full {
+        full
+    } else if in_attribute {
+        if n > 6
+            || bytes
+                .get(n)
+                .is_some_and(|b| matches!(b, b'=' | b'-' | b'_'))
+        {
+            return None;
+        }
+        // A shorter match here would be followed by a letter or digit.
+        entry(n)?
+    } else {
+        let mut matched = (head.0 != 0).then_some((2, *head));
+        for len in 3..=n.min(6) {
+            // The table includes every prefix; no entry means no longer name can match.
+            let Some(candidate) = entry(len) else {
+                break;
+            };
+            let (_, (first, _)) = candidate;
+            if first != 0 {
+                matched = Some(candidate);
+            }
+        }
+        matched?
+    };
+    if first == 0 {
+        return None;
+    }
+    Some((
+        used,
+        char::from_u32(first)?,
+        char::from_u32(second).filter(|&c| c != '\0'),
+    ))
 }
 
 pub(crate) fn parser_factory(vm: &mut Vm, _args: &[JValue]) -> R {
@@ -1430,8 +1356,11 @@ pub(crate) fn elements_html(vm: &mut Vm, args: &[JValue]) -> R {
     let d = &*doc.document();
     let mut html = String::new();
     for (index, id) in ids.iter().enumerate() {
-        let part = output_html(&doc,node_ref_of(d, *id));
-        let size = html.len().saturating_add(part.len()).saturating_add(usize::from(index > 0));
+        let part = output_html(&doc, node_ref_of(d, *id));
+        let size = html
+            .len()
+            .saturating_add(part.len())
+            .saturating_add(usize::from(index > 0));
         vm.execution.check_allocation(size).map_err(nat_fatal)?;
         if index > 0 {
             html.push('\n');
@@ -1834,7 +1763,9 @@ pub(crate) fn elements_remove_first(vm: &mut Vm, args: &[JValue]) -> R {
 fn elements_append(vm: &mut Vm, args: &[JValue]) -> R {
     let (doc, ids) = elements_payload(vm, args[0])?;
     let html = jstr(vm, args[1])?;
-    vm.execution.check_allocation(ids.len().saturating_mul(html.len().saturating_add(64))).map_err(nat_fatal)?;
+    vm.execution
+        .check_allocation(ids.len().saturating_mul(html.len().saturating_add(64)))
+        .map_err(nat_fatal)?;
     if !ids.is_empty() && !html.is_empty() {
         let document = doc.mutable_document();
         for id in ids {
@@ -1948,8 +1879,8 @@ pub(crate) const JSOUP_TABLE: &[NativeEntry] = binding_table! {
     ["Lorg/jsoup/parser/Parser;"]
         static "unescapeEntities" "(Ljava/lang/String;Z)Ljava/lang/String;" => |vm, args| {
             let s = jstr(vm, args[0])?;
-            let strict = bool_of(vm, args[1]);
-            Ok(new_str(vm, &unescape_entities(&s, strict)))
+            let in_attribute = bool_of(vm, args[1]);
+            Ok(new_str(vm, &unescape_entities(&s, in_attribute)))
         };
         static "xmlParser" "()Lorg/jsoup/parser/Parser;" => parser_factory;
         static "htmlParser" "()Lorg/jsoup/parser/Parser;" => parser_factory;
@@ -2138,7 +2069,10 @@ mod ksoup_tests {
         let selector = new_str(&mut vm, "div");
         let parents = document_select(&mut vm, &[doc, selector]).unwrap();
         let child = new_str(&mut vm, "<span>child</span>");
-        assert_eq!(elements_append(&mut vm, &[parents, child]).unwrap(), parents);
+        assert_eq!(
+            elements_append(&mut vm, &[parents, child]).unwrap(),
+            parents
+        );
         let selector = new_str(&mut vm, "div > span");
         let children = document_select(&mut vm, &[doc, selector]).unwrap();
         assert_eq!(elements_size(&mut vm, &[children]).unwrap(), JValue::Int(2));
@@ -2155,11 +2089,17 @@ mod ksoup_tests {
             (JValue::Null, 2, "src", "/episode"),
             (base, 0, "abs:src", "https://fixture.example/episode"),
         ] {
-            let doc = ksoup_parse(&mut vm, &[receiver, html, uri, JValue::Int(mask), JValue::Null]).unwrap();
+            let doc = ksoup_parse(
+                &mut vm,
+                &[receiver, html, uri, JValue::Int(mask), JValue::Null],
+            )
+            .unwrap();
             let nodes = ksoup_select(&mut vm, &[doc, selector]).unwrap();
             let first = ksoup_first(&mut vm, &[doc, selector]).unwrap();
             let iterator = ksoup_iterator(&mut vm, &[nodes]).unwrap();
-            let item = vm.invoke_virtual_args(iterator, "next", "()Ljava/lang/Object;", vec![]).unwrap();
+            let item = vm
+                .invoke_virtual_args(iterator, "next", "()Ljava/lang/Object;", vec![])
+                .unwrap();
             assert_eq!(elements_size(&mut vm, &[nodes]).unwrap(), JValue::Int(1));
             for element in [first, item] {
                 let name = new_str(&mut vm, key);

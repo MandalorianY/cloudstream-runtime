@@ -87,7 +87,8 @@ impl JsoupDocRef {
                 tree.insert(Rc::new(Document::from(html.as_str()))).clone()
             }
         };
-        self.html_base.get_or_init(|| document.base_uri().map(|base| base.to_string()));
+        self.html_base
+            .get_or_init(|| document.base_uri().map(|base| base.to_string()));
         document
     }
 
@@ -129,7 +130,10 @@ mod tests {
         let last_tree = Rc::downgrade(&second.document());
         cache.evict();
         assert!(last_tree.upgrade().is_none());
-        assert_eq!(second.document().select("main").text().to_string(), "Second");
+        assert_eq!(
+            second.document().select("main").text().to_string(),
+            "Second"
+        );
         assert_eq!(alias.document().select("#edited").nodes()[0].id, node);
     }
 }

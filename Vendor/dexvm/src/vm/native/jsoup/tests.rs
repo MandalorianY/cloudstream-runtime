@@ -1,8 +1,8 @@
 //! Unit tests for the org.jsoup host shims — these are in `JSOUP_TABLE`,
 //! exercised with a real dom_query document.
 
-use crate::vm::native::test_support::{bool_of, int_of, s, s_of};
 use super::*;
+use crate::vm::native::test_support::{bool_of, int_of, s, s_of};
 
 /// A bare document value (like `Jsoup.parse(html)`, minus the Response seam).
 fn doc_of(vm: &mut Vm, html: &str, base: Option<&str>) -> JValue {
@@ -30,6 +30,53 @@ macro_rules! list_of {
             .map(|v| jstr($vm, v).unwrap())
             .collect::<Vec<String>>()
     }};
+}
+
+#[test]
+fn entity_names_match_android_jsoup_in_text_and_attributes() {
+    // org.jsoup:jsoup 1.22.1, the Android host's pinned version.
+    for (input, text, attribute) in [
+        ("&amp;&lt;&gt;&quot;", "&<>\"", "&<>\""),
+        (
+            "&exist; &exists; &acE;",
+            "∃ &exists; ∾\u{333}",
+            "∃ &exists; ∾\u{333}",
+        ),
+        ("&copy &trade &copyé", "© &trade ©é", "© &trade ©é"),
+        (
+            "&copyx &copy= &copy- &copy_",
+            "©x ©= ©- ©_",
+            "&copyx &copy= &copy- &copy_",
+        ),
+        (
+            "&notin; &notin &amp;copy;",
+            "∉ ¬in &copy;",
+            "∉ &notin &copy;",
+        ),
+        ("&CounterClockwiseContourIntegral;", "∳", "∳"),
+    ] {
+        assert_eq!(unescape_entities(input, false), text);
+        assert_eq!(unescape_entities(input, true), attribute);
+    }
+}
+
+#[test]
+fn numeric_entities_consume_only_their_digits() {
+    for mode in [false, true] {
+        assert_eq!(
+            unescape_entities("&#65abc &#x41; &#X1F600 &#0;", mode),
+            "Aabc A 😀 \0"
+        );
+        assert_eq!(
+            unescape_entities("&#128; &#129; &#x110000; &#99999999999;", mode),
+            "€ \u{81} � �"
+        );
+        // Preserve invalid syntax and lone surrogates that the UTF-8 VM cannot represent.
+        assert_eq!(
+            unescape_entities("&#-1; &#x; &#xD800;", mode),
+            "&#-1; &#x; &#xD800;"
+        );
+    }
 }
 
 #[test]
@@ -359,21 +406,40 @@ fn empty_selection() {
     });
 }
 
-
 #[test]
 fn absolute_urls_match_jsoup_for_document_and_html_bases() {
     with_vm(|vm| {
         let location = "https://example.test/catalog/item.html?x=2";
         for (head, source, expected) in [
             ("", "?v=1", "https://example.test/catalog/item.html?v=1"),
-            ("", "../video/file.m3u8", "https://example.test/video/file.m3u8"),
-            ("", "#season", "https://example.test/catalog/item.html?x=2#season"),
+            (
+                "",
+                "../video/file.m3u8",
+                "https://example.test/video/file.m3u8",
+            ),
+            (
+                "",
+                "#season",
+                "https://example.test/catalog/item.html?x=2#season",
+            ),
             ("", "//cdn.example/a", "https://cdn.example/a"),
             ("", "", location),
-            ("<base href='../assets/'>", "clip.mp4", "https://example.test/assets/clip.mp4"),
-            ("<base href='../assets/'>", "?v=1", "https://example.test/assets/?v=1"),
+            (
+                "<base href='../assets/'>",
+                "clip.mp4",
+                "https://example.test/assets/clip.mp4",
+            ),
+            (
+                "<base href='../assets/'>",
+                "?v=1",
+                "https://example.test/assets/?v=1",
+            ),
         ] {
-            let doc = doc_of(vm, &format!("{head}<iframe id='pf' src='{source}'>"), Some(location));
+            let doc = doc_of(
+                vm,
+                &format!("{head}<iframe id='pf' src='{source}'>"),
+                Some(location),
+            );
             let selector = s(vm, "iframe#pf[src]");
             let frame = element_select_first(vm, &[doc, selector]).unwrap();
             let src = s(vm, "src");
@@ -388,7 +454,11 @@ fn absolute_urls_match_jsoup_for_document_and_html_bases() {
 #[test]
 fn data_predicate_selects_raw_script_not_visible_text() {
     with_vm(|vm| {
-        let doc = doc_of(vm, "<div>marker</div><script>skip()</script><script>MARKER(42)</script>", None);
+        let doc = doc_of(
+            vm,
+            "<div>marker</div><script>skip()</script><script>MARKER(42)</script>",
+            None,
+        );
         let selector = s(vm, "script:containsData(marker)");
         let matches = document_select(vm, &[doc, selector]).unwrap();
         let first = elements_first(vm, &[matches]).unwrap();
@@ -406,7 +476,11 @@ fn data_predicate_selects_raw_script_not_visible_text() {
 fn script_html_preserves_json_with_literal_ampersands() {
     with_vm(|vm| {
         let data = r#"["a#&b&&c<>d&amp;e"]"#;
-        let doc = doc_of(vm, &format!("<script type='application/json'>{data}</script>"), None);
+        let doc = doc_of(
+            vm,
+            &format!("<script type='application/json'>{data}</script>"),
+            None,
+        );
         let selector = s(vm, "script[type=application/json]");
         let selected = document_select(vm, &[doc, selector]).unwrap();
         let script = elements_first(vm, &[selected]).unwrap();
@@ -421,7 +495,10 @@ fn elements_html_combines_inner_markup_and_keeps_normal_text_escaped() {
         let doc = doc_of(vm, "<div>x &amp; y</div><div><b>z</b></div>", None);
         let selector = s(vm, "div");
         let selected = document_select(vm, &[doc, selector]).unwrap();
-        assert_eq!(s_of!(vm, elements_html(vm, &[selected])), "x &amp; y\n<b>z</b>");
+        assert_eq!(
+            s_of!(vm, elements_html(vm, &[selected])),
+            "x &amp; y\n<b>z</b>"
+        );
     });
 }
 
