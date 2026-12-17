@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools/Compatibility"))
 import catalog_snapshot as snapshot
 import extension_report as report
+import public_ci
 from extension_audit import run
 
 PACKAGE = Path(__file__).parent / "Fixtures/concurrent-lookup.cs3"
@@ -55,6 +56,28 @@ class AuditTests(unittest.TestCase):
             rows = snapshot.snapshot(self.folder, 3, repo=repo)
         self.assertEqual([x["status"] for x in rows], ["downloaded", "failed", "failed"])
         self.assertEqual([p.stem for p in (self.folder / "packages").iterdir()], [digest])
+
+    def test_public_ci_requires_a_publisher_digest_and_rechecks_bytes(self):
+        [row] = snapshot.snapshot(self.folder, 1, package=PACKAGE)
+        with self.assertRaisesRegex(ValueError, "unverified"):
+            public_ci.verified(self.folder)
+        index = self.folder / "catalog-index.json"
+        catalog = json.loads(index.read_text())
+        catalog[row["url"]][0]["fileHash"] = "sha256-" + row["sha256"]
+        snapshot.write_json(index, catalog)
+        self.assertEqual(public_ci.verified(self.folder), {row["sha256"]})
+        (self.folder / "packages" / row["file"]).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            public_ci.verified(self.folder)
+
+    def test_public_ci_reports_counts_and_rejects_partial_scans(self):
+        expected = {self.row["sha256"]}
+        self.row["name"] = "::error::untrusted"
+        self.assertEqual(public_ci.summarize(expected, self.scan), (1, 2, 1, 0))
+        self.row.update(offline_verdict="probe_unavailable", probe_error="private")
+        self.assertEqual(public_ci.summarize(expected, self.scan), (1, 2, 0, 1))
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            public_ci.summarize(expected | {"f" * 64}, self.scan)
 
     def test_regression_and_missing_digest_are_not_passes(self):
         baseline = report.cases(self.scan)

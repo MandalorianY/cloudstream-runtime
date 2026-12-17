@@ -281,6 +281,10 @@ collection methods are shared by all packages.
 
 ### Published-package compatibility scan
 
+[Public extension compatibility](.github/workflows/public-compatibility.yml)
+runs Mondays at 04:17 UTC or manually on `main`. It checks the Eclipsia and
+Phisher catalogs independently of pull requests. See [what it measures](Tools/Compatibility/README.md#public-ci).
+
 Run `make scan REPO=https://example.org/repo.json` or
 `make diagnose PACKAGE=Tests/Fixtures/concurrent-lookup.cs3` for a dashboard,
 ranked gaps and replayable cases. See the [extension troubleshooting guide](Tools/Compatibility/README.md)

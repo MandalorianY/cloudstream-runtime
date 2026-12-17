@@ -70,3 +70,23 @@ fail as *not comparable*, not as a confirmed runtime regression. Repair mode
 also requires registration and resolution of existing direct linkage failures.
 Inspect `regressions.json`. Confirm live behavior separately with the same
 published bytes, including concurrent use and playback where supported.
+
+## Public CI
+
+The [scheduled workflow](../../.github/workflows/public-compatibility.yml)
+uses the [Eclipsia](https://codefloe.com/eclipsia/cloudstream/raw/branch/main/repo.json)
+and [Phisher](https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/repo.json)
+manifests. Each job requires a SHA-256 from the catalog for every download,
+checks supplied sizes, and probes each distinct digest once. Matching a
+publisher's digest checks consistency, not trustworthiness.
+
+Only the download stage needs access to the catalogs. The probe runs without
+network access in a disposable, unprivileged container with read-only inputs.
+Public summaries contain counts only. There are no package or report uploads.
+For local diagnostics, pass the matching manifest URL to `make scan` in an
+isolated environment. Catalog contents can change between runs.
+
+Downloads, missing hashes, incomplete scans and probe errors can fail the job.
+A completed scan can still find unsupported features: compare the ready count
+with total packages. Ready means ready for live testing, not verified playback.
+This workflow is independent of required offline checks.

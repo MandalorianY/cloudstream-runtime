@@ -1,0 +1,58 @@
+name: Public extension compatibility
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: public-compatibility-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        catalog: [eclipsia, phisher]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Build locked probe before downloading any packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev pkg-config
+          cargo +stable build --locked -p cloudstream-runtime --bin runtime-probe
+      - name: Verify published sizes and SHA-256 digests
+        env:
+          CATALOG: ${{ matrix.catalog }}
+        run: python Tools/Compatibility/public_ci.py "$RUNNER_TEMP/snapshot" --fetch "$CATALOG"
+      - name: Probe offline and report counts only
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The scanner copies its executable into its temporary directory.
+          result=$(docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --pids-limit 128 --memory 4g --cpus 2 \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g \
+            -v "$RUNNER_TEMP/snapshot:/snapshot:ro" \
+            -v "$PWD/Tools/Compatibility:/opt/runtime/Tools/Compatibility:ro" \
+            -v "$PWD/target/debug/runtime-probe:/probe:ro" \
+            python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e \
+            python -B /opt/runtime/Tools/Compatibility/public_ci.py /snapshot --probe /probe 2>/dev/null) \
+            || { echo "Offline scanner or container failed"; exit 1; }
+          [[ "$result" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]]
+          read -r packages providers ready errors <<< "$result"
+          {
+            echo "### ${{ matrix.catalog }} — offline compatibility"
+            echo "Packages: $packages · Registered providers: $providers · Ready for live tests: $ready · Probe errors: $errors"
+            echo "No live playback, network or browser access during probing."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$errors" = 0

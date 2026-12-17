@@ -86,7 +86,8 @@ make diagnose PACKAGE=Tests/Fixtures/concurrent-lookup.cs3 BASELINE=build/before
   challenge; verify that the original request resumes.
 - Keep package bytes, snapshots, private URLs and raw logs out of commits.
   Generated cases reference a local snapshot. Add an original, minimal test
-  under the owning component for CI; never make CI depend on a live site.
+  under the owning component for required CI. Keep live catalog downloads in
+  the separate scheduled/manual workflow, never in merge or release gates.
 
 ## Invariants to protect
 
