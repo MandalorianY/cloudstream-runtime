@@ -1,0 +1,20 @@
+# Review changes to CI, guest permissions and exported interfaces.
+/.github/ @MandalorianY
+/.gitleaks.toml @MandalorianY
+/Makefile @MandalorianY
+/scripts/ @MandalorianY
+/Core/ @MandalorianY
+/Contracts/ @MandalorianY
+/Bridge/ @MandalorianY
+/Hosts/ @MandalorianY
+/Vendor/ @MandalorianY
+/Adapters/Cloudstream/SDK/ @MandalorianY
+/Resources/ @MandalorianY
+/Cargo.toml @MandalorianY
+/Cargo.lock @MandalorianY
+/Adapters/Cloudstream/Cargo.toml @MandalorianY
+/Media/Subtitles/Cargo.toml @MandalorianY
+/distribution.json @MandalorianY
+/Sources/ @MandalorianY
+/Tests/Fixtures/ @MandalorianY
+/SECURITY.md @MandalorianY

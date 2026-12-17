@@ -1,0 +1,38 @@
+name: Runtime bug
+description: Report a reproducible failure in the VM, adapter, bridge or host
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "For security issues, follow SECURITY.md privately. Do not upload packages, tokens, cookies, signed URLs or unredacted logs."
+  - type: input
+    id: revision
+    attributes:
+      label: Runtime commit, OS, architecture and toolchain
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Execution path
+      options:
+        - Offline reference
+        - In-process host
+        - Isolated helper
+        - Other or unknown
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps and smallest offline reproduction
+      description: Include the command or original fixture. For compatibility reports include package version, SHA-256, provider and failing operation.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed behavior
+      description: Separate stream resolution from playback. Include the first known failing revision if available.
+    validations:
+      required: true

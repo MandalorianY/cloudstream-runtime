@@ -1,0 +1,18 @@
+name: Capability request
+description: Propose a portable runtime feature or host integration
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use
+    attributes:
+      label: What operation cannot be expressed today?
+      description: Describe the host or extension use case without private content.
+    validations:
+      required: true
+  - type: textarea
+    id: contract
+    attributes:
+      label: Proposed behavior and verification
+      description: Include host permissions, behavior when unavailable and a small offline test.
+    validations:
+      required: true
