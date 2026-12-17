@@ -45,13 +45,22 @@ fn transfer_pixels<const WRITE: bool>(vm: &mut Vm, args: &[JValue]) -> R {
     let (width, height) = require_payload!(vm, args[0] =>
         Native::Bitmap { width, height, .. } => (*width, *height));
     let [offset, stride, x, y, w, h] = std::array::from_fn(|i| int_of(vm, args[i + 2]));
-    if offset < 0 || stride <= 0 || w < 0 || h < 0 || x < 0 || y < 0 || x > width - w || y > height - h {
+    if offset < 0
+        || stride <= 0
+        || w < 0
+        || h < 0
+        || x < 0
+        || y < 0
+        || x > width - w
+        || y > height - h
+    {
         return Err(iae(vm, "pixel region out of bounds"));
     }
     let (Some(Native::Bitmap { pixels, .. }), Some(Native::Array(ArrayData::Int(vals)))) =
-        payload_mut_two(vm, args[0], args[1]) else {
-            return Err(npe(vm));
-        };
+        payload_mut_two(vm, args[0], args[1])
+    else {
+        return Err(npe(vm));
+    };
     // Validate the entire source before changing any bitmap pixels.
     let last = i64::from(offset) + i64::from(h - 1) * i64::from(stride) + i64::from(w - 1);
     if WRITE && last >= vals.len() as i64 {
@@ -64,7 +73,11 @@ fn transfer_pixels<const WRITE: bool>(vm: &mut Vm, args: &[JValue]) -> R {
             let Some(slot) = vals.get_mut(base + col) else {
                 return Err(iae(vm, "getPixels destination too small"));
             };
-            if WRITE { *pixel = *slot as u32; } else { *slot = *pixel as i32; }
+            if WRITE {
+                *pixel = *slot as u32;
+            } else {
+                *slot = *pixel as i32;
+            }
         }
     }
     Ok(JValue::Null)
@@ -94,7 +107,11 @@ pub(crate) fn bitmap_create_empty(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn bitmap_allocation_error(vm: &mut Vm) -> NatErr {
-    guest_exception(vm, "Ljava/lang/OutOfMemoryError;", "bitmap exceeds available memory")
+    guest_exception(
+        vm,
+        "Ljava/lang/OutOfMemoryError;",
+        "bitmap exceeds available memory",
+    )
 }
 
 pub(crate) fn bitmap_crop(vm: &mut Vm, args: &[JValue]) -> R {
@@ -131,7 +148,11 @@ pub(crate) fn bitmap_compress(vm: &mut Vm, args: &[JValue]) -> R {
     if *width <= 0 || *height <= 0 || *width as usize * *height as usize != pixels.len() {
         return Ok(JValue::Int(0));
     }
-    if vm.execution.check_allocation(pixels.len().saturating_mul(8)).is_err() {
+    if vm
+        .execution
+        .check_allocation(pixels.len().saturating_mul(8))
+        .is_err()
+    {
         return Err(bitmap_allocation_error(vm));
     }
     let encoded = match format {
@@ -147,7 +168,9 @@ pub(crate) fn bitmap_compress(vm: &mut Vm, args: &[JValue]) -> R {
         // Never label raw pixels as a compressed image.
         _ => None,
     };
-    let Some(encoded) = encoded else { return Ok(JValue::Int(0)); };
+    let Some(encoded) = encoded else {
+        return Ok(JValue::Int(0));
+    };
     output_stream_append(vm, args[3], &encoded)?;
     Ok(JValue::Int(1))
 }
@@ -179,7 +202,9 @@ fn png_decode_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::ALPHA | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
-    let size = reader.output_buffer_size().ok_or("PNG dimensions overflow")?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or("PNG dimensions overflow")?;
     let mut pixels = vec![0; size];
     let frame = reader.next_frame(&mut pixels).map_err(|e| e.to_string())?;
     pixels.truncate(frame.buffer_size());
@@ -297,10 +322,15 @@ pub(crate) fn bitmap_factory_decode_array(vm: &mut Vm, args: &[JValue]) -> R {
     let bytes = bytes_of(vm, args[0]).ok_or_else(|| npe(vm))?;
     let offset = int_of(vm, args[1]);
     let length = int_of(vm, args[2]);
-    let Some(end) = offset.checked_add(length).filter(|_| offset >= 0 && length >= 0) else {
+    let Some(end) = offset
+        .checked_add(length)
+        .filter(|_| offset >= 0 && length >= 0)
+    else {
         return Err(aioobe(vm, offset, bytes.len() as i32));
     };
-    let slice = bytes.get(offset as usize..end as usize).ok_or_else(|| aioobe(vm, end, bytes.len() as i32))?;
+    let slice = bytes
+        .get(offset as usize..end as usize)
+        .ok_or_else(|| aioobe(vm, end, bytes.len() as i32))?;
     decode_bitmap_bytes(vm, slice, args.get(3).copied().unwrap_or(JValue::Null))
 }
 
@@ -313,21 +343,31 @@ fn decode_bitmap_bytes(vm: &mut Vm, bytes: &[u8], options: JValue) -> R {
         let (width, height) = dimensions.map_or((-1, -1), |(w, h)| (w as i32, h as i32));
         vm.instance_field_set(id, "outWidth", JValue::Int(width));
         vm.instance_field_set(id, "outHeight", JValue::Int(height));
-        if vm.instance_field(id, "inJustDecodeBounds").is_some_and(|value| value.truthy()) {
+        if vm
+            .instance_field(id, "inJustDecodeBounds")
+            .is_some_and(|value| value.truthy())
+        {
             return Ok(JValue::Null);
         }
-        let requested = vm.instance_field(id, "inSampleSize").map_or(1, |value| int_of(vm, value)).max(1) as u32;
+        let requested = vm
+            .instance_field(id, "inSampleSize")
+            .map_or(1, |value| int_of(vm, value))
+            .max(1) as u32;
         sample = 1 << (u32::BITS - 1 - requested.leading_zeros());
     }
     let Some((width, height)) = dimensions else {
         return Ok(JValue::Null);
     };
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(&[0xFF, 0xD8]) {
-        let Some(decoded_bytes) = (width as usize).checked_mul(height as usize).and_then(|pixels| pixels.checked_mul(8)) else {
+        let Some(decoded_bytes) = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(8))
+        else {
             return Err(bitmap_allocation_error(vm));
         };
         vm.check_coroutine_deadlines()?;
-        if decoded_bytes > 16 * 1024 * 1024 || vm.execution.check_allocation(decoded_bytes).is_err() {
+        if decoded_bytes > 16 * 1024 * 1024 || vm.execution.check_allocation(decoded_bytes).is_err()
+        {
             return Err(bitmap_allocation_error(vm));
         }
         return match decode_image_rgba(bytes) {
@@ -358,7 +398,12 @@ fn decode_bitmap_bytes(vm: &mut Vm, bytes: &[u8], options: JValue) -> R {
         };
     }
     log::warn!("BitmapFactory: non-PNG/JPEG decode is dimension-only ({width}x{height})");
-    bitmap_alloc(vm, (width / sample).max(1) as i32, (height / sample).max(1) as i32, Vec::new())
+    bitmap_alloc(
+        vm,
+        (width / sample).max(1) as i32,
+        (height / sample).max(1) as i32,
+        Vec::new(),
+    )
 }
 fn canvas_bitmap_id(vm: &mut Vm, v: JValue) -> Result<u32, NatErr> {
     require_payload!(vm, v => Native::Canvas { bitmap, .. });
@@ -370,17 +415,23 @@ pub(crate) fn canvas_init(vm: &mut Vm, args: &[JValue]) -> R {
         JValue::Obj(id) => id,
         _ => return Err(npe(vm)),
     };
-    initialize_receiver!(vm, args, Native::Canvas {
-        bitmap,
-        transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-        stack: Vec::new(),
-    })
+    initialize_receiver!(
+        vm,
+        args,
+        Native::Canvas {
+            bitmap,
+            transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            stack: Vec::new(),
+        }
+    )
 }
 
 pub(crate) fn canvas_save(_vm: &mut Vm, _args: &[JValue]) -> R {
     let vm = _vm;
     require_payload!(mut vm, _args[0] => Native::Canvas { transform, stack, .. });
-    if stack.len() >= 1024 { return Err(iae(vm, "canvas save stack exhausted")); }
+    if stack.len() >= 1024 {
+        return Err(iae(vm, "canvas save stack exhausted"));
+    }
     stack.push(*transform);
     Ok(JValue::Int(stack.len() as i32))
 }
@@ -419,7 +470,9 @@ pub(crate) fn canvas_rotate(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(crate) fn paint_init(vm: &mut Vm, args: &[JValue]) -> R {
-    let JValue::Obj(id) = args[0] else { return Err(npe(vm)); };
+    let JValue::Obj(id) = args[0] else {
+        return Err(npe(vm));
+    };
     vm.instance_field_set(id, "flags", args.get(1).copied().unwrap_or(JValue::Int(0)));
     vm.arena.objects[id as usize].native = Some(Native::Paint {
         color: 0xff00_0000u32 as i32,
@@ -467,16 +520,26 @@ pub(crate) fn paint_get_style(vm: &mut Vm, args: &[JValue]) -> R {
     };
     let ty = vm.intern("Landroid/graphics/Paint$Style;");
     let name = vm.intern(name);
-    vm.static_field_get(crate::vm::FieldRef { name, ty, class_desc: ty }).map_err(nat_fatal)
+    vm.static_field_get(crate::vm::FieldRef {
+        name,
+        ty,
+        class_desc: ty,
+    })
+    .map_err(nat_fatal)
 }
 
 pub(crate) fn rect_init(vm: &mut Vm, args: &[JValue]) -> R {
-    vm.arena.objects[args[0].as_obj() as usize].native = Some(Native::Rect {left:0,top:0,right:0,bottom:0});
+    vm.arena.objects[args[0].as_obj() as usize].native = Some(Native::Rect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    });
     Ok(JValue::Null)
 }
 
 pub(crate) fn rect_init_4(vm: &mut Vm, args: &[JValue]) -> R {
-    rect_init(vm,args)?;
+    rect_init(vm, args)?;
     let (l, t, r, b) = (
         int_of(vm, args[1]),
         int_of(vm, args[2]),
@@ -572,12 +635,22 @@ fn pixel_transfer_respects_stride_and_does_not_allocate_guest_objects() {
     paint_init(&mut vm, &[paint]).unwrap();
     let before = vm.arena.live_count();
     paint_set_color(&mut vm, &[paint, JValue::Int(7)]).unwrap();
-    let mut args = [bitmap, array, JValue::Int(1), JValue::Int(2), JValue::Int(1),
-        JValue::Int(0), JValue::Int(1), JValue::Int(2)];
+    let mut args = [
+        bitmap,
+        array,
+        JValue::Int(1),
+        JValue::Int(2),
+        JValue::Int(1),
+        JValue::Int(0),
+        JValue::Int(1),
+        JValue::Int(2),
+    ];
     transfer_pixels::<true>(&mut vm, &args).unwrap();
     args[2] = JValue::Int(0);
     transfer_pixels::<false>(&mut vm, &args).unwrap();
-    assert!(matches!(payload(&vm, array), Some(Native::Array(ArrayData::Int(v))) if v == &[-1, -1, 7, 7, 0]));
+    assert!(
+        matches!(payload(&vm, array), Some(Native::Array(ArrayData::Int(v))) if v == &[-1, -1, 7, 7, 0])
+    );
     assert_eq!(before, vm.arena.live_count());
     args[2] = JValue::Int(i32::MAX);
     assert!(transfer_pixels::<true>(&mut vm, &args).is_err());

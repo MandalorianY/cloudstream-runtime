@@ -343,6 +343,9 @@ fn png_decode_normalizes_to_rgba8() {
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(data).unwrap();
         writer.finish().unwrap();
-        assert_eq!(decode_image_rgba(&bytes).unwrap(), (1, 1, expected.to_vec()));
+        assert_eq!(
+            decode_image_rgba(&bytes).unwrap(),
+            (1, 1, expected.to_vec())
+        );
     }
 }

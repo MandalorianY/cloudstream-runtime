@@ -1,14 +1,13 @@
 //! Native defaults and build-time feature reporting.
-pub const NATIVE_TEXT: bool = cfg!(all(vm_graphics,feature="android"));
-pub const JPEG_ENCODING: bool = cfg!(all(vm_graphics,feature="android"));
+pub const NATIVE_TEXT: bool = cfg!(all(vm_graphics, feature = "android"));
+pub const JPEG_ENCODING: bool = cfg!(all(vm_graphics, feature = "android"));
 pub const SYSTEM_TIMEZONE: bool = cfg!(vm_timezone);
 
 pub(super) fn fill_os(bytes: &mut [i8]) -> std::io::Result<()> {
     // Signed and unsigned byte slices have identical layout and accept every bit pattern.
     let output =
         unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<u8>(), bytes.len()) };
-    getrandom::fill(output)
-        .map_err(|_| std::io::Error::other("OS entropy unavailable"))
+    getrandom::fill(output).map_err(|_| std::io::Error::other("OS entropy unavailable"))
 }
 
 #[cfg(vm_timezone)]

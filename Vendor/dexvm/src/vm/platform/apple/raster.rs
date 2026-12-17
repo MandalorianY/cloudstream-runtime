@@ -308,7 +308,11 @@ fn measure(vm: &mut Vm, a: &[JValue]) -> R {
 fn text_bounds(vm: &mut Vm, a: &[JValue]) -> R {
     let text = units(vm, a[1])?;
     let Some(part) = text.get(a[2].as_int() as usize..a[3].as_int() as usize) else {
-        return Err(guest_exception(vm, "Ljava/lang/IndexOutOfBoundsException;", "invalid text range"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IndexOutOfBoundsException;",
+            "invalid text range",
+        ));
     };
     if a[4].is_null_ref() {
         return Err(npe(vm));
