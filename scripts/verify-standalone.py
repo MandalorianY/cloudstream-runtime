@@ -212,7 +212,7 @@ def main():
                 "-I",
                 str(runtime / "Bridge/include"),
                 "-I",
-                str(runtime / "Media/Subtitles/include"),
+                str(runtime / "Libraries/Media/Subtitles/include"),
             ]
             subprocess.run(
                 command + [str(path) for path in sorted(client.glob("*.swift"))],

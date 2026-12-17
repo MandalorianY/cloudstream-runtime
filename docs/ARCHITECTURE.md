@@ -178,7 +178,7 @@ The root [GNU GPL version 3 only](../LICENSE) covers original code. Vendored int
 
 ## Optional subtitle synchronization
 
-[Media/Subtitles](../Media/Subtitles/) owns subtitle parsing and clock correction.
+[Libraries/Media/Subtitles](../Libraries/Media/Subtitles/) owns subtitle parsing and clock correction.
 It depends on neither Core nor the extension adapter. The native bridge can link
 it with the `subtitles` feature, or a player can link it alone. Audio extraction,
 speech recognition, reference selection, manual offsets and rendering stay with

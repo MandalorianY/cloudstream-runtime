@@ -39,7 +39,7 @@ downstream symptom.
 | Operation dispatch, catalogs, episodes, streams, settings        | `Adapters/Cloudstream/src/`: `operation.rs`, `operations.rs`, `canonical.rs`, `stream_callbacks.rs`, `custom_settings/` | Player selection, view state                          |
 | Rust/C disagreement, callbacks, pending work                     | `Bridge/src/host.rs`, `ffi_execute.rs`, `pending/`, `Bridge/include/`                                                   | Reinterpreting adapter payloads                       |
 | Host transport, lifecycle, browser and Swift binding             | `Hosts/Apple/`: `Shared/`, `InProcess/`, `iOS/`, `Browser/`, `Cloudstream/`                                             | App models, credentials, renderer ownership           |
-| Subtitle alignment and timing                                    | `Media/Subtitles/`                                                                                                      | Provider identity, native playback                    |
+| Subtitle alignment and timing                                    | `Libraries/Media/Subtitles/`                                                                                                      | Provider identity, native playback                    |
 | Scan, replay or reporting                                        | `Tools/Compatibility/`, `Bridge/src/probe_compatibility.rs`, `Tests/Conformance/`                                       | Changing execution semantics just to improve a report |
 
 A new ecosystem implements `ExtensionAdapter` and registers in

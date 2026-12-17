@@ -1,6 +1,6 @@
 [workspace]
 members = [
-  "Media/Subtitles",
+  "Libraries/Media/Subtitles",
   "Core",
   "Adapters/Cloudstream",
   "Bridge",

@@ -19,7 +19,7 @@ native-crypto = ["dexvm/native-crypto"]
 system-timezone = ["dexvm/system-timezone"]
 
 [dependencies]
-subtitle-sync = { path = "../Media/Subtitles", optional = true }
+subtitle-sync = { path = "../Libraries/Media/Subtitles", optional = true }
 extension-runtime-core = { path = "../Core" }
 cloudstream-adapter = { path = "../Adapters/Cloudstream" }
 dexvm = { path = "../Vendor/dexvm", default-features = false }

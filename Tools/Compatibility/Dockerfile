@@ -10,7 +10,7 @@ COPY Bridge/ Bridge/
 COPY Contracts/ Contracts/
 COPY Core/ Core/
 COPY Hosts/Reference/ Hosts/Reference/
-COPY Media/ Media/
+COPY Libraries/ Libraries/
 COPY Tests/Fixtures/ Tests/Fixtures/
 COPY Vendor/ Vendor/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

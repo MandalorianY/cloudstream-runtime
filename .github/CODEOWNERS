@@ -13,7 +13,7 @@
 /Cargo.toml @MandalorianY
 /Cargo.lock @MandalorianY
 /Adapters/Cloudstream/Cargo.toml @MandalorianY
-/Media/Subtitles/Cargo.toml @MandalorianY
+/Libraries/Media/Subtitles/Cargo.toml @MandalorianY
 /distribution.json @MandalorianY
 /Sources/ @MandalorianY
 /Tests/Fixtures/ @MandalorianY

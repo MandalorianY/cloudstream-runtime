@@ -126,9 +126,9 @@ can contain credentials; use synthetic fixtures, not production responses.
 
 ## Optional subtitle synchronization
 
-Use [subtitle-sync](../Media/Subtitles/) directly from Rust or its C header from
+Use [subtitle-sync](../Libraries/Media/Subtitles/) directly from Rust or its C header from
 a native player. Supply timed captions, recognized words or speech intervals
-in seconds. Drive the [alignment requests](../Media/Subtitles/README.md#automatic-alignment)
+in seconds. Drive the [alignment requests](../Libraries/Media/Subtitles/README.md#automatic-alignment)
 rather than implementing a fallback order in the player. The native host
 loads only requested resources and supplies a single transcript if requested.
 No extension execution, browser, DRM implementation or Apple
