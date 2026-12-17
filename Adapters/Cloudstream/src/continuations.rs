@@ -75,22 +75,43 @@ fn resume_with(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     }
 }
 fn notify(vm: &mut Vm, hook: JValue, cause: JValue) -> Result<(), NatErr> {
-    vm.invoke_virtual_args(hook, "invoke", "(Ljava/lang/Object;)Ljava/lang/Object;", vec![cause])
-        .map(|_| ())
-        .map_err(|e| match e {
-            JvmError::Uncaught(exception) => NatErr::Throw(exception),
-            other => NatErr::Fatal(other),
-        })
+    vm.invoke_virtual_args(
+        hook,
+        "invoke",
+        "(Ljava/lang/Object;)Ljava/lang/Object;",
+        vec![cause],
+    )
+    .map(|_| ())
+    .map_err(|e| match e {
+        JvmError::Uncaught(exception) => NatErr::Throw(exception),
+        other => NatErr::Fatal(other),
+    })
 }
 
 fn cancel(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
-    let JValue::Obj(id) = args[0] else { return Err(fail()); };
+    let JValue::Obj(id) = args[0] else {
+        return Err(fail());
+    };
     let cause = if args[1].is_null_ref() {
-        JValue::Obj(vm.throwable_of("Ljava/util/concurrent/CancellationException;", "continuation cancelled"))
-    } else { args[1] };
-    let Some(Native::HostContinuation { result, error, hooks, .. }) =
-        vm.arena.objects[id as usize].native.as_mut() else { return Err(fail()); };
-    if result.is_some() || !error.is_null_ref() { return Ok(JValue::Int(0)); }
+        JValue::Obj(vm.throwable_of(
+            "Ljava/util/concurrent/CancellationException;",
+            "continuation cancelled",
+        ))
+    } else {
+        args[1]
+    };
+    let Some(Native::HostContinuation {
+        result,
+        error,
+        hooks,
+        ..
+    }) = vm.arena.objects[id as usize].native.as_mut()
+    else {
+        return Err(fail());
+    };
+    if result.is_some() || !error.is_null_ref() {
+        return Ok(JValue::Int(0));
+    }
     *error = cause;
     // Publish cancellation before user code re-enters this continuation.
     if let Some(hook) = hooks.pop() {
@@ -117,10 +138,13 @@ fn get_result(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
             Some(Native::HostContinuation { .. }) => {
                 if let Err(error) = dexvm::vm::browser::pump(vm) {
                     if let NatErr::Throw(exception) = error {
-                        let ty = vm.ensure_class_by_desc("Ljava/util/concurrent/CancellationException;")
+                        let ty = vm
+                            .ensure_class_by_desc("Ljava/util/concurrent/CancellationException;")
                             .map_err(NatErr::Fatal)?;
-                        if vm.is_assignable(vm.arena.objects[exception as usize].class, ty)
-                            .map_err(NatErr::Fatal)? {
+                        if vm
+                            .is_assignable(vm.arena.objects[exception as usize].class, ty)
+                            .map_err(NatErr::Fatal)?
+                        {
                             let outer = vm.execution.coroutine_deadline.take();
                             let notified = cancel(vm, &[args[0], JValue::Obj(exception)]);
                             vm.execution.coroutine_deadline = outer;
@@ -139,14 +163,26 @@ fn cancellation_hook(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
         return Err(fail());
     };
     match vm.arena.objects[id as usize].native.as_mut() {
-        Some(Native::HostContinuation { hooks, error, result, .. }) => {
+        Some(Native::HostContinuation {
+            hooks,
+            error,
+            result,
+            ..
+        }) => {
             if !hooks.is_empty() {
-                return Err(NatErr::Throw(vm.throwable_of("Ljava/lang/IllegalStateException;", "cancellation handler already registered")));
+                return Err(NatErr::Throw(vm.throwable_of(
+                    "Ljava/lang/IllegalStateException;",
+                    "cancellation handler already registered",
+                )));
             }
             if let JValue::Obj(cause) = *error {
-                let ty = vm.ensure_class_by_desc("Ljava/util/concurrent/CancellationException;")
+                let ty = vm
+                    .ensure_class_by_desc("Ljava/util/concurrent/CancellationException;")
                     .map_err(NatErr::Fatal)?;
-                if vm.is_assignable(vm.arena.objects[cause as usize].class, ty).map_err(NatErr::Fatal)? {
+                if vm
+                    .is_assignable(vm.arena.objects[cause as usize].class, ty)
+                    .map_err(NatErr::Fatal)?
+                {
                     notify(vm, args[1], JValue::Obj(cause))?;
                 }
             } else if result.is_none() {
@@ -282,14 +318,22 @@ mod tests {
     #[test]
     fn cancelled_continuation_does_not_resume_or_pump() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        let class = vm.ensure_class_by_desc("Lkotlinx/coroutines/CancellableContinuationImpl;").unwrap();
+        let class = vm
+            .ensure_class_by_desc("Lkotlinx/coroutines/CancellableContinuationImpl;")
+            .unwrap();
         let receiver = JValue::Obj(vm.alloc_instance(class).unwrap());
         init(&mut vm, &[receiver, JValue::Null]).unwrap();
         assert_eq!(is_active(&mut vm, &[receiver]).unwrap(), JValue::Int(1));
         for expected in [1, 0] {
-            assert_eq!(cancel(&mut vm, &[receiver, JValue::Null]).unwrap(), JValue::Int(expected));
+            assert_eq!(
+                cancel(&mut vm, &[receiver, JValue::Null]).unwrap(),
+                JValue::Int(expected)
+            );
         }
         assert_eq!(is_active(&mut vm, &[receiver]).unwrap(), JValue::Int(0));
-        assert!(matches!(get_result(&mut vm, &[receiver]), Err(NatErr::Throw(_))));
+        assert!(matches!(
+            get_result(&mut vm, &[receiver]),
+            Err(NatErr::Throw(_))
+        ));
     }
 }
