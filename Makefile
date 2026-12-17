@@ -1,0 +1,65 @@
+PYTHON ?= python3.14
+
+.PHONY: check test verify verify-ios build-ios
+
+check:
+	@$(PYTHON) scripts/check-boundaries.py
+
+test: check
+	$(PYTHON) -m unittest discover -s Tests -p 'test_*.py'
+	cargo test --locked --workspace --lib
+
+verify: check repository-check
+	$(PYTHON) scripts/verify-standalone.py
+
+verify-ios: check repository-check
+	$(PYTHON) scripts/verify-standalone.py --ios
+
+build-ios:
+	bash scripts/build-library.sh
+
+.PHONY: check-android conformance platform-report
+check-android:
+	@bash scripts/check-android.sh
+
+platform-report:
+	$(PYTHON) -m unittest discover -s Tests -p 'test_capabilities.py'
+	$(PYTHON) -m unittest discover -s Tests -p 'test_apple_exports.py'
+	$(PYTHON) -m unittest discover -s Tests -p 'test_platform_report.py'
+	$(PYTHON) Tests/Conformance/Runner/run.py $(if $(filter 1,$(REQUIRE_EVIDENCE)),--require-evidence) \
+		$(if $(EVIDENCE),--evidence "$(EVIDENCE)") $(if $(SCAN),--scan "$(SCAN)") $(if $(BASELINE),--baseline "$(BASELINE)") \
+		$(if $(PLATFORM),--platform "$(PLATFORM)") $(if $(HOST_PROBE),--host $(HOST_PROBE))
+
+conformance: platform-report
+	$(PYTHON) scripts/test-c-host.py
+
+.PHONY: repository-check distribution-check security-check
+repository-check:
+	$(PYTHON) scripts/check-repository.py
+
+distribution-check:
+	$(PYTHON) scripts/check-repository.py --distribution
+	@changes=$$(git status --porcelain) && test -z "$$changes" || { echo "Use a clean standalone checkout."; exit 1; }
+
+security-check:
+	actionlint .github/workflows/*.yml
+	gitleaks git --redact --log-opts=--all
+	gitleaks dir --redact --max-archive-depth=2 Sources
+	cargo audit
+
+.PHONY: sdk-check readiness
+sdk-check:
+	$(PYTHON) scripts/build-sdk-libraries.py --check
+
+readiness: security-check verify conformance
+	$(MAKE) distribution-check
+
+.PHONY: scan diagnose regression-check
+scan diagnose regression-check: export REPO := $(value REPO)
+scan diagnose regression-check: export PACKAGE := $(value PACKAGE)
+scan diagnose regression-check: export OUT := $(value OUT)
+scan diagnose regression-check: export BASELINE := $(value BASELINE)
+scan diagnose regression-check: export CASES := $(value CASES)
+scan diagnose regression-check: export JOBS := $(value JOBS)
+scan diagnose regression-check:
+	$(PYTHON) Tools/Compatibility/extension_audit.py $@
