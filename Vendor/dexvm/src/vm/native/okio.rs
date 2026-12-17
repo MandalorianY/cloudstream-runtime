@@ -98,7 +98,14 @@ pub(crate) fn okio_source_file(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn buffered_source(vm: &mut Vm, class: &str, bytes: impl Into<std::rc::Rc<Vec<u8>>>) -> R {
-    alloc(vm, class, Native::OkioBuf { bytes: bytes.into(), pos: 0 })
+    alloc(
+        vm,
+        class,
+        Native::OkioBuf {
+            bytes: bytes.into(),
+            pos: 0,
+        },
+    )
 }
 
 pub(crate) fn okio_source_response_body(vm: &mut Vm, args: &[JValue]) -> R {
@@ -127,10 +134,14 @@ pub(crate) fn okio_inflater_source_init(vm: &mut Vm, args: &[JValue]) -> R {
         miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&compressed, 8 * 1024 * 1024)
     }
     .map_err(|_| ioe(vm, "invalid deflate data"))?;
-    initialize_receiver!(vm, args, Native::OkioBuf {
-        bytes: decompressed.into(),
-        pos: 0,
-    })
+    initialize_receiver!(
+        vm,
+        args,
+        Native::OkioBuf {
+            bytes: decompressed.into(),
+            pos: 0,
+        }
+    )
 }
 
 /// `Okio.cipherSource(source, cipher)`: eagerly reads the wrapped source and
@@ -157,10 +168,14 @@ pub(crate) fn okio_forwarding_source_init(vm: &mut Vm, args: &[JValue]) -> R {
     let Some(bytes) = okio_bytes_of(vm, args[1]).map(<[u8]>::to_vec) else {
         return Err(npe(vm));
     };
-    initialize_receiver!(vm, args, Native::OkioBuf {
-        bytes: bytes.into(),
-        pos: 0,
-    })
+    initialize_receiver!(
+        vm,
+        args,
+        Native::OkioBuf {
+            bytes: bytes.into(),
+            pos: 0,
+        }
+    )
 }
 
 /// `ForwardingSource.read(sink, byteCount)`: drains up to `byteCount` bytes
@@ -170,7 +185,9 @@ pub(crate) fn okio_forwarding_source_read(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::OkioBuf { bytes, pos });
     let window = ByteWindow::remaining(bytes, *pos);
     let count = window.range.len().min(want);
-    if count == 0 { return Ok(JValue::Long(-1)); }
+    if count == 0 {
+        return Ok(JValue::Long(-1));
+    }
     // A forwarding source commits its cursor only after the sink accepts the data.
     append_bytes_bounded(vm, args[1], &window.slice()[..count])?;
     if let Some(Native::OkioBuf { pos, .. }) = payload_mut(vm, args[0]) {
@@ -188,8 +205,14 @@ pub(crate) fn okio_sink_file(vm: &mut Vm, args: &[JValue]) -> R {
     let path = file_arg_path(vm, args[0])?;
     let append = args.get(1).is_some_and(|v| int_of(vm, *v) != 0);
     super::private_files::write(vm, &path, 0, || {
-        std::fs::OpenOptions::new().create(true).write(true).truncate(!append).append(append).open(&path)
-    })?.map_err(|e| fnf(vm, e.to_string()))?;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(!append)
+            .append(append)
+            .open(&path)
+    })?
+    .map_err(|e| fnf(vm, e.to_string()))?;
     alloc(
         vm,
         "Lokio/BufferedSink;",
@@ -208,7 +231,12 @@ pub(crate) fn okio_identity(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn flush_sink(vm: &mut Vm, sink: JValue, create: bool) -> Result<(), NatErr> {
-    let Some(Native::OkioSink { path, bytes, closed: false }) = payload_mut(vm, sink) else {
+    let Some(Native::OkioSink {
+        path,
+        bytes,
+        closed: false,
+    }) = payload_mut(vm, sink)
+    else {
         return Ok(());
     };
     if bytes.is_empty() {
@@ -218,7 +246,10 @@ pub(super) fn flush_sink(vm: &mut Vm, sink: JValue, create: bool) -> Result<(), 
     let mut pending = std::mem::take(bytes);
     let mut written = 0;
     let result = super::private_files::write(vm, &path, pending.len() as u64, || {
-        let mut file = std::fs::OpenOptions::new().create(create).append(true).open(&path)?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(create)
+            .append(true)
+            .open(&path)?;
         while written < pending.len() {
             match file.write(&pending[written..]) {
                 Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
@@ -283,14 +314,20 @@ pub(crate) fn okio_request(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) fn okio_read_byte_array(vm: &mut Vm, args: &[JValue]) -> R {
     let size = match args.get(1) {
-        Some(count) => Some(usize::try_from(count.as_long()).map_err(|_| iae(vm, "invalid byte count"))?),
+        Some(count) => {
+            Some(usize::try_from(count.as_long()).map_err(|_| iae(vm, "invalid byte count"))?)
+        }
         None => None,
     };
     require_payload!(mut vm, args[0] => Native::OkioBuf { bytes, pos });
     let remaining = bytes.len() - *pos;
     let len = size.unwrap_or(remaining);
     if len > remaining {
-        return Err(guest_exception(vm, "Ljava/io/EOFException;", "end of buffer"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/io/EOFException;",
+            "end of buffer",
+        ));
     }
     vm.execution.check_allocation(len).map_err(nat_fatal)?;
     require_payload!(mut vm, args[0] => Native::OkioBuf { bytes, pos });
@@ -343,7 +380,14 @@ fn okio_buffer_write_range(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn okio_buffer_input_stream(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::OkioBuf { bytes, pos });
-    alloc(vm, "Ljava/io/InputStream;", Native::ByteArrayInputStream { bytes: bytes.clone(), pos: *pos })
+    alloc(
+        vm,
+        "Ljava/io/InputStream;",
+        Native::ByteArrayInputStream {
+            bytes: bytes.clone(),
+            pos: *pos,
+        },
+    )
 }
 
 fn okio_buffer_write_all(vm: &mut Vm, args: &[JValue]) -> R {
@@ -359,7 +403,9 @@ fn okio_buffer_read_into(vm: &mut Vm, args: &[JValue]) -> R {
     let want = long_of(vm, args[2]).max(0) as usize;
     require_payload!(mut vm, args[1] => Native::OkioBuf { bytes, pos });
     let window = ByteWindow::take(bytes, pos, want);
-    if window.range.is_empty() { return Ok(JValue::Long(-1)); }
+    if window.range.is_empty() {
+        return Ok(JValue::Long(-1));
+    }
     append_bytes_bounded(vm, args[0], window.slice())?;
     Ok(JValue::Long(window.range.len() as i64))
 }
@@ -368,7 +414,11 @@ fn okio_buffer_read_byte(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(mut vm, args[0] => Native::OkioBuf { bytes, pos });
     match ByteWindow::read_byte(bytes, pos) {
         Some(byte) => Ok(JValue::Int(byte as i8 as i32)),
-        None => Err(guest_exception(vm, "Ljava/io/EOFException;", "end of buffer")),
+        None => Err(guest_exception(
+            vm,
+            "Ljava/io/EOFException;",
+            "end of buffer",
+        )),
     }
 }
 
@@ -381,9 +431,12 @@ fn okio_buffer_output_stream(vm: &mut Vm, args: &[JValue]) -> R {
     )
 }
 
-fn buffer_init(vm:&mut Vm, args:&[JValue])->R {
-    let id=args[0].as_obj();
-    vm.arena.objects[id as usize].native=Some(Native::OkioBuf { bytes: Default::default(), pos:0 });
+fn buffer_init(vm: &mut Vm, args: &[JValue]) -> R {
+    let id = args[0].as_obj();
+    vm.arena.objects[id as usize].native = Some(Native::OkioBuf {
+        bytes: Default::default(),
+        pos: 0,
+    });
     vm.arena.update_payload_size(id);
     Ok(JValue::Null)
 }
@@ -524,7 +577,9 @@ mod tests {
         let input = alloc_arr(vm, "B", bytes.len(), move || ArrayData::Byte(bytes)).unwrap();
         okio_sink_write_bytes(vm, &[sink, input]).unwrap();
         okio_flush(vm, &[sink]).unwrap();
-        assert!(matches!(payload(vm, sink), Some(Native::OkioSink { bytes, .. }) if bytes.capacity() == 0));
+        assert!(
+            matches!(payload(vm, sink), Some(Native::OkioSink { bytes, .. }) if bytes.capacity() == 0)
+        );
         okio_sink_write_bytes(vm, &[sink, input]).unwrap();
         okio_close(vm, &[sink]).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), vec![1, 2, 255, 1, 2, 255]);
@@ -543,7 +598,15 @@ mod shared_body_tests {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         let mut bytes = Vec::with_capacity(8);
         bytes.extend_from_slice(b"first ");
-        let buffer = alloc(&mut vm, "Lokio/Buffer;", Native::OkioBuf { bytes: bytes.into(), pos: 0 }).unwrap();
+        let buffer = alloc(
+            &mut vm,
+            "Lokio/Buffer;",
+            Native::OkioBuf {
+                bytes: bytes.into(),
+                pos: 0,
+            },
+        )
+        .unwrap();
         vm.execution.memory_pressure = Some(Rc::new(|bytes| bytes > 0));
         vm.execution.exact_memory_pressure = Some(Rc::new(|bytes| bytes > 9));
         append_bytes_bounded(&mut vm, buffer, b"end").unwrap();
@@ -605,12 +668,27 @@ mod shared_body_tests {
 fn guest_buffer_collects_and_consumes_request_body() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let buffer = alloc(&mut vm, "Lokio/Buffer;", Native::Opaque).unwrap();
-    inv_virt(&mut vm,buffer,"<init>","()V",&[]).unwrap();
-    let body = alloc(&mut vm,"Lokhttp3/RequestBody;",Native::RequestBody { data: vec![0,255,1], content_type:None }).unwrap();
-    inv_virt(&mut vm,body,"writeTo","(Lokio/BufferedSink;)V",&[buffer]).unwrap();
-    for bytes in [vec![0,255,1],vec![]] {
-        let value=inv_virt(&mut vm,buffer,"readByteArray","()[B",&[]).unwrap();
-        assert_eq!(bytes_of(&vm,value),Some(bytes));
+    inv_virt(&mut vm, buffer, "<init>", "()V", &[]).unwrap();
+    let body = alloc(
+        &mut vm,
+        "Lokhttp3/RequestBody;",
+        Native::RequestBody {
+            data: vec![0, 255, 1],
+            content_type: None,
+        },
+    )
+    .unwrap();
+    inv_virt(
+        &mut vm,
+        body,
+        "writeTo",
+        "(Lokio/BufferedSink;)V",
+        &[buffer],
+    )
+    .unwrap();
+    for bytes in [vec![0, 255, 1], vec![]] {
+        let value = inv_virt(&mut vm, buffer, "readByteArray", "()[B", &[]).unwrap();
+        assert_eq!(bytes_of(&vm, value), Some(bytes));
     }
 }
 
@@ -620,10 +698,20 @@ fn response_body_snapshots_only_the_unread_buffer() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     for pos in [0, 1, 3] {
         let bytes = Rc::new(vec![1, 2, 3]);
-        let source = alloc(&mut vm, "Lokio/Buffer;", Native::OkioBuf { bytes: bytes.clone(), pos }).unwrap();
+        let source = alloc(
+            &mut vm,
+            "Lokio/Buffer;",
+            Native::OkioBuf {
+                bytes: bytes.clone(),
+                pos,
+            },
+        )
+        .unwrap();
         let body = super::okhttp::response_body_companion_create_source(
-            &mut vm, &[JValue::Null, source, JValue::Null],
-        ).unwrap();
+            &mut vm,
+            &[JValue::Null, source, JValue::Null],
+        )
+        .unwrap();
         let snapshot = resp_body_bytes(&mut vm, body).unwrap();
         assert_eq!(Rc::ptr_eq(&bytes, &snapshot), pos == 0);
         append_bytes_bounded(&mut vm, source, &[4]).unwrap();

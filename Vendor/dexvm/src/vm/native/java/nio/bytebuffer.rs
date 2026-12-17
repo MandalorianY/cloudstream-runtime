@@ -46,7 +46,11 @@ fn bb_order(vm: &mut Vm, args: &[JValue]) -> R {
 fn bb_take(vm: &mut Vm, this: JValue, n: usize) -> Result<Vec<u8>, NatErr> {
     require_payload!(mut vm, this => Native::ByteBuffer { data, pos, limit, big_endian });
     if *pos + n > *limit {
-        return Err(guest_exception(vm, "Ljava/nio/BufferUnderflowException;", "buffer underflow"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/nio/BufferUnderflowException;",
+            "buffer underflow",
+        ));
     }
     let mut chunk = data[*pos..*pos + n].to_vec();
     *pos += n;
@@ -98,7 +102,11 @@ fn bb_put_bytes(vm: &mut Vm, this: JValue, mut bytes: Vec<u8>) -> R {
         bytes.reverse();
     }
     if bytes.len() > limit.saturating_sub(*pos) {
-        return Err(guest_exception(vm, "Ljava/nio/BufferOverflowException;", "buffer overflow"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/nio/BufferOverflowException;",
+            "buffer overflow",
+        ));
     }
     let end = *pos + bytes.len();
     data[*pos..end].copy_from_slice(&bytes);
