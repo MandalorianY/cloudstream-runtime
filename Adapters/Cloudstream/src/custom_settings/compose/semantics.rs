@@ -74,7 +74,8 @@ fn merge(vm: &mut Vm, value: JValue, depth: usize) {
             }
         }
     }
-    let has_action = !get(vm, value, "click").is_null_ref() || !get(vm, value, "composeChange").is_null_ref();
+    let has_action =
+        !get(vm, value, "click").is_null_ref() || !get(vm, value, "composeChange").is_null_ref();
     if has_action && text(vm, get(vm, value, "text")).is_empty() {
         let mut titles = vec![];
         for child in &children {

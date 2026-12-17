@@ -21,8 +21,12 @@ pub(super) fn dispatch(
         {
             field(vm, parameters, args)
         }
-        ("Landroidx/compose/material3/OutlinedTextFieldKt;" | "Landroidx/compose/material3/TextFieldKt;", "OutlinedTextField" | "TextField")
-            if parameters.starts_with(&["Ljava/lang/String;", "Lkotlin/jvm/functions/Function1;"]) =>
+        (
+            "Landroidx/compose/material3/OutlinedTextFieldKt;"
+            | "Landroidx/compose/material3/TextFieldKt;",
+            "OutlinedTextField" | "TextField",
+        ) if parameters
+            .starts_with(&["Ljava/lang/String;", "Lkotlin/jvm/functions/Function1;"]) =>
         {
             value_field(vm, parameters, args)
         }
@@ -35,10 +39,15 @@ fn value_field(vm: &mut Vm, parameters: &[&str], args: &[JValue]) -> R {
     set(vm, control, "text", args[0]);
     set(vm, control, "composeChange", args[1]);
     set(vm, control, "composeCallback", JValue::Int(1));
-    if let Some(index) = parameters.iter().position(|p| *p == "Lkotlin/jvm/functions/Function2;") {
+    if let Some(index) = parameters
+        .iter()
+        .position(|p| *p == "Lkotlin/jvm/functions/Function2;")
+    {
         label(vm, control, "hint", args[index], None)?;
-        if get(vm, control, "hint").is_null_ref() && parameters.get(index+1) == Some(&"Lkotlin/jvm/functions/Function2;") {
-            label(vm, control, "hint", args[index+1], None)?;
+        if get(vm, control, "hint").is_null_ref()
+            && parameters.get(index + 1) == Some(&"Lkotlin/jvm/functions/Function2;")
+        {
+            label(vm, control, "hint", args[index + 1], None)?;
         }
     }
     Ok(JValue::Null)

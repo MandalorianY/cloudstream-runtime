@@ -1,6 +1,14 @@
 use super::*;
 
-const CONTROL_PROPERTIES: [&str; 7] = ["orientation", "click", "composeCallback", "composeChange", "kind", "checked", "enabled"];
+const CONTROL_PROPERTIES: [&str; 7] = [
+    "orientation",
+    "click",
+    "composeCallback",
+    "composeChange",
+    "kind",
+    "checked",
+    "enabled",
+];
 
 pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a: &[JValue]) -> R {
     let (parameters, result) = parse_sig(signature);
@@ -46,12 +54,14 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
         return Ok(JValue::Null);
     }
     if class == "Landroidx/compose/foundation/interaction/InteractionSourceKt;"
-        && name == "MutableInteractionSource" && result.ends_with("/MutableInteractionSource;")
+        && name == "MutableInteractionSource"
+        && result.ends_with("/MutableInteractionSource;")
     {
         // Identity is remembered by the Compose slot table, not a global.
         return opaque(vm, result);
     }
-    if class.ends_with("/layout/PaddingKt;") && name.starts_with("PaddingValues-")
+    if class.ends_with("/layout/PaddingKt;")
+        && name.starts_with("PaddingValues-")
         && parameters.as_slice() == ["F", "F"]
     {
         let padding = opaque(vm, result)?;
@@ -316,20 +326,35 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
                 set(vm, value, "composeCallback", JValue::Int(1));
             }
         }
-        if matches!(class, "Landroidx/compose/foundation/selection/SelectableKt;" | "Landroidx/compose/foundation/selection/ToggleableKt;") {
+        if matches!(
+            class,
+            "Landroidx/compose/foundation/selection/SelectableKt;"
+                | "Landroidx/compose/foundation/selection/ToggleableKt;"
+        ) {
             let toggle = class.ends_with("ToggleableKt;");
-            let listener = if toggle { "Lkotlin/jvm/functions/Function1;" } else { "Lkotlin/jvm/functions/Function0;" };
+            let listener = if toggle {
+                "Lkotlin/jvm/functions/Function1;"
+            } else {
+                "Lkotlin/jvm/functions/Function0;"
+            };
             if let Some(index) = parameters.iter().position(|p| *p == listener) {
                 let Some(checked) = parameters.iter().position(|p| *p == "Z") else {
                     return Err(failure(vm, "missing selection state"));
                 };
-                let default_enabled = name.ends_with("$default") && a.get(a.len().saturating_sub(2))
-                    .is_some_and(|mask| mask.as_int() & 2 != 0);
-                let enabled = default_enabled || a.get(checked + 1).is_some_and(|value| value.truthy());
+                let default_enabled = name.ends_with("$default")
+                    && a.get(a.len().saturating_sub(2))
+                        .is_some_and(|mask| mask.as_int() & 2 != 0);
+                let enabled =
+                    default_enabled || a.get(checked + 1).is_some_and(|value| value.truthy());
                 string(vm, value, "kind", if toggle { "toggle" } else { "choice" });
                 set(vm, value, "checked", a[checked]);
                 set(vm, value, "enabled", JValue::Int(i32::from(enabled)));
-                set(vm, value, if toggle { "composeChange" } else { "click" }, a[index]);
+                set(
+                    vm,
+                    value,
+                    if toggle { "composeChange" } else { "click" },
+                    a[index],
+                );
                 set(vm, value, "composeCallback", JValue::Int(1));
             }
         }
@@ -352,7 +377,10 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
         || class.ends_with("Arrangement;")
         || class.ends_with("TopAppBarDefaults;")
         || class.ends_with("WindowInsetsKt;")
-        || matches!(class, "Landroidx/compose/material3/ColorScheme;" | "Landroidx/compose/material3/Typography;")
+        || matches!(
+            class,
+            "Landroidx/compose/material3/ColorScheme;" | "Landroidx/compose/material3/Typography;"
+        )
     {
         return neutral(vm, result);
     }

@@ -1,7 +1,7 @@
 //! Headless Compose execution. Guest state and callbacks are retained by the VM;
 //! layout and controls are emitted through the same tree as Android Views.
-mod registration;
 mod containers;
+mod registration;
 mod runtime;
 mod semantics;
 mod slots;

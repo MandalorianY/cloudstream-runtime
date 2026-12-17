@@ -64,12 +64,14 @@ fn remembered_null_and_sibling_groups_keep_distinct_slots() {
 fn remembered_coroutine_scope_is_cancelled_when_its_slot_disappears() {
     let mut vm = vm();
     let c = composer(&mut vm).unwrap();
-    let dispatcher = vm.invoke_static(
-        "Lkotlinx/coroutines/Dispatchers;",
-        "getIO",
-        "()Lkotlinx/coroutines/CoroutineDispatcher;",
-        vec![],
-    ).unwrap();
+    let dispatcher = vm
+        .invoke_static(
+            "Lkotlinx/coroutines/Dispatchers;",
+            "getIO",
+            "()Lkotlinx/coroutines/CoroutineDispatcher;",
+            vec![],
+        )
+        .unwrap();
     slots::reset(&mut vm, c).unwrap();
     slots::read(&mut vm, c).unwrap();
     let scope = runtime::dispatch(
@@ -80,22 +82,37 @@ fn remembered_coroutine_scope_is_cancelled_when_its_slot_disappears() {
         &[dispatcher, c],
     ).unwrap();
     slots::write(&mut vm, c, scope).unwrap();
-    let context = invoke(&mut vm, scope, "getCoroutineContext", "()Lkotlin/coroutines/CoroutineContext;", vec![]).unwrap();
-    let job = vm.invoke_static(
-        "Lkotlinx/coroutines/JobKt;",
-        "getJob",
-        "(Lkotlin/coroutines/CoroutineContext;)Lkotlinx/coroutines/Job;",
-        vec![context],
-    ).unwrap();
+    let context = invoke(
+        &mut vm,
+        scope,
+        "getCoroutineContext",
+        "()Lkotlin/coroutines/CoroutineContext;",
+        vec![],
+    )
+    .unwrap();
+    let job = vm
+        .invoke_static(
+            "Lkotlinx/coroutines/JobKt;",
+            "getJob",
+            "(Lkotlin/coroutines/CoroutineContext;)Lkotlinx/coroutines/Job;",
+            vec![context],
+        )
+        .unwrap();
 
     slots::reset(&mut vm, c).unwrap();
     assert_eq!(slots::read(&mut vm, c).unwrap(), scope);
     slots::remove_inactive(&mut vm, c).unwrap();
-    assert_eq!(invoke(&mut vm, job, "isCancelled", "()Z", vec![]).unwrap(), JValue::Int(0));
+    assert_eq!(
+        invoke(&mut vm, job, "isCancelled", "()Z", vec![]).unwrap(),
+        JValue::Int(0)
+    );
 
     slots::reset(&mut vm, c).unwrap();
     slots::remove_inactive(&mut vm, c).unwrap();
-    assert_eq!(invoke(&mut vm, job, "isCancelled", "()Z", vec![]).unwrap(), JValue::Int(1));
+    assert_eq!(
+        invoke(&mut vm, job, "isCancelled", "()Z", vec![]).unwrap(),
+        JValue::Int(1)
+    );
 }
 
 fn content(vm: &mut Vm, a: &[JValue]) -> R {
