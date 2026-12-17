@@ -1,5 +1,5 @@
 use super::*;
-fn init(vm: &mut Vm, a: &[JValue]) -> R {
+pub(super) fn init(vm: &mut Vm, a: &[JValue]) -> R {
     retain(vm, a[0])?;
     set(vm, a[0], "context", a[1]);
     let class = vm
@@ -7,7 +7,10 @@ fn init(vm: &mut Vm, a: &[JValue]) -> R {
         .to_string();
     let kind = if class.contains("EditText") {
         "text"
-    } else if class.contains("RadioButton") || class.contains("CheckBox") || class.contains("Switch") {
+    } else if class.contains("RadioButton")
+        || class.contains("CheckBox")
+        || class.contains("Switch")
+    {
         "toggle"
     } else {
         "group"
@@ -16,45 +19,58 @@ fn init(vm: &mut Vm, a: &[JValue]) -> R {
     Ok(JValue::Null)
 }
 fn editable(vm: &mut Vm, a: &[JValue]) -> R {
-    let old = get(vm,a[0],"editable");
-    if !old.is_null_ref() { return Ok(old); }
-    let content = text(vm,get(vm,a[0],"text"));
-    let buffer = vm.alloc_native("Landroid/text/SpannableStringBuilder;", Native::StyledText {
-        text: content, spans: Vec::new(),
-    }).map_err(NatErr::Fatal)?;
-    vm.instance_field_set(buffer.as_obj(),"editor",a[0]);
-    set(vm,a[0],"editable",buffer);
+    let old = get(vm, a[0], "editable");
+    if !old.is_null_ref() {
+        return Ok(old);
+    }
+    let content = text(vm, get(vm, a[0], "text"));
+    let buffer = vm
+        .alloc_native(
+            "Landroid/text/SpannableStringBuilder;",
+            Native::StyledText {
+                text: content,
+                spans: Vec::new(),
+            },
+        )
+        .map_err(NatErr::Fatal)?;
+    vm.instance_field_set(buffer.as_obj(), "editor", a[0]);
+    set(vm, a[0], "editable", buffer);
     Ok(buffer)
 }
 
 fn commit_text(vm: &mut Vm, view: JValue, value: JValue) {
-    let buffer = get(vm,view,"editable");
+    let buffer = get(vm, view, "editable");
     if !buffer.is_null_ref() {
-        let content = text(vm,value);
-        if let Some(Native::StyledText { text, spans }) = &mut vm.arena.objects[buffer.as_obj() as usize].native {
+        let content = text(vm, value);
+        if let Some(Native::StyledText { text, spans }) =
+            &mut vm.arena.objects[buffer.as_obj() as usize].native
+        {
             if *text != content {
                 *text = content;
                 spans.clear();
             }
         }
     }
-    let len = text(vm,value).encode_utf16().count() as i32;
+    let len = text(vm, value).encode_utf16().count() as i32;
     for key in ["selectionStart", "selectionEnd"] {
-        if let JValue::Int(position) = get(vm,view,key) {
-            set(vm,view,key,JValue::Int(position.min(len)));
+        if let JValue::Int(position) = get(vm, view, key) {
+            set(vm, view, key, JValue::Int(position.min(len)));
         }
     }
-    set(vm,view,"text",value);
+    set(vm, view, "text", value);
 }
 
 fn select_text(vm: &mut Vm, a: &[JValue]) -> R {
-    let len = text(vm,get(vm,a[0],"text")).encode_utf16().count() as i32;
+    let len = text(vm, get(vm, a[0], "text")).encode_utf16().count() as i32;
     let end = a.get(2).copied().unwrap_or(a[1]);
     if [a[1], end].iter().any(|v| !(0..=len).contains(&v.as_int())) {
-        return Err(NatErr::Throw(vm.throwable_of("Ljava/lang/IndexOutOfBoundsException;", "invalid selection")));
+        return Err(NatErr::Throw(vm.throwable_of(
+            "Ljava/lang/IndexOutOfBoundsException;",
+            "invalid selection",
+        )));
     }
-    set(vm,a[0],"selectionStart",a[1]);
-    set(vm,a[0],"selectionEnd",end);
+    set(vm, a[0], "selectionStart", a[1]);
+    set(vm, a[0], "selectionEnd", end);
     Ok(JValue::Null)
 }
 
@@ -62,8 +78,8 @@ pub fn set_text(vm: &mut Vm, a: &[JValue]) -> R {
     let value = resources::resolve_text(vm, a[1]);
     let value = if value.is_null_ref() {
         vm.alloc_string("")
-    } else if get(vm,a[0],"editable") == value {
-        vm.alloc_string(&text(vm,value))
+    } else if get(vm, a[0], "editable") == value {
+        vm.alloc_string(&text(vm, value))
     } else {
         value
     };
@@ -76,15 +92,33 @@ pub fn set_text(vm: &mut Vm, a: &[JValue]) -> R {
     let before = JValue::Int(text(vm, old).encode_utf16().count() as i32);
     let after = JValue::Int(text(vm, value).encode_utf16().count() as i32);
     for &w in &watchers {
-        invoke(vm,w,"beforeTextChanged","(Ljava/lang/CharSequence;III)V",vec![old,JValue::Int(0),before,after])?;
+        invoke(
+            vm,
+            w,
+            "beforeTextChanged",
+            "(Ljava/lang/CharSequence;III)V",
+            vec![old, JValue::Int(0), before, after],
+        )?;
     }
     commit_text(vm, a[0], value);
     for &w in &watchers {
-        invoke(vm,w,"onTextChanged","(Ljava/lang/CharSequence;III)V",vec![value,JValue::Int(0),before,after])?;
+        invoke(
+            vm,
+            w,
+            "onTextChanged",
+            "(Ljava/lang/CharSequence;III)V",
+            vec![value, JValue::Int(0), before, after],
+        )?;
     }
-    let buffer = editable(vm,a)?;
+    let buffer = editable(vm, a)?;
     for w in watchers {
-        invoke(vm,w,"afterTextChanged","(Landroid/text/Editable;)V",vec![buffer])?;
+        invoke(
+            vm,
+            w,
+            "afterTextChanged",
+            "(Landroid/text/Editable;)V",
+            vec![buffer],
+        )?;
     }
     Ok(JValue::Null)
 }
@@ -97,7 +131,7 @@ fn get_text(vm: &mut Vm, a: &[JValue]) -> R {
     })
 }
 fn max_dimension(vm: &Vm, view: JValue, key: &str) -> JValue {
-    match get(vm,view,key) {
+    match get(vm, view, key) {
         JValue::Int(value) => JValue::Int(value),
         _ => JValue::Int(i32::MAX),
     }
@@ -117,8 +151,8 @@ pub fn checked(vm: &mut Vm, a: &[JValue]) -> R {
     update_checked(vm, a)
 }
 pub(super) fn update_checked(vm: &mut Vm, a: &[JValue]) -> R {
-    if get(vm,a[0],"multi") == JValue::Int(1) {
-        return dialogs::multi_checked(vm,a);
+    if get(vm, a[0], "multi") == JValue::Int(1) {
+        return dialogs::multi_checked(vm, a);
     }
     let old = get(vm, a[0], "checked");
     set(vm, a[0], "checked", a[1]);
@@ -152,6 +186,8 @@ pub fn click(vm: &mut Vm, a: &[JValue]) -> R {
             "(Landroid/view/View;)V",
             vec![a[0]],
         )?;
+    } else if spinner::has_autocomplete_choices(vm, a[0]) {
+        spinner::show_autocomplete(vm, a)?;
     } else if !get(vm, a[0], "dialog").is_null_ref() {
         dialogs::button_click(vm, a[0])?;
     }
@@ -170,7 +206,9 @@ fn direction(vm: &mut Vm, a: &[JValue]) -> R {
             JValue::Int(3) => break,
             _ => {
                 view = get(vm, view, "viewParent");
-                if view.is_null_ref() { break; }
+                if view.is_null_ref() {
+                    break;
+                }
             }
         }
     }
@@ -180,8 +218,11 @@ fn direction(vm: &mut Vm, a: &[JValue]) -> R {
 fn add_indexed(vm: &mut Vm, a: &[JValue]) -> R {
     let mut children = list(vm, get(vm, a[0], "children"));
     let index = usize::try_from(a[2].as_int()).unwrap_or(children.len());
-    if index > children.len() || children.len() >= 512 || children.contains(&a[1])
-        || a[0] == a[1] || a[1].is_null_ref()
+    if index > children.len()
+        || children.len() >= 512
+        || children.contains(&a[1])
+        || a[0] == a[1]
+        || a[1].is_null_ref()
     {
         return Err(NatErr::Throw(vm.err_iae("invalid child or index")));
     }
@@ -204,13 +245,19 @@ fn child_count(vm: &mut Vm, a: &[JValue]) -> R {
     Ok(JValue::Int(list(vm, get(vm, a[0], "children")).len() as i32))
 }
 fn child_at(vm: &mut Vm, a: &[JValue]) -> R {
-    Ok(list(vm, get(vm, a[0], "children")).get(a[1].as_int() as usize).copied().unwrap_or(JValue::Null))
+    Ok(list(vm, get(vm, a[0], "children"))
+        .get(a[1].as_int() as usize)
+        .copied()
+        .unwrap_or(JValue::Null))
 }
 fn remove_children(vm: &mut Vm, a: &[JValue]) -> R {
     let mut children = list(vm, get(vm, a[0], "children"));
     let start = a[1].as_int() as usize;
     let count = a[2].as_int() as usize;
-    let Some(end) = start.checked_add(count).filter(|end| *end <= children.len()) else {
+    let Some(end) = start
+        .checked_add(count)
+        .filter(|end| *end <= children.len())
+    else {
         return Err(NatErr::Throw(vm.err_iae("invalid child range")));
     };
     controls::detach_radios(vm, a[0], &children[start..end]);
@@ -233,7 +280,8 @@ fn set_id(vm: &mut Vm, a: &[JValue]) -> R {
 }
 fn set_padding(vm: &mut Vm, a: &[JValue]) -> R {
     for (key, value) in ["paddingLeft", "paddingTop", "paddingRight", "paddingBottom"]
-        .into_iter().zip(&a[1..])
+        .into_iter()
+        .zip(&a[1..])
     {
         set(vm, a[0], key, *value);
     }
@@ -284,7 +332,12 @@ fn find_tag(vm: &mut Vm, a: &[JValue]) -> R {
 
 fn child_index(vm: &mut Vm, a: &[JValue]) -> R {
     let children = list(vm, get(vm, a[0], "children"));
-    Ok(JValue::Int(children.iter().position(|v| *v == a[1]).map_or(-1, |i| i as i32)))
+    Ok(JValue::Int(
+        children
+            .iter()
+            .position(|v| *v == a[1])
+            .map_or(-1, |i| i as i32),
+    ))
 }
 
 fn remove_at(vm: &mut Vm, a: &[JValue]) -> R {
@@ -334,12 +387,20 @@ fn relative_rule(vm: &mut Vm, a: &[JValue]) -> R {
     if !(0..=21).contains(&verb) {
         return Err(failure(vm, "invalid relative layout rule"));
     }
-    set(vm, a[0], &format!("rule:{verb}"), a.get(2).copied().unwrap_or(JValue::Int(-1)));
+    set(
+        vm,
+        a[0],
+        &format!("rule:{verb}"),
+        a.get(2).copied().unwrap_or(JValue::Int(-1)),
+    );
     Ok(JValue::Null)
 }
 
 fn set_margins(vm: &mut Vm, a: &[JValue]) -> R {
-    for (field, value) in ["leftMargin", "topMargin", "rightMargin", "bottomMargin"].into_iter().zip(&a[1..]) {
+    for (field, value) in ["leftMargin", "topMargin", "rightMargin", "bottomMargin"]
+        .into_iter()
+        .zip(&a[1..])
+    {
         vm.instance_field_set(a[0].as_obj(), field, *value);
     }
     Ok(JValue::Null)
@@ -382,25 +443,118 @@ fn post(vm: &mut Vm, a: &[JValue]) -> R {
     invoke(vm, a[1], "run", "()V", vec![])?;
     Ok(JValue::Int(1))
 }
-pub fn install(vm: &mut Vm) -> Result<(), String> {
-    for listener in ["Landroid/view/View$OnLongClickListener;", "Landroid/view/View$OnLayoutChangeListener;", "Landroid/view/View$OnApplyWindowInsetsListener;"] {
-        vm.define_host_class(listener).map_err(|error| error.to_string())?;
+fn view_dimension(vm: &Vm, view: JValue, field: &str) -> R {
+    // Relative layout params have no pixel extent in the semantic renderer.
+    let size = match get(vm, view, "params") {
+        JValue::Obj(id) => vm.instance_field(id, field).map_or(0, |value| value.as_int().max(0)),
+        _ => 0,
+    };
+    Ok(JValue::Int(size))
+}
+
+fn scroll_to(vm: &mut Vm, a: &[JValue]) -> R {
+    let old_x = JValue::Int(get(vm, a[0], "scrollX").as_int());
+    let old_y = JValue::Int(get(vm, a[0], "scrollY").as_int());
+    if [old_x, old_y] != [a[1], a[2]] {
+        set(vm, a[0], "scrollX", a[1]);
+        set(vm, a[0], "scrollY", a[2]);
+        invoke(
+            vm,
+            get(vm, a[0], "scrollChange"),
+            "onScrollChange",
+            "(Landroid/view/View;IIII)V",
+            vec![a[0], a[1], a[2], old_x, old_y],
+        )?;
     }
-    vm.define_host_class("Lcom/google/android/material/materialswitch/MaterialSwitch;").map_err(|e| e.to_string())?;
-    vm.define_host_class("Landroidx/appcompat/widget/SwitchCompat;").map_err(|e| e.to_string())?;
-    for class in ["Lcom/google/android/material/button/MaterialButton;", "Landroid/widget/Space;", "Landroid/widget/Switch;", "Landroid/text/TextWatcher;",
-        "Landroid/graphics/drawable/RippleDrawable;", "Landroid/graphics/drawable/StateListDrawable;",
-        "Landroidx/core/content/res/ResourcesCompat;", "Landroidx/fragment/app/FragmentTransaction;"] {
+    Ok(JValue::Null)
+}
+
+const PASSWORD_METHOD: &str = "Landroid/text/method/PasswordTransformationMethod;";
+
+fn refresh_text_input_kind(vm: &mut Vm, view: JValue) -> R {
+    let input = get(vm, view, "inputType").as_int();
+    let method = get(vm, view, "transformationMethod");
+    let masks = vm.object_class(method)
+        .is_some_and(|class| vm.str_of(vm.classes[class as usize].descriptor) == PASSWORD_METHOD);
+    // A guest can toggle Android's visibility; the host never republishes
+    // an existing credential through a plain text control.
+    let hidden = masks || matches!(input & 0xFFF, 0x81 | 0x91 | 0xE1 | 0x12);
+    if hidden {
+        set(vm, view, "credentialInput", JValue::Int(1));
+    }
+    if get(vm, view, "credentialInput").truthy() {
+        string(vm, view, "kind", "password");
+        spinner::dismiss_autocomplete(vm, view)?;
+    } else {
+        string(vm, view, "kind", "text");
+    }
+    Ok(JValue::Null)
+}
+
+pub fn install(vm: &mut Vm) -> Result<(), String> {
+    let transformation = vm.define_host_class("Landroid/text/method/TransformationMethod;")
+        .map_err(|error| error.to_string())?;
+    let password = vm.define_host_class(PASSWORD_METHOD).map_err(|error| error.to_string())?;
+    if !vm.classes[password as usize].interfaces.contains(&transformation) {
+        vm.classes[password as usize].interfaces.push(transformation);
+    }
+    register(vm, PASSWORD_METHOD, "getInstance", "()Landroid/text/method/PasswordTransformationMethod;", false, |vm, _| {
+        let id = vm.ensure_class_by_desc(PASSWORD_METHOD).map_err(NatErr::Fatal)?;
+        if let Some(value) = vm.classes[id as usize].statics.first() {
+            return Ok(*value);
+        }
+        let value = allocate(vm, PASSWORD_METHOD)?;
+        vm.classes[id as usize].statics.push(value);
+        Ok(value)
+    })?;
+    for listener in [
+        "Landroid/view/View$OnLongClickListener;",
+        "Landroid/view/View$OnLayoutChangeListener;",
+        "Landroid/view/View$OnScrollChangeListener;",
+        "Landroid/view/View$OnApplyWindowInsetsListener;",
+    ] {
+        vm.define_host_class(listener)
+            .map_err(|error| error.to_string())?;
+    }
+    vm.define_host_class("Lcom/google/android/material/materialswitch/MaterialSwitch;")
+        .map_err(|e| e.to_string())?;
+    vm.define_host_class("Landroidx/appcompat/widget/SwitchCompat;")
+        .map_err(|e| e.to_string())?;
+    for class in [
+        "Lcom/google/android/material/button/MaterialButton;",
+        "Landroid/widget/Space;",
+        "Landroid/widget/Switch;",
+        "Landroid/text/TextWatcher;",
+        "Landroid/graphics/drawable/RippleDrawable;",
+        "Landroid/graphics/drawable/StateListDrawable;",
+        "Landroidx/core/content/res/ResourcesCompat;",
+        "Landroidx/fragment/app/FragmentTransaction;",
+    ] {
         vm.define_host_class(class).map_err(|e| e.to_string())?;
     }
     for (class, parent) in [
-        ("Lcom/google/android/material/button/MaterialButton;", "Landroid/widget/Button;"),
+        (
+            "Lcom/google/android/material/button/MaterialButton;",
+            "Landroid/widget/Button;",
+        ),
         ("Landroid/widget/Space;", "Landroid/view/View;"),
-        ("Lcom/google/android/material/materialswitch/MaterialSwitch;", "Landroidx/appcompat/widget/SwitchCompat;"),
-        ("Landroidx/appcompat/widget/SwitchCompat;", "Landroid/widget/CompoundButton;"),
+        (
+            "Lcom/google/android/material/materialswitch/MaterialSwitch;",
+            "Landroidx/appcompat/widget/SwitchCompat;",
+        ),
+        (
+            "Landroidx/appcompat/widget/SwitchCompat;",
+            "Landroid/widget/CompoundButton;",
+        ),
         ("Landroid/widget/Switch;", "Landroid/widget/CompoundButton;"),
-        ("Landroid/graphics/drawable/RippleDrawable;", "Landroid/graphics/drawable/LayerDrawable;"),
-        ("Landroid/graphics/drawable/StateListDrawable;", "Landroid/graphics/drawable/Drawable;"),
+        (
+            "Landroid/graphics/drawable/RippleDrawable;",
+            "Landroid/graphics/drawable/LayerDrawable;",
+        ),
+        (
+            "Landroid/graphics/drawable/StateListDrawable;",
+            "Landroid/graphics/drawable/Drawable;",
+        ),
         (
             "Landroid/widget/CompoundButton;",
             "Landroid/widget/TextView;",
@@ -410,8 +564,14 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
             "Landroid/widget/CompoundButton;",
         ),
         ("Landroid/widget/EditText;", "Landroid/widget/TextView;"),
-        ("Landroid/graphics/drawable/LayerDrawable;", "Landroid/graphics/drawable/Drawable;"),
-        ("Landroid/graphics/drawable/ColorDrawable;", "Landroid/graphics/drawable/Drawable;"),
+        (
+            "Landroid/graphics/drawable/LayerDrawable;",
+            "Landroid/graphics/drawable/Drawable;",
+        ),
+        (
+            "Landroid/graphics/drawable/ColorDrawable;",
+            "Landroid/graphics/drawable/Drawable;",
+        ),
     ] {
         let p = vm.ensure_class_by_desc(parent).map_err(|e| e.to_string())?;
         let c = vm.ensure_class_by_desc(class).map_err(|e| e.to_string())?;
@@ -451,11 +611,16 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
             init,
         )?;
     }
-    for (name, sig, f) in [
-        ("setId", "(I)V", set_id as fn(&mut Vm, &[JValue]) -> R),
+    let view = "Landroid/view/View;";
+    register_methods(vm, view, true, &[
+        ("setId", "(I)V", set_id),
         ("getId", "()I", get_id),
         ("getContext", "()Landroid/content/Context;", context),
-        ("findViewWithTag", "(Ljava/lang/Object;)Landroid/view/View;", find_tag),
+        (
+            "findViewWithTag",
+            "(Ljava/lang/Object;)Landroid/view/View;",
+            find_tag,
+        ),
         ("findViewById", "(I)Landroid/view/View;", find),
         (
             "setOnClickListener",
@@ -463,18 +628,37 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
             click_set,
         ),
         ("performClick", "()Z", click),
-        ("setOnLongClickListener", "(Landroid/view/View$OnLongClickListener;)V", |vm,a| {
-            set(vm,a[0],"longClick",a[1]);
-            if !a[1].is_null_ref() {set(vm,a[0],"longClickable",JValue::Int(1));}
+        (
+            "setOnLongClickListener",
+            "(Landroid/view/View$OnLongClickListener;)V",
+            |vm, a| {
+                set(vm, a[0], "longClick", a[1]);
+                if !a[1].is_null_ref() {
+                    set(vm, a[0], "longClickable", JValue::Int(1));
+                }
+                Ok(JValue::Null)
+            },
+        ),
+        ("performLongClick", "()Z", |vm, a| {
+            let handler = get(vm, a[0], "longClick");
+            if handler.is_null_ref() {
+                return Ok(JValue::Int(0));
+            }
+            invoke(
+                vm,
+                handler,
+                "onLongClick",
+                "(Landroid/view/View;)Z",
+                vec![a[0]],
+            )
+        }),
+        ("setPressed", "(Z)V", |vm, a| {
+            set(vm, a[0], "pressed", a[1]);
             Ok(JValue::Null)
         }),
-        ("performLongClick", "()Z", |vm,a| {
-            let handler=get(vm,a[0],"longClick");
-            if handler.is_null_ref() {return Ok(JValue::Int(0));}
-            invoke(vm,handler,"onLongClick","(Landroid/view/View;)Z",vec![a[0]])
+        ("isPressed", "()Z", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "pressed").as_int()))
         }),
-        ("setPressed", "(Z)V", |vm,a| {set(vm,a[0],"pressed",a[1]);Ok(JValue::Null)}),
-        ("isPressed", "()Z", |vm,a| Ok(JValue::Int(get(vm,a[0],"pressed").as_int()))),
         ("setEnabled", "(Z)V", enabled),
         ("isEnabled", "()Z", is_enabled),
         (
@@ -489,95 +673,237 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         ),
         ("post", "(Ljava/lang/Runnable;)Z", post),
         ("setPadding", "(IIII)V", set_padding),
-        ("getPaddingLeft", "()I", |vm, a| Ok(JValue::Int(get(vm, a[0], "paddingLeft").as_int()))),
-        ("getPaddingTop", "()I", |vm, a| Ok(JValue::Int(get(vm, a[0], "paddingTop").as_int()))),
-        ("getPaddingRight", "()I", |vm, a| Ok(JValue::Int(get(vm, a[0], "paddingRight").as_int()))),
-        ("getPaddingBottom", "()I", |vm, a| Ok(JValue::Int(get(vm, a[0], "paddingBottom").as_int()))),
-        ("setNextFocusForwardId", "(I)V", |vm,a| {set(vm,a[0],"nextForward",a[1]);Ok(JValue::Null)}),
-        ("getNextFocusForwardId", "()I", |vm,a| Ok(match get(vm,a[0],"nextForward") {JValue::Null=>JValue::Int(-1),v=>v})),
-        ("setNextFocusUpId", "(I)V", |vm,a| {set(vm,a[0],"nextUp",a[1]);Ok(JValue::Null)}),
-        ("getNextFocusUpId", "()I", |vm,a| Ok(match get(vm,a[0],"nextUp") {JValue::Null=>JValue::Int(-1),v=>v})),
-        ("setNextFocusDownId", "(I)V", |vm,a| {set(vm,a[0],"nextDown",a[1]);Ok(JValue::Null)}),
-        ("getNextFocusDownId", "()I", |vm,a| Ok(match get(vm,a[0],"nextDown") {JValue::Null=>JValue::Int(-1),v=>v})),
-        ("setNextFocusLeftId", "(I)V", |vm,a| {set(vm,a[0],"nextLeft",a[1]);Ok(JValue::Null)}),
-        ("getNextFocusLeftId", "()I", |vm,a| Ok(match get(vm,a[0],"nextLeft") {JValue::Null=>JValue::Int(-1),v=>v})),
-        ("setNextFocusRightId", "(I)V", |vm,a| {set(vm,a[0],"nextRight",a[1]);Ok(JValue::Null)}),
-        ("getNextFocusRightId", "()I", |vm,a| Ok(match get(vm,a[0],"nextRight") {JValue::Null=>JValue::Int(-1),v=>v})),
-        ("setLongClickable", "(Z)V", |vm,a| {set(vm,a[0],"longClickable",a[1]); Ok(JValue::Null)}),
-        ("isLongClickable", "()Z", |vm,a| Ok(JValue::Int(get(vm,a[0],"longClickable").as_int()))),
-        ("setSaveEnabled", "(Z)V", |vm,a| {set(vm,a[0],"saveEnabled",a[1]);Ok(JValue::Null)}),
-        ("isSaveEnabled", "()Z", |vm,a| Ok(JValue::Int(i32::from(get(vm,a[0],"saveEnabled")!=JValue::Int(0))))),
+        ("getPaddingLeft", "()I", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "paddingLeft").as_int()))
+        }),
+        ("getPaddingTop", "()I", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "paddingTop").as_int()))
+        }),
+        ("getPaddingRight", "()I", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "paddingRight").as_int()))
+        }),
+        ("getPaddingBottom", "()I", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "paddingBottom").as_int()))
+        }),
+    ])?;
+    macro_rules! focus_id {
+        ($setter:literal, $getter:literal, $key:literal) => {
+            register_methods(vm, view, true, &[
+                ($setter, "(I)V", |vm, a| {
+                    set(vm, a[0], $key, a[1]);
+                    Ok(JValue::Null)
+                }),
+                ($getter, "()I", |vm, a| {
+                    Ok(match get(vm, a[0], $key) {
+                        JValue::Null => JValue::Int(-1),
+                        value => value,
+                    })
+                }),
+            ])?;
+        };
+    }
+    focus_id!("setNextFocusForwardId", "getNextFocusForwardId", "nextForward");
+    focus_id!("setNextFocusUpId", "getNextFocusUpId", "nextUp");
+    focus_id!("setNextFocusDownId", "getNextFocusDownId", "nextDown");
+    focus_id!("setNextFocusLeftId", "getNextFocusLeftId", "nextLeft");
+    focus_id!("setNextFocusRightId", "getNextFocusRightId", "nextRight");
+    register_methods(vm, view, true, &[
+        ("setLongClickable", "(Z)V", |vm, a| {
+            set(vm, a[0], "longClickable", a[1]);
+            Ok(JValue::Null)
+        }),
+        ("isLongClickable", "()Z", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "longClickable").as_int()))
+        }),
+        ("setSaveEnabled", "(Z)V", |vm, a| {
+            set(vm, a[0], "saveEnabled", a[1]);
+            Ok(JValue::Null)
+        }),
+        ("isSaveEnabled", "()Z", |vm, a| {
+            Ok(JValue::Int(i32::from(
+                get(vm, a[0], "saveEnabled") != JValue::Int(0),
+            )))
+        }),
         ("setFocusable", "(Z)V", noop),
         // The native renderer owns focus. Projected Android views have no input focus.
         ("hasFocus", "()Z", |_, _| Ok(JValue::Int(0))),
         // Layout is deferred to the host. A view has zero measured size until measure().
-        ("getMeasuredWidth", "()I", |vm,a| Ok(JValue::Int(get(vm,a[0],"measuredWidth").as_int()))),
-        ("getMeasuredHeight", "()I", |vm,a| Ok(JValue::Int(get(vm,a[0],"measuredHeight").as_int()))),
-        ("measure", "(II)V", |vm,a| {
-            for (spec,key,min) in [(a[1],"measuredWidth","minimumWidth"),(a[2],"measuredHeight","minimumHeight")] {
+        ("getWidth", "()I", |vm, a| view_dimension(vm, a[0], "width")),
+        ("getHeight", "()I", |vm, a| view_dimension(vm, a[0], "height")),
+        ("getMeasuredWidth", "()I", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "measuredWidth").as_int()))
+        }),
+        ("getMeasuredHeight", "()I", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "measuredHeight").as_int()))
+        }),
+        ("measure", "(II)V", |vm, a| {
+            for (spec, key, min) in [
+                (a[1], "measuredWidth", "minimumWidth"),
+                (a[2], "measuredHeight", "minimumHeight"),
+            ] {
                 let mode = (spec.as_int() as u32) >> 30;
                 let bound = spec.as_int() & 0x3fffffff;
-                let max = if key == "measuredWidth" {"maximumWidth"} else {"maximumHeight"};
-                let desired = get(vm,a[0],min).as_int().min(max_dimension(vm,a[0],max).as_int()).max(0);
-                let size = match mode {1=>bound,2=>desired.min(bound),_=>desired};
-                set(vm,a[0],key,JValue::Int(size));
+                let max = if key == "measuredWidth" {
+                    "maximumWidth"
+                } else {
+                    "maximumHeight"
+                };
+                let desired = get(vm, a[0], min)
+                    .as_int()
+                    .min(max_dimension(vm, a[0], max).as_int())
+                    .max(0);
+                let size = match mode {
+                    1 => bound,
+                    2 => desired.min(bound),
+                    _ => desired,
+                };
+                set(vm, a[0], key, JValue::Int(size));
             }
             Ok(JValue::Null)
         }),
-        ("setMinimumHeight", "(I)V", |vm,a| {set(vm,a[0],"minimumHeight",a[1]);Ok(JValue::Null)}),
-        ("setMinimumWidth", "(I)V", |vm,a| {set(vm,a[0],"minimumWidth",a[1]);Ok(JValue::Null)}),
-        ("setForeground", "(Landroid/graphics/drawable/Drawable;)V", |vm,a| {set(vm,a[0],"foreground",a[1]);Ok(JValue::Null)}),
-        ("getForeground", "()Landroid/graphics/drawable/Drawable;", |vm,a| Ok(get(vm,a[0],"foreground"))),
+        ("setMinimumHeight", "(I)V", |vm, a| {
+            set(vm, a[0], "minimumHeight", a[1]);
+            Ok(JValue::Null)
+        }),
+        ("setMinimumWidth", "(I)V", |vm, a| {
+            set(vm, a[0], "minimumWidth", a[1]);
+            Ok(JValue::Null)
+        }),
+        (
+            "setForeground",
+            "(Landroid/graphics/drawable/Drawable;)V",
+            |vm, a| {
+                set(vm, a[0], "foreground", a[1]);
+                Ok(JValue::Null)
+            },
+        ),
+        (
+            "getForeground",
+            "()Landroid/graphics/drawable/Drawable;",
+            |vm, a| Ok(get(vm, a[0], "foreground")),
+        ),
+        ("setWillNotDraw", "(Z)V", |vm, a| {
+            set(vm, a[0], "willNotDraw", a[1]);
+            Ok(JValue::Null)
+        }),
+        ("willNotDraw", "()Z", |vm, a| {
+            Ok(JValue::Int(i32::from(get(vm, a[0], "willNotDraw").truthy())))
+        }),
+        ("setBackgroundTintList", "(Landroid/content/res/ColorStateList;)V", |vm, a| {
+            set(vm, a[0], "backgroundTint", a[1]);
+            Ok(JValue::Null)
+        }),
+        ("getBackgroundTintList", "()Landroid/content/res/ColorStateList;", |vm, a| {
+            Ok(get(vm, a[0], "backgroundTint"))
+        }),
         ("setClickable", "(Z)V", noop),
-        ("getVisibility", "()I", |vm, a| Ok(JValue::Int(get(vm, a[0], "visibility").as_int()))),
-        ("isInTouchMode", "()Z", |vm, _| Ok(JValue::Int(i32::from(vm.device.touchscreen)))),
+        ("getVisibility", "()I", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "visibility").as_int()))
+        }),
+        ("isInTouchMode", "()Z", |vm, _| {
+            Ok(JValue::Int(i32::from(vm.device.touchscreen)))
+        }),
         ("setElevation", "(F)V", noop),
         ("setClipToOutline", "(Z)V", noop),
-        ("setOutlineProvider", "(Landroid/view/ViewOutlineProvider;)V", noop),
+        (
+            "setOutlineProvider",
+            "(Landroid/view/ViewOutlineProvider;)V",
+            noop,
+        ),
         ("setVerticalScrollBarEnabled", "(Z)V", noop),
         ("setHorizontalScrollBarEnabled", "(Z)V", noop),
         ("setContentDescription", "(Ljava/lang/CharSequence;)V", noop),
-        ("setTag", "(Ljava/lang/Object;)V", |vm, a| { set(vm, a[0], "tag", a[1]); Ok(JValue::Null) }),
-        ("getTag", "()Ljava/lang/Object;", |vm, a| Ok(get(vm, a[0], "tag"))),
-        ("setOnTouchListener", "(Landroid/view/View$OnTouchListener;)V", noop),
-        ("addOnAttachStateChangeListener", "(Landroid/view/View$OnAttachStateChangeListener;)V", noop),
-        ("removeOnAttachStateChangeListener", "(Landroid/view/View$OnAttachStateChangeListener;)V", noop),
+        ("setTag", "(Ljava/lang/Object;)V", |vm, a| {
+            set(vm, a[0], "tag", a[1]);
+            Ok(JValue::Null)
+        }),
+        ("getTag", "()Ljava/lang/Object;", |vm, a| {
+            Ok(get(vm, a[0], "tag"))
+        }),
+        (
+            "setOnTouchListener",
+            "(Landroid/view/View$OnTouchListener;)V",
+            noop,
+        ),
+        (
+            "addOnAttachStateChangeListener",
+            "(Landroid/view/View$OnAttachStateChangeListener;)V",
+            noop,
+        ),
+        (
+            "removeOnAttachStateChangeListener",
+            "(Landroid/view/View$OnAttachStateChangeListener;)V",
+            noop,
+        ),
         // Layout is owned by the renderer. The guest has no Android pixel bounds.
-        ("addOnLayoutChangeListener", "(Landroid/view/View$OnLayoutChangeListener;)V", noop),
-        ("removeOnLayoutChangeListener", "(Landroid/view/View$OnLayoutChangeListener;)V", noop),
-        ("setOnApplyWindowInsetsListener", "(Landroid/view/View$OnApplyWindowInsetsListener;)V", noop),
+        (
+            "addOnLayoutChangeListener",
+            "(Landroid/view/View$OnLayoutChangeListener;)V",
+            noop,
+        ),
+        (
+            "removeOnLayoutChangeListener",
+            "(Landroid/view/View$OnLayoutChangeListener;)V",
+            noop,
+        ),
+        (
+            "setOnApplyWindowInsetsListener",
+            "(Landroid/view/View$OnApplyWindowInsetsListener;)V",
+            noop,
+        ),
         ("invalidate", "()V", noop),
         ("setFocusableInTouchMode", "(Z)V", noop),
-        ("setBackgroundColor", "(I)V", |vm,a| {
+        ("setBackgroundColor", "(I)V", |vm, a| {
             let drawable = allocate(vm, "Landroid/graphics/drawable/ColorDrawable;")?;
-            set(vm,drawable,"color",a[1]);
-            set(vm,a[0],"background",drawable); Ok(JValue::Null)
+            set(vm, drawable, "color", a[1]);
+            set(vm, a[0], "background", drawable);
+            Ok(JValue::Null)
         }),
-        ("setBackground", "(Landroid/graphics/drawable/Drawable;)V", |vm,a| {
-            set(vm,a[0],"background",a[1]); Ok(JValue::Null)
+        (
+            "setBackground",
+            "(Landroid/graphics/drawable/Drawable;)V",
+            |vm, a| {
+                set(vm, a[0], "background", a[1]);
+                Ok(JValue::Null)
+            },
+        ),
+        (
+            "getBackground",
+            "()Landroid/graphics/drawable/Drawable;",
+            |vm, a| Ok(get(vm, a[0], "background")),
+        ),
+        ("setHorizontalFadingEdgeEnabled", "(Z)V", |vm, a| {
+            set(vm, a[0], "horizontalFade", a[1]);
+            Ok(JValue::Null)
         }),
-        ("getBackground", "()Landroid/graphics/drawable/Drawable;", |vm,a| Ok(get(vm,a[0],"background"))),
-        ("setVerticalFadingEdgeEnabled", "(Z)V", |vm,a| {set(vm,a[0],"verticalFade",a[1]); Ok(JValue::Null)}),
-        ("isVerticalFadingEdgeEnabled", "()Z", |vm,a| Ok(JValue::Int(get(vm,a[0],"verticalFade").as_int()))),
-        ("scrollTo", "(II)V", |vm,a| {set(vm,a[0],"scrollX",a[1]);set(vm,a[0],"scrollY",a[2]); Ok(JValue::Null)}),
-        ("getScrollX", "()I", |vm,a| Ok(JValue::Int(get(vm,a[0],"scrollX").as_int()))),
-        ("getScrollY", "()I", |vm,a| Ok(JValue::Int(get(vm,a[0],"scrollY").as_int()))),
+        ("isHorizontalFadingEdgeEnabled", "()Z", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "horizontalFade").as_int()))
+        }),
+        ("setVerticalFadingEdgeEnabled", "(Z)V", |vm, a| {
+            set(vm, a[0], "verticalFade", a[1]);
+            Ok(JValue::Null)
+        }),
+        ("isVerticalFadingEdgeEnabled", "()Z", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "verticalFade").as_int()))
+        }),
+        ("scrollTo", "(II)V", scroll_to),
+        ("setOnScrollChangeListener", "(Landroid/view/View$OnScrollChangeListener;)V", |vm, a| {
+            set(vm, a[0], "scrollChange", a[1]);
+            Ok(JValue::Null)
+        }),
+        ("getScrollX", "()I", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "scrollX").as_int()))
+        }),
+        ("getScrollY", "()I", |vm, a| {
+            Ok(JValue::Int(get(vm, a[0], "scrollY").as_int()))
+        }),
         (
             "setOnFocusChangeListener",
             "(Landroid/view/View$OnFocusChangeListener;)V",
             noop,
         ),
-    ] {
-        register(vm, "Landroid/view/View;", name, sig, true, f)?;
-    }
-    register(
-        vm,
-        "Landroid/view/View;",
-        "setVisibility",
-        "(I)V",
-        true,
-        visibility,
-    )?;
+        ("setVisibility", "(I)V", visibility),
+    ])?;
     register(
         vm,
         "Landroid/view/View;",
@@ -602,6 +928,13 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         ("setCompoundDrawablePadding", "(I)V", |vm,a| {set(vm,a[0],"drawablePadding",a[1]);Ok(JValue::Null)}),
         ("getCompoundDrawablePadding", "()I", |vm,a| Ok(JValue::Int(get(vm,a[0],"drawablePadding").as_int()))),
         ("getText", "()Ljava/lang/CharSequence;", get_text),
+        ("setTextIsSelectable", "(Z)V", |vm, a| {
+            set(vm, a[0], "textSelectable", a[1]);
+            Ok(JValue::Null)
+        }),
+        ("isTextSelectable", "()Z", |vm, a| {
+            Ok(JValue::Int(i32::from(get(vm, a[0], "textSelectable").truthy())))
+        }),
         ("setTextColor", "(I)V", |vm, a| { set(vm, a[0], "textColor", a[1]); Ok(JValue::Null) }),
         ("getCurrentTextColor", "()I", |vm, a| Ok(JValue::Int(get(vm, a[0], "textColor").as_int()))),
         ("setGravity", "(I)V", noop),
@@ -619,11 +952,8 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         ("setHint", "(Ljava/lang/CharSequence;)V", hint),
         ("setError", "(Ljava/lang/CharSequence;)V", error),
         ("setInputType", "(I)V", |vm, a| {
-            let input = a[1].as_int();
             set(vm, a[0], "inputType", a[1]);
-            let hidden = matches!(input & 0xFFF, 0x81 | 0xE1 | 0x12);
-            string(vm, a[0], "kind", if hidden { "password" } else { "text" });
-            Ok(JValue::Null)
+            refresh_text_input_kind(vm, a[0])
         }),
         ("getInputType", "()I", |vm,a| Ok(JValue::Int(get(vm,a[0],"inputType").as_int()))),
         ("setOnEditorActionListener", "(Landroid/widget/TextView$OnEditorActionListener;)V", |vm,a| {
@@ -642,7 +972,11 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         ("setAllCaps", "(Z)V", |vm,a| {set(vm,a[0],"allCaps",a[1]); Ok(JValue::Null)}),
         ("isAllCaps", "()Z", |vm,a| Ok(JValue::Int(get(vm,a[0],"allCaps").as_int()))),
         ("setTransformationMethod", "(Landroid/text/method/TransformationMethod;)V", |vm,a| {
-            set(vm,a[0],"transformationMethod",a[1]); Ok(JValue::Null)
+            set(vm, a[0], "transformationMethod", a[1]);
+            if matches!(text(vm, get(vm, a[0], "kind")).as_str(), "text" | "password") {
+                refresh_text_input_kind(vm, a[0])?;
+            }
+            Ok(JValue::Null)
         }),
         ("addTextChangedListener", "(Landroid/text/TextWatcher;)V", |vm,a| {
             let mut watchers = list(vm,get(vm,a[0],"watchers"));
@@ -671,20 +1005,46 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         editable,
     )?;
     for signature in ["(I)V", "(II)V"] {
-        register(vm,"Landroid/widget/EditText;","setSelection",signature,true,select_text)?;
+        register(
+            vm,
+            "Landroid/widget/EditText;",
+            "setSelection",
+            signature,
+            true,
+            select_text,
+        )?;
     }
-    register(vm,"Landroid/widget/TextView;","getSelectionStart","()I",true,|vm,a| {
-        Ok(JValue::Int(get(vm,a[0],"selectionStart").as_int()))
-    })?;
-    register(vm,"Landroid/widget/TextView;","getSelectionEnd","()I",true,|vm,a| {
-        Ok(JValue::Int(get(vm,a[0],"selectionEnd").as_int()))
-    })?;
-    register(vm,"Landroid/widget/CompoundButton;","toggle","()V",true,|vm,a| {
-        let next = JValue::Int(i32::from(is_checked(vm,a)?.is_zero()));
-        checked(vm,&[a[0],next])
-    })?;
-    for sig in ["(Landroid/view/View;I)V", "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V"] {
-        register(vm, "Landroid/view/ViewGroup;", "addView", sig, true, add_indexed)?;
+    register_methods(vm, "Landroid/widget/TextView;", true, &[
+        (
+            "getSelectionStart",
+            "()I",
+            |vm, a| Ok(JValue::Int(get(vm, a[0], "selectionStart").as_int())),
+        ),
+        ("getSelectionEnd", "()I", |vm, a| Ok(JValue::Int(get(vm, a[0], "selectionEnd").as_int()))),
+    ])?;
+    register(
+        vm,
+        "Landroid/widget/CompoundButton;",
+        "toggle",
+        "()V",
+        true,
+        |vm, a| {
+            let next = JValue::Int(i32::from(is_checked(vm, a)?.is_zero()));
+            checked(vm, &[a[0], next])
+        },
+    )?;
+    for sig in [
+        "(Landroid/view/View;I)V",
+        "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V",
+    ] {
+        register(
+            vm,
+            "Landroid/view/ViewGroup;",
+            "addView",
+            sig,
+            true,
+            add_indexed,
+        )?;
     }
     for sig in [
         "(Landroid/view/View;)V",
@@ -701,17 +1061,28 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         )?;
     }
     for (name, sig, f) in [
-        ("getChildCount", "()I", child_count as fn(&mut Vm, &[JValue]) -> R),
+        (
+            "getChildCount",
+            "()I",
+            child_count as fn(&mut Vm, &[JValue]) -> R,
+        ),
         ("getChildAt", "(I)Landroid/view/View;", child_at),
         ("indexOfChild", "(Landroid/view/View;)I", child_index),
         ("removeViewAt", "(I)V", remove_at),
         ("removeViews", "(II)V", remove_children),
         ("setClipChildren", "(Z)V", |vm, a| {
-            set(vm, a[0], "clipChildren", JValue::Int(i32::from(a[1].as_int() != 0)));
+            set(
+                vm,
+                a[0],
+                "clipChildren",
+                JValue::Int(i32::from(a[1].as_int() != 0)),
+            );
             Ok(JValue::Null)
         }),
         ("getClipChildren", "()Z", |vm, a| {
-            Ok(JValue::Int(i32::from(get(vm, a[0], "clipChildren") != JValue::Int(0))))
+            Ok(JValue::Int(i32::from(
+                get(vm, a[0], "clipChildren") != JValue::Int(0),
+            )))
         }),
     ] {
         register(vm, "Landroid/view/ViewGroup;", name, sig, true, f)?;
@@ -735,9 +1106,14 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         Ok(JValue::Null)
     })?;
     register(vm, nested, "isFillViewport", "()Z", true, |vm, a| {
-        Ok(JValue::Int(i32::from(get(vm, a[0], "fillViewport") == JValue::Int(1))))
+        Ok(JValue::Int(i32::from(
+            get(vm, a[0], "fillViewport") == JValue::Int(1),
+        )))
     })?;
-    for class in ["Landroid/widget/ScrollView;", "Landroid/widget/HorizontalScrollView;"] {
+    for class in [
+        "Landroid/widget/ScrollView;",
+        "Landroid/widget/HorizontalScrollView;",
+    ] {
         register(vm, class, "setFillViewport", "(Z)V", true, noop)?;
     }
     register(
@@ -748,8 +1124,10 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         true,
         clear,
     )?;
-    register(vm, "Landroid/view/View;", "setLayoutDirection", "(I)V", true, set_direction)?;
-    register(vm, "Landroid/view/View;", "getLayoutDirection", "()I", true, direction)?;
+    register_methods(vm, "Landroid/view/View;", true, &[
+        ("setLayoutDirection", "(I)V", set_direction),
+        ("getLayoutDirection", "()I", direction),
+    ])?;
     for name in ["setOrientation", "setGravity"] {
         register(
             vm,
@@ -760,84 +1138,84 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
             noop,
         )?;
     }
-    register(vm, "Landroid/widget/LinearLayout;", "setWeightSum", "(F)V", true, noop)?;
+    register_methods(vm, "Landroid/widget/LinearLayout;", true, &[
+        ("setWeightSum", "(F)V", noop),
+        ("setOrientation", "(I)V", orientation),
+    ])?;
+    register_methods(vm, "Landroid/widget/CompoundButton;", true, &[
+        ("setChecked", "(Z)V", checked),
+        ("isChecked", "()Z", is_checked),
+        (
+            "setOnCheckedChangeListener",
+            "(Landroid/widget/CompoundButton$OnCheckedChangeListener;)V",
+            checked_listener,
+        ),
+        ("setButtonTintList", "(Landroid/content/res/ColorStateList;)V", noop),
+    ])?;
+    install_layout_params(vm)?;
     register(
         vm,
-        "Landroid/widget/LinearLayout;",
-        "setOrientation",
+        "Landroid/view/ViewGroup;",
+        "setDescendantFocusability",
         "(I)V",
         true,
-        orientation,
+        |vm, a| {
+            set(vm, a[0], "descendantFocusability", a[1]);
+            Ok(JValue::Null)
+        },
     )?;
-    register(
-        vm,
-        "Landroid/widget/CompoundButton;",
-        "setChecked",
-        "(Z)V",
-        true,
-        checked,
-    )?;
-    register(
-        vm,
-        "Landroid/widget/CompoundButton;",
-        "isChecked",
-        "()Z",
-        true,
-        is_checked,
-    )?;
-    register(
-        vm,
-        "Landroid/widget/CompoundButton;",
-        "setOnCheckedChangeListener",
-        "(Landroid/widget/CompoundButton$OnCheckedChangeListener;)V",
-        true,
-        checked_listener,
-    )?;
-    register(
-        vm,
-        "Landroid/widget/CompoundButton;",
-        "setButtonTintList",
-        "(Landroid/content/res/ColorStateList;)V",
-        true,
-        noop,
-    )?;
-    install_layout_params(vm)?;
-    register(vm,"Landroid/view/ViewGroup;","setDescendantFocusability","(I)V",true,|vm,a|{
-        set(vm,a[0],"descendantFocusability",a[1]);Ok(JValue::Null)
-    })?;
-    register(vm, "Landroid/view/View;", "setBackgroundResource", "(I)V", true, |vm,a| {
-        set(vm,a[0],"backgroundResource",a[1]);
-        set(vm,a[0],"background",JValue::Null);
-        Ok(JValue::Null)
-    })?;
-    register(vm, "Landroid/view/View;", "setRotation", "(F)V", true, |vm,a| {
-        set(vm,a[0],"rotation",a[1]);
-        Ok(JValue::Null)
-    })?;
-    register(vm, "Landroid/view/View;", "getRotation", "()F", true, |vm,a| {
-        let value = get(vm,a[0],"rotation");
-        Ok(if value.is_null_ref() { JValue::Float(0.0) } else { value })
-    })?;
-    for class in ["Landroid/widget/Switch;","Landroidx/appcompat/widget/SwitchCompat;"] {
-        register(vm,class,"setShowText","(Z)V",true,|vm,a|{
-            set(vm,a[0],"showText",a[1]); Ok(JValue::Null)
-        })?;
-        register(vm,class,"getShowText","()Z",true,|vm,a|{
-            let value = get(vm,a[0],"showText");
-            Ok(if value.is_null_ref() { JValue::Int(1) } else { value })
-        })?;
-        register(vm,class,"setSwitchMinWidth","(I)V",true,|vm,a|{
-            set(vm,a[0],"switchMinWidth",a[1]); Ok(JValue::Null)
-        })?;
-        register(vm,class,"getSwitchMinWidth","()I",true,|vm,a|{
-            Ok(JValue::Int(get(vm,a[0],"switchMinWidth").as_int()))
-        })?;
-        register(vm,class,"setTrackTintList","(Landroid/content/res/ColorStateList;)V",true,|vm,a|{
-            set(vm,a[0],"trackTint",a[1]); Ok(JValue::Null)
-        })?;
-        register(vm,class,"setThumbTintList","(Landroid/content/res/ColorStateList;)V",true,|vm,a|{
-            set(vm,a[0],"thumbTint",a[1]); Ok(JValue::Null)
-        })?;
+    register_methods(vm, "Landroid/view/View;", true, &[
+        ("setBackgroundResource", "(I)V", |vm, a| {
+            set(vm, a[0], "backgroundResource", a[1]);
+            set(vm, a[0], "background", JValue::Null);
+            Ok(JValue::Null)
+        }),
+        ("setRotation", "(F)V", |vm, a| {
+            set(vm, a[0], "rotation", a[1]);
+            Ok(JValue::Null)
+        }),
+        ("getRotation", "()F", |vm, a| {
+            let value = get(vm, a[0], "rotation");
+            Ok(if value.is_null_ref() {
+                JValue::Float(0.0)
+            } else {
+                value
+            })
+        }),
+    ])?;
+    for class in [
+        "Landroid/widget/Switch;",
+        "Landroidx/appcompat/widget/SwitchCompat;",
+    ] {
+        register_methods(vm, class, true, &[
+            ("setShowText", "(Z)V", |vm, a| {
+                set(vm, a[0], "showText", a[1]);
+                Ok(JValue::Null)
+            }),
+            ("getShowText", "()Z", |vm, a| {
+                let value = get(vm, a[0], "showText");
+                Ok(if value.is_null_ref() {
+                    JValue::Int(1)
+                } else {
+                    value
+                })
+            }),
+            ("setSwitchMinWidth", "(I)V", |vm, a| {
+                set(vm, a[0], "switchMinWidth", a[1]);
+                Ok(JValue::Null)
+            }),
+            ("getSwitchMinWidth", "()I", |vm, a| {
+                Ok(JValue::Int(get(vm, a[0], "switchMinWidth").as_int()))
+            }),
+            ("setTrackTintList", "(Landroid/content/res/ColorStateList;)V", |vm, a| {
+                set(vm, a[0], "trackTint", a[1]);
+                Ok(JValue::Null)
+            }),
+            ("setThumbTintList", "(Landroid/content/res/ColorStateList;)V", |vm, a| {
+                set(vm, a[0], "thumbTint", a[1]);
+                Ok(JValue::Null)
+            }),
+        ])?;
     }
     install_colors(vm)?;
     register(
@@ -851,9 +1229,21 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
     recycler::install(vm)?;
     install_layers(vm)?;
     for (class, name, sig) in [
-        ("Landroid/widget/ImageView;", "setScaleType", "(Landroid/widget/ImageView$ScaleType;)V"),
-        ("Landroid/widget/ImageView;", "setImageBitmap", "(Landroid/graphics/Bitmap;)V"),
-        ("Landroid/widget/ImageView;", "setImageDrawable", "(Landroid/graphics/drawable/Drawable;)V"),
+        (
+            "Landroid/widget/ImageView;",
+            "setScaleType",
+            "(Landroid/widget/ImageView$ScaleType;)V",
+        ),
+        (
+            "Landroid/widget/ImageView;",
+            "setImageBitmap",
+            "(Landroid/graphics/Bitmap;)V",
+        ),
+        (
+            "Landroid/widget/ImageView;",
+            "setImageDrawable",
+            "(Landroid/graphics/drawable/Drawable;)V",
+        ),
         ("Landroid/view/ViewOutlineProvider;", "<init>", "()V"),
     ] {
         register(vm, class, name, sig, true, noop)?;
@@ -874,18 +1264,39 @@ pub(super) fn install_layout_params(vm: &mut Vm) -> Result<(), String> {
         register(vm, class, "<init>", sig, true, init_layout_params)?;
     }
     let margin = "Landroid/view/ViewGroup$MarginLayoutParams;";
-    register(vm,margin,"setMarginStart","(I)V",true,|vm,a| {set(vm,a[0],"start",a[1]);Ok(JValue::Null)})?;
-    register(vm,margin,"setMarginEnd","(I)V",true,|vm,a| {set(vm,a[0],"end",a[1]);Ok(JValue::Null)})?;
-    register(vm,margin,"getMarginStart","()I",true,|vm,a| Ok(JValue::Int(get(vm,a[0],"start").as_int())))?;
-    register(vm,margin,"getMarginEnd","()I",true,|vm,a| Ok(JValue::Int(get(vm,a[0],"end").as_int())))?;
-    register(vm, "Landroid/view/ViewGroup$MarginLayoutParams;", "setMargins", "(IIII)V", true, set_margins)?;
+    register(vm, margin, "setMarginStart", "(I)V", true, |vm, a| {
+        set(vm, a[0], "start", a[1]);
+        Ok(JValue::Null)
+    })?;
+    register(vm, margin, "setMarginEnd", "(I)V", true, |vm, a| {
+        set(vm, a[0], "end", a[1]);
+        Ok(JValue::Null)
+    })?;
+    register(vm, margin, "getMarginStart", "()I", true, |vm, a| {
+        Ok(JValue::Int(get(vm, a[0], "start").as_int()))
+    })?;
+    register(vm, margin, "getMarginEnd", "()I", true, |vm, a| {
+        Ok(JValue::Int(get(vm, a[0], "end").as_int()))
+    })?;
+    register(
+        vm,
+        "Landroid/view/ViewGroup$MarginLayoutParams;",
+        "setMargins",
+        "(IIII)V",
+        true,
+        set_margins,
+    )?;
     Ok(())
 }
 
 pub(super) fn install_drawable_styles(vm: &mut Vm) -> Result<(), String> {
     install_gradients(vm)?;
     for (class, name, sig) in [
-        ("Landroid/graphics/drawable/ColorDrawable;", "<init>", "(I)V"),
+        (
+            "Landroid/graphics/drawable/ColorDrawable;",
+            "<init>",
+            "(I)V",
+        ),
         (
             "Landroid/graphics/drawable/GradientDrawable;",
             "<init>",
@@ -901,8 +1312,16 @@ pub(super) fn install_drawable_styles(vm: &mut Vm) -> Result<(), String> {
             "setColor",
             "(I)V",
         ),
-        ("Landroid/graphics/drawable/GradientDrawable;", "setCornerRadius", "(F)V"),
-        ("Landroid/graphics/drawable/GradientDrawable;", "setStroke", "(II)V"),
+        (
+            "Landroid/graphics/drawable/GradientDrawable;",
+            "setCornerRadius",
+            "(F)V",
+        ),
+        (
+            "Landroid/graphics/drawable/GradientDrawable;",
+            "setStroke",
+            "(II)V",
+        ),
     ] {
         register(vm, class, name, sig, true, noop)?;
     }
@@ -911,23 +1330,39 @@ pub(super) fn install_drawable_styles(vm: &mut Vm) -> Result<(), String> {
 
 fn install_gradients(vm: &mut Vm) -> Result<(), String> {
     let class = "Landroid/graphics/drawable/GradientDrawable;";
-    register(vm, class, "<init>", "(Landroid/graphics/drawable/GradientDrawable$Orientation;[I)V", true, |vm, a| {
-        set(vm, a[0], "orientation", a[1]);
-        set(vm, a[0], "colors", a[2]);
-        Ok(JValue::Null)
-    })?;
+    register(
+        vm,
+        class,
+        "<init>",
+        "(Landroid/graphics/drawable/GradientDrawable$Orientation;[I)V",
+        true,
+        |vm, a| {
+            set(vm, a[0], "orientation", a[1]);
+            set(vm, a[0], "colors", a[2]);
+            Ok(JValue::Null)
+        },
+    )?;
     macro_rules! property {
         ($name:literal, $setter:literal, $getter:literal, $ty:literal) => {
-            register(vm, class, $setter, concat!("(", $ty, ")V"), true, |vm, a| {
-                set(vm, a[0], $name, a[1]);
-                Ok(JValue::Null)
-            })?;
-            register(vm, class, $getter, concat!("()", $ty), true, |vm, a| Ok(get(vm, a[0], $name)))?;
+            register_methods(vm, class, true, &[
+                ($setter, concat!("(", $ty, ")V"), |vm, a| {
+                    set(vm, a[0], $name, a[1]);
+                    Ok(JValue::Null)
+                }),
+                ($getter, concat!("()", $ty), |vm, a| {
+                    Ok(get(vm, a[0], $name))
+                }),
+            ])?;
         };
     }
     property!("colors", "setColors", "getColors", "[I");
     property!("radii", "setCornerRadii", "getCornerRadii", "[F");
-    property!("orientation", "setOrientation", "getOrientation", "Landroid/graphics/drawable/GradientDrawable$Orientation;");
+    property!(
+        "orientation",
+        "setOrientation",
+        "getOrientation",
+        "Landroid/graphics/drawable/GradientDrawable$Orientation;"
+    );
     register(vm, class, "setAlpha", "(I)V", true, |vm, a| {
         set(vm, a[0], "alpha", a[1]);
         Ok(JValue::Null)
@@ -942,78 +1377,100 @@ fn install_gradients(vm: &mut Vm) -> Result<(), String> {
 
 fn install_layers(vm: &mut Vm) -> Result<(), String> {
     const LAYER: &str = "Landroid/graphics/drawable/LayerDrawable;";
-    register(vm, LAYER, "<init>", "([Landroid/graphics/drawable/Drawable;)V", true, |vm,a| {
-        let values = list(vm,a[1]);
-        if values.len() > 256 { return Err(failure(vm,"drawable layer limit")); }
-        let items = array(vm,values)?;
-        set(vm,a[0],"layers",items);
-        Ok(JValue::Null)
-    })?;
-    register(vm,LAYER,"getNumberOfLayers","()I",true,|vm,a| {
-        Ok(JValue::Int(list(vm,get(vm,a[0],"layers")).len() as i32))
-    })?;
-    fn index(vm:&mut Vm,a:&[JValue])->Result<usize, NatErr> {
-        let i=a[1].as_int() as usize;
-        if i>=list(vm,get(vm,a[0],"layers")).len(){return Err(failure(vm,"drawable layer index"));}
+    register_methods(vm, LAYER, true, &[
+        ("<init>", "([Landroid/graphics/drawable/Drawable;)V", |vm, a| {
+            let values = list(vm, a[1]);
+            if values.len() > 256 {
+                return Err(failure(vm, "drawable layer limit"));
+            }
+            let items = array(vm, values)?;
+            set(vm, a[0], "layers", items);
+            Ok(JValue::Null)
+        }),
+        ("getNumberOfLayers", "()I", |vm, a| {
+            Ok(JValue::Int(list(vm, get(vm, a[0], "layers")).len() as i32))
+        }),
+    ])?;
+    fn index(vm: &mut Vm, a: &[JValue]) -> Result<usize, NatErr> {
+        let i = a[1].as_int() as usize;
+        if i >= list(vm, get(vm, a[0], "layers")).len() {
+            return Err(failure(vm, "drawable layer index"));
+        }
         Ok(i)
     }
-    register(vm,LAYER,"getDrawable","(I)Landroid/graphics/drawable/Drawable;",true,|vm,a|{
-        let i=index(vm,a)?;
-        Ok(list(vm,get(vm,a[0],"layers"))[i])
-    })?;
-    register(vm,LAYER,"setLayerInset","(IIIII)V",true,|vm,a|{
-        let i=index(vm,a)?;
-        for (edge,value) in ["InsetLeft","InsetTop","InsetRight","InsetBottom"].iter().zip(&a[2..]) {
-            set(vm,a[0],&format!("{i}:{edge}"),*value);
-        }
-        Ok(JValue::Null)
-    })?;
+    register_methods(vm, LAYER, true, &[
+        ("getDrawable", "(I)Landroid/graphics/drawable/Drawable;", |vm, a| {
+            let i = index(vm, a)?;
+            Ok(list(vm, get(vm, a[0], "layers"))[i])
+        }),
+        ("setLayerInset", "(IIIII)V", |vm, a| {
+            let i = index(vm, a)?;
+            for (edge, value) in ["InsetLeft", "InsetTop", "InsetRight", "InsetBottom"]
+                .iter()
+                .zip(&a[2..])
+            {
+                set(vm, a[0], &format!("{i}:{edge}"), *value);
+            }
+            Ok(JValue::Null)
+        }),
+    ])?;
     macro_rules! field {
         ($name:literal,$default:expr) => {
-            register(vm,LAYER,concat!("setLayer",$name),"(II)V",true,|vm,a|{
-                let i=index(vm,a)?;
-                set(vm,a[0],&format!("{i}:{}",$name),a[2]);
-                Ok(JValue::Null)
-            })?;
-            register(vm,LAYER,concat!("getLayer",$name),"(I)I",true,|vm,a|{
-                let i=index(vm,a)?;
-                Ok(match get(vm,a[0],&format!("{i}:{}",$name)) {
-                    JValue::Null => JValue::Int($default),
-                    v=>v,
-                })
-            })?;
+            register_methods(vm, LAYER, true, &[
+                (concat!("setLayer", $name), "(II)V", |vm, a| {
+                    let i = index(vm, a)?;
+                    set(vm, a[0], &format!("{i}:{}", $name), a[2]);
+                    Ok(JValue::Null)
+                }),
+                (concat!("getLayer", $name), "(I)I", |vm, a| {
+                    let i = index(vm, a)?;
+                    Ok(match get(vm, a[0], &format!("{i}:{}", $name)) {
+                        JValue::Null => JValue::Int($default),
+                        v => v,
+                    })
+                }),
+            ])?;
         };
     }
-    field!("InsetLeft",0);
-    field!("InsetRight",0);
-    field!("InsetTop",0);
-    field!("InsetBottom",0);
-    field!("Width",-1);
-    field!("Height",-1);
-    field!("Gravity",0);
+    field!("InsetLeft", 0);
+    field!("InsetRight", 0);
+    field!("InsetTop", 0);
+    field!("InsetBottom", 0);
+    field!("Width", -1);
+    field!("Height", -1);
+    field!("Gravity", 0);
     Ok(())
 }
 
 pub(super) fn install_colors(vm: &mut Vm) -> Result<(), String> {
-    register(
-        vm,
-        "Landroid/graphics/Color;",
-        "parseColor",
-        "(Ljava/lang/String;)I",
-        false,
-        color,
-    )?;
-    register(vm, "Landroid/graphics/Color;", "rgb", "(III)I", false, |_, a| {
-        Ok(JValue::Int(-16777216 | a[0].as_int() << 16 | a[1].as_int() << 8 | a[2].as_int()))
-    })?;
-    register(vm, "Landroid/graphics/Color;", "argb", "(IIII)I", false, |_, a| {
-        Ok(JValue::Int(a[0].as_int() << 24 | a[1].as_int() << 16 | a[2].as_int() << 8 | a[3].as_int()))
-    })?;
+    register_methods(vm, "Landroid/graphics/Color;", false, &[
+        ("parseColor", "(Ljava/lang/String;)I", color),
+        ("rgb", "(III)I", |_, a| {
+            Ok(JValue::Int(
+                -16777216 | a[0].as_int() << 16 | a[1].as_int() << 8 | a[2].as_int(),
+            ))
+        }),
+        ("argb", "(IIII)I", |_, a| {
+            Ok(JValue::Int(
+                a[0].as_int() << 24 | a[1].as_int() << 16 | a[2].as_int() << 8 | a[3].as_int(),
+            ))
+        }),
+    ])?;
     for (name, f) in [
-        ("alpha", (|_, a: &[JValue]| Ok(JValue::Int(a[0].as_int() >> 24 & 0xff))) as fn(&mut Vm, &[JValue]) -> R),
-        ("red", |_, a: &[JValue]| Ok(JValue::Int(a[0].as_int() >> 16 & 0xff))),
-        ("green", |_, a: &[JValue]| Ok(JValue::Int(a[0].as_int() >> 8 & 0xff))),
-        ("blue", |_, a: &[JValue]| Ok(JValue::Int(a[0].as_int() & 0xff))),
+        (
+            "alpha",
+            (|_, a: &[JValue]| Ok(JValue::Int(a[0].as_int() >> 24 & 0xff)))
+                as fn(&mut Vm, &[JValue]) -> R,
+        ),
+        ("red", |_, a: &[JValue]| {
+            Ok(JValue::Int(a[0].as_int() >> 16 & 0xff))
+        }),
+        ("green", |_, a: &[JValue]| {
+            Ok(JValue::Int(a[0].as_int() >> 8 & 0xff))
+        }),
+        ("blue", |_, a: &[JValue]| {
+            Ok(JValue::Int(a[0].as_int() & 0xff))
+        }),
     ] {
         register(vm, "Landroid/graphics/Color;", name, "(I)I", false, f)?;
     }
@@ -1033,9 +1490,18 @@ fn indexed_children_inherit_direction_until_detached() {
     set_direction(&mut vm, &[parent, JValue::Int(1)]).unwrap();
     assert_eq!(direction(&mut vm, &[first]).unwrap(), JValue::Int(1));
     set_direction(&mut vm, &[last, JValue::Int(0)]).unwrap();
-    assert_eq!(vm.invoke_virtual_args(parent, "getClipChildren", "()Z", vec![]).unwrap(), JValue::Int(1));
-    vm.invoke_virtual_args(parent, "setClipChildren", "(Z)V", vec![JValue::Int(0)]).unwrap();
-    assert_eq!(vm.invoke_virtual_args(parent, "getClipChildren", "()Z", vec![]).unwrap(), JValue::Int(0));
+    assert_eq!(
+        vm.invoke_virtual_args(parent, "getClipChildren", "()Z", vec![])
+            .unwrap(),
+        JValue::Int(1)
+    );
+    vm.invoke_virtual_args(parent, "setClipChildren", "(Z)V", vec![JValue::Int(0)])
+        .unwrap();
+    assert_eq!(
+        vm.invoke_virtual_args(parent, "getClipChildren", "()Z", vec![])
+            .unwrap(),
+        JValue::Int(0)
+    );
     let tree = node(&mut vm, parent, 0, &mut Default::default(), &mut 0).unwrap();
     assert_eq!(tree["clipping"], "visible");
     assert_eq!(tree["direction"], 1);
@@ -1049,7 +1515,15 @@ fn indexed_children_inherit_direction_until_detached() {
 #[test]
 fn editable_mutations_update_the_control_and_utf16_selection() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    register(&mut vm, "Landroid/widget/TextView;", "setText", "(Ljava/lang/CharSequence;)V", true, set_text).unwrap();
+    register(
+        &mut vm,
+        "Landroid/widget/TextView;",
+        "setText",
+        "(Ljava/lang/CharSequence;)V",
+        true,
+        set_text,
+    )
+    .unwrap();
     let editor = allocate(&mut vm, "Landroid/widget/EditText;").unwrap();
     let initial = vm.alloc_string("a😀c");
     set_text(&mut vm, &[editor, initial]).unwrap();
@@ -1057,8 +1531,14 @@ fn editable_mutations_update_the_control_and_utf16_selection() {
     select_text(&mut vm, &[editor, JValue::Int(4)]).unwrap();
     assert!(select_text(&mut vm, &[editor, JValue::Int(5)]).is_err());
     let insert = vm.alloc_string("b");
-    let result = invoke(&mut vm, buffer, "replace",
-        "(IILjava/lang/CharSequence;)Landroid/text/Editable;", vec![JValue::Int(1), JValue::Int(3), insert]).unwrap();
+    let result = invoke(
+        &mut vm,
+        buffer,
+        "replace",
+        "(IILjava/lang/CharSequence;)Landroid/text/Editable;",
+        vec![JValue::Int(1), JValue::Int(3), insert],
+    )
+    .unwrap();
     assert_eq!(result, buffer);
     assert_eq!(text(&vm, get(&vm, editor, "text")), "abc");
     assert_eq!(get(&vm, editor, "selectionEnd"), JValue::Int(3));
@@ -1080,14 +1560,98 @@ fn tag_lookup_follows_child_order_and_removal_detaches() {
         add(&mut vm, parent, child).unwrap();
     }
     let key = vm.alloc_string("same");
-    let lookup = |vm: &mut Vm| invoke(vm, parent, "findViewWithTag",
-        "(Ljava/lang/Object;)Landroid/view/View;", vec![key]).unwrap();
+    let lookup = |vm: &mut Vm| {
+        invoke(
+            vm,
+            parent,
+            "findViewWithTag",
+            "(Ljava/lang/Object;)Landroid/view/View;",
+            vec![key],
+        )
+        .unwrap()
+    };
     assert_eq!(lookup(&mut vm), first);
-    assert!(find_tag(&mut vm, &[parent, JValue::Null]).unwrap().is_null_ref());
+    assert!(find_tag(&mut vm, &[parent, JValue::Null])
+        .unwrap()
+        .is_null_ref());
     assert!(remove_at(&mut vm, &[parent, JValue::Int(-1)]).is_err());
-    invoke(&mut vm, parent, "removeViewAt", "(I)V", vec![JValue::Int(0)]).unwrap();
+    invoke(
+        &mut vm,
+        parent,
+        "removeViewAt",
+        "(I)V",
+        vec![JValue::Int(0)],
+    )
+    .unwrap();
     assert!(get(&vm, first, "viewParent").is_null_ref());
     assert_eq!(lookup(&mut vm), second);
-    assert_eq!(child_index(&mut vm, &[parent, first]).unwrap(), JValue::Int(-1));
-    assert_eq!(child_index(&mut vm, &[parent, second]).unwrap(), JValue::Int(0));
+    assert_eq!(
+        child_index(&mut vm, &[parent, first]).unwrap(),
+        JValue::Int(-1)
+    );
+    assert_eq!(
+        child_index(&mut vm, &[parent, second]).unwrap(),
+        JValue::Int(0)
+    );
+}
+
+
+#[test]
+fn settings_views_preserve_the_guest_draw_flag() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::install(&mut vm).unwrap();
+    let view = new(&mut vm, "Landroid/view/View;").unwrap();
+    assert_eq!(
+        vm.invoke_virtual_args(view, "willNotDraw", "()Z", vec![])
+            .unwrap(),
+        JValue::Int(0),
+    );
+    for flag in [1, 0] {
+        vm.invoke_virtual_args(view, "setWillNotDraw", "(Z)V", vec![JValue::Int(flag)])
+            .unwrap();
+        assert_eq!(
+            vm.invoke_virtual_args(view, "willNotDraw", "()Z", vec![])
+                .unwrap(),
+            JValue::Int(flag),
+        );
+    }
+}
+
+
+#[test]
+fn settings_text_selection_is_exposed_to_the_renderer() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::install(&mut vm).unwrap();
+    let label = new(&mut vm, "Landroid/widget/TextView;").unwrap();
+    screen(&mut vm, label).unwrap();
+    assert!(snapshot(&mut vm).unwrap()["textSelectable"].is_null());
+    vm.invoke_virtual_args(label, "setTextIsSelectable", "(Z)V", vec![JValue::Int(1)]).unwrap();
+    assert_eq!(snapshot(&mut vm).unwrap()["textSelectable"], true);
+    assert_eq!(vm.invoke_virtual_args(label, "isTextSelectable", "()Z", vec![]).unwrap(), JValue::Int(1));
+    vm.invoke_virtual_args(label, "setTextIsSelectable", "(Z)V", vec![JValue::Int(0)]).unwrap();
+    assert!(snapshot(&mut vm).unwrap()["textSelectable"].is_null());
+}
+
+
+#[test]
+fn settings_programmatic_scroll_delivers_new_and_old_coordinates() {
+    fn on_scroll(vm: &mut Vm, a: &[JValue]) -> R {
+        assert_eq!(get(vm, a[1], "scrollY"), a[3]);
+        set(vm, a[0], "newY", a[3]);
+        set(vm, a[0], "oldY", a[5]);
+        Ok(JValue::Null)
+    }
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::install(&mut vm).unwrap();
+    let class = "Lruntime/ScrollTestListener;";
+    vm.define_host_class(class).unwrap();
+    register(&mut vm, class, "onScrollChange", "(Landroid/view/View;IIII)V", true, on_scroll).unwrap();
+    let listener = new(&mut vm, class).unwrap();
+    let view = new(&mut vm, "Landroid/widget/ScrollView;").unwrap();
+    vm.invoke_virtual_args(view, "setOnScrollChangeListener", "(Landroid/view/View$OnScrollChangeListener;)V", vec![listener]).unwrap();
+    for y in [10, 30, 30] {
+        vm.invoke_virtual_args(view, "scrollTo", "(II)V", vec![JValue::Int(0), JValue::Int(y)]).unwrap();
+    }
+    assert_eq!(get(&vm, listener, "newY"), JValue::Int(30));
+    assert_eq!(get(&vm, listener, "oldY"), JValue::Int(10));
 }

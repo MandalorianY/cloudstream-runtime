@@ -1,8 +1,10 @@
-//! Render an Android Spinner with the settings tree's existing single-choice controls.
+//! Render Android adapter choices with the settings tree's single-choice controls.
 use super::*;
 use dexvm::vm::object::ArrayData;
 
 const SPINNER: &str = "Landroid/widget/Spinner;";
+const AUTOCOMPLETE: &str = "Landroid/widget/AutoCompleteTextView;";
+const LIST_ADAPTER: &str = "Landroid/widget/ListAdapter;";
 const ABS_SPINNER: &str = "Landroid/widget/AbsSpinner;";
 const ADAPTER_VIEW: &str = "Landroid/widget/AdapterView;";
 const ARRAY_ADAPTER: &str = "Landroid/widget/ArrayAdapter;";
@@ -208,32 +210,99 @@ pub(super) fn refresh(vm: &mut Vm, spinner: JValue) -> R {
     )
 }
 
-fn show_choices(vm: &mut Vm, spinner: JValue) -> R {
-    let adapter = get(vm, spinner, "spinnerAdapter");
+fn is_autocomplete(vm: &Vm, editor: JValue) -> bool {
+    get(vm, editor, "autocomplete").truthy()
+}
+
+pub(super) fn has_autocomplete_choices(vm: &Vm, editor: JValue) -> bool {
+    is_autocomplete(vm, editor)
+        && !get(vm, editor, "credentialInput").truthy()
+        && !get(vm, editor, "completionAdapter").is_null_ref()
+}
+
+pub(super) fn dismiss_autocomplete(vm: &mut Vm, editor: JValue) -> R {
+    let dialog = get(vm, editor, "completionDialog");
+    if !dialog.is_null_ref() {
+        set(vm, editor, "completionDialog", JValue::Null);
+        dialogs::dismiss(vm, &[dialog])?;
+    }
+    Ok(JValue::Null)
+}
+
+fn autocomplete_init(vm: &mut Vm, args: &[JValue]) -> R {
+    widgets::init(vm, args)?;
+    set(vm, args[0], "autocomplete", JValue::Int(1));
+    string(vm, args[0], "kind", "text");
+    Ok(JValue::Null)
+}
+
+fn set_completion_adapter(vm: &mut Vm, args: &[JValue]) -> R {
+    let adapter = args[1];
+    if !adapter.is_null_ref() {
+        let class = vm.object_class(adapter).ok_or_else(|| failure(vm, "invalid suggestion adapter"))?;
+        let expected = vm.ensure_class_by_desc(LIST_ADAPTER).map_err(NatErr::Fatal)?;
+        if !vm.is_assignable(class, expected).map_err(NatErr::Fatal)? {
+            return Err(failure(vm, "invalid suggestion adapter"));
+        }
+    }
+    dismiss_autocomplete(vm, args[0])?;
+    set(vm, args[0], "completionAdapter", adapter);
+    Ok(JValue::Null)
+}
+
+pub(super) fn show_autocomplete(vm: &mut Vm, args: &[JValue]) -> R {
+    show_choices(vm, args[0])?;
+    Ok(JValue::Null)
+}
+
+fn show_choices(vm: &mut Vm, control: JValue) -> R {
+    let completion = is_autocomplete(vm, control);
+    let adapter = if completion {
+        if !has_autocomplete_choices(vm, control) {
+            return Ok(JValue::Int(0));
+        }
+        get(vm, control, "completionAdapter")
+    } else {
+        get(vm, control, "spinnerAdapter")
+    };
     let count = count(vm, adapter)?;
+    if completion {
+        dismiss_autocomplete(vm, control)?;
+        if count > 512 {
+            return Err(failure(vm, "settings suggestion limit"));
+        }
+    }
     if count <= 0 {
         return Ok(JValue::Int(0));
     }
     let dialog = new(vm, "Landroid/app/Dialog;")?;
-    let prompt = get(vm, spinner, "prompt");
+    let prompt = get(vm, control, if completion { "hint" } else { "prompt" });
     set(vm, dialog, "text", prompt);
-    let selected = position(vm, &[spinner])?;
+    let selected = if completion { JValue::Int(-1) } else { position(vm, &[control])? };
     for index in 0..count {
         let index = JValue::Int(index);
         let button = new(vm, "Landroid/widget/Button;")?;
         string(vm, button, "kind", "choice");
-        let view = invoke(
-            vm,
-            adapter,
-            "getDropDownView",
-            VIEW_ARGS,
-            vec![index, JValue::Null, spinner],
-        )?;
-        let mut label = get(vm, view, "text");
-        if label.is_null_ref() {
+        let label = if completion {
             let item = item(vm, adapter, index)?;
-            label = item_text(vm, item)?;
-        }
+            set(vm, button, "completionSource", adapter);
+            item_text(vm, item)?
+        } else {
+            let view = invoke(
+                vm,
+                adapter,
+                "getDropDownView",
+                VIEW_ARGS,
+                vec![index, JValue::Null, control],
+            )?;
+            let label = get(vm, view, "text");
+            if label.is_null_ref() {
+                let item = item(vm, adapter, index)?;
+                item_text(vm, item)?
+            } else {
+                label
+            }
+        };
         set(vm, button, "text", label);
         set(
             vm,
@@ -241,32 +310,53 @@ fn show_choices(vm: &mut Vm, spinner: JValue) -> R {
             "checked",
             JValue::Int(i32::from(index == selected)),
         );
-        set(vm, button, "spinnerOwner", spinner);
-        set(vm, button, "spinnerDialog", dialog);
-        set(vm, button, "spinnerPosition", index);
+        set(vm, button, "choiceOwner", control);
+        set(vm, button, "choiceDialog", dialog);
+        set(vm, button, "choicePosition", index);
         add(vm, dialog, button)?;
     }
     screen(vm, dialog)?;
+    if completion {
+        set(vm, control, "completionDialog", dialog);
+    }
     Ok(JValue::Int(1))
 }
 
-fn choose(vm: &mut Vm, spinner: JValue, option: JValue) -> R {
-    let dialog = get(vm, option, "spinnerDialog");
-    let index = get(vm, option, "spinnerPosition");
-    let adapter = get(vm, spinner, "spinnerAdapter");
-    if !(0..count(vm, adapter)?).contains(&index.as_int()) {
-        return Err(failure(vm, "settings options changed"));
+fn choose(vm: &mut Vm, control: JValue, option: JValue) -> R {
+    let dialog = get(vm, option, "choiceDialog");
+    let index = get(vm, option, "choicePosition");
+    if is_autocomplete(vm, control) {
+        let adapter = get(vm, control, "completionAdapter");
+        if !has_autocomplete_choices(vm, control)
+            || adapter != get(vm, option, "completionSource")
+            || dialog != get(vm, control, "completionDialog")
+            || !(0..count(vm, adapter)?).contains(&index.as_int())
+        {
+            return Err(failure(vm, "settings options changed"));
+        }
+        let chosen = item(vm, adapter, index)?;
+        let label = item_text(vm, chosen)?;
+        if text(vm, label) != text(vm, get(vm, option, "text")) {
+            return Err(failure(vm, "settings options changed"));
+        }
+        dismiss_autocomplete(vm, control)?;
+        widgets::set_text(vm, &[control, label])?;
+    } else {
+        let adapter = get(vm, control, "spinnerAdapter");
+        if !(0..count(vm, adapter)?).contains(&index.as_int()) {
+            return Err(failure(vm, "settings options changed"));
+        }
+        dialogs::dismiss(vm, &[dialog])?;
+        set_selection(vm, &[control, index])?;
+        refresh(vm, control)?;
     }
-    dialogs::dismiss(vm, &[dialog])?;
-    set_selection(vm, &[spinner, index])?;
-    refresh(vm, spinner)?;
     Ok(JValue::Int(1))
 }
 
 pub(super) fn click(vm: &mut Vm, control: JValue) -> Option<R> {
-    let spinner = get(vm, control, "spinnerOwner");
-    if !spinner.is_null_ref() {
-        return Some(choose(vm, spinner, control));
+    let owner = get(vm, control, "choiceOwner");
+    if !owner.is_null_ref() {
+        return Some(choose(vm, owner, control));
     }
     if matches!(get(vm, control, "selection"), JValue::Int(_)) {
         return Some(show_choices(vm, control));
@@ -275,6 +365,25 @@ pub(super) fn click(vm: &mut Vm, control: JValue) -> Option<R> {
 }
 
 pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
+    let class = vm.define_host_class(AUTOCOMPLETE).map_err(|error| error.to_string())?;
+    let editor = vm.ensure_class_by_desc("Landroid/widget/EditText;").map_err(|error| error.to_string())?;
+    vm.classes[class as usize].superclass = Some(editor);
+    register_methods(vm, AUTOCOMPLETE, true, &[
+        ("<init>", "(Landroid/content/Context;)V", autocomplete_init),
+        ("setThreshold", "(I)V", |vm, args| {
+            set(vm, args[0], "completionThreshold", JValue::Int(args[1].as_int().max(1)));
+            Ok(JValue::Null)
+        }),
+        ("setDropDownWidth", "(I)V", |vm, args| {
+            set(vm, args[0], "completionWidth", args[1]);
+            Ok(JValue::Null)
+        }),
+        ("setAdapter", "(Landroid/widget/ListAdapter;)V", set_completion_adapter),
+        ("getAdapter", "()Landroid/widget/ListAdapter;", |vm, args| {
+            Ok(get(vm, args[0], "completionAdapter"))
+        }),
+        ("showDropDown", "()V", show_autocomplete),
+    ])?;
     for signature in [
         "(Landroid/content/Context;)V",
         "(Landroid/content/Context;I)V",

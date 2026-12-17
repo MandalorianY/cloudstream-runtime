@@ -11,7 +11,9 @@ fn is_class(vm: &Vm, v: JValue, name: &str) -> bool {
     };
     let mut class = Some(vm.arena.objects[id as usize].class);
     for _ in 0..vm.classes.len() {
-        let Some(c) = class else { break; };
+        let Some(c) = class else {
+            break;
+        };
         if vm.str_of(vm.classes[c as usize].descriptor) == name {
             return true;
         }
@@ -127,7 +129,9 @@ fn style(vm: &Vm, face: JValue) -> i32 {
 // the latter with a map discards its layout, parent and click callbacks.
 fn store_face(vm: &mut Vm, view: JValue, face: JValue) {
     if let JValue::Obj(id) = view {
-        if let Some(Native::AndroidView { properties, .. }) = &mut vm.arena.objects[id as usize].native {
+        if let Some(Native::AndroidView { properties, .. }) =
+            &mut vm.arena.objects[id as usize].native
+        {
             properties.typeface = face;
             return;
         }
@@ -175,22 +179,48 @@ fn set_size(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
     state_animator::install(vm)?;
-    register(vm, "Landroid/view/View;", "refreshDrawableState", "()V", true,
-        |vm,a| state_animator::refresh(vm,a[0]))?;
+    register(
+        vm,
+        "Landroid/view/View;",
+        "refreshDrawableState",
+        "()V",
+        true,
+        |vm, a| state_animator::refresh(vm, a[0]),
+    )?;
     // The headless renderer has no haptic output. Android returns false when
     // feedback could not be performed, so never report an unobserved haptic.
-    register(vm, "Landroid/view/View;", "performHapticFeedback", "(I)Z", true,
-        |_,_| Ok(JValue::Int(0)))?;
+    register(
+        vm,
+        "Landroid/view/View;",
+        "performHapticFeedback",
+        "(I)Z",
+        true,
+        |_, _| Ok(JValue::Int(0)),
+    )?;
     for signature in ["(I)V", "(Landroid/graphics/ColorFilter;)V"] {
-        register(vm, "Landroid/widget/ImageView;", "setColorFilter", signature, true, |vm,a| {
-            set(vm,a[0],"colorFilter",a[1]);
-            Ok(JValue::Null)
-        })?;
+        register(
+            vm,
+            "Landroid/widget/ImageView;",
+            "setColorFilter",
+            signature,
+            true,
+            |vm, a| {
+                set(vm, a[0], "colorFilter", a[1]);
+                Ok(JValue::Null)
+            },
+        )?;
     }
-    register(vm, "Landroid/widget/ImageView;", "clearColorFilter", "()V", true, |vm,a| {
-        set(vm,a[0],"colorFilter",JValue::Null);
-        Ok(JValue::Null)
-    })?;
+    register(
+        vm,
+        "Landroid/widget/ImageView;",
+        "clearColorFilter",
+        "()V",
+        true,
+        |vm, a| {
+            set(vm, a[0], "colorFilter", JValue::Null);
+            Ok(JValue::Null)
+        },
+    )?;
     color_states::install(vm)?;
     register(
         vm,
