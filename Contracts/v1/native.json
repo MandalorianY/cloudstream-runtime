@@ -1,0 +1,24 @@
+{
+  "abi": 2,
+  "timezone": {"utc":0,"system":1,"callback":2},
+  "services": {"http":1,"browser":2,"socket":4,"environment":8,"media":16,"events":32},
+  "errors": {
+    "success":0,"invalidPackage":1,"integrityMismatch":2,"unsupportedCapability":3,
+    "unsupportedOperation":4,"networkFailure":5,"browserFailure":6,"providerFailure":7,
+    "resourceLimit":8,"timeout":9,"cancelled":10,"internalFailure":11,"invalidRequest":12
+  },
+  "retryable":["networkFailure","timeout"],
+  "replyLimits":{"headerPairs":512,"metadataBytes":32768,"mediaPrefixBytes":4096,"totalBytes":16777216},
+  "httpRequest":{"url":"buffer","method":"buffer","body":"buffer","proxyKind":"buffer","proxyHost":"buffer","headers":"buffers","headerCount":"size","connectMillis":"millis","readMillis":"millis","proxyPort":"port","followRedirects":"byte","useCaches":"byte"},
+  "httpModels":{
+    "RuntimeNetworkRequest":{"url":"String","method":"String","headers":"[[String]]","body":"Data?","connectTimeoutMillis":"UInt32?","readTimeoutMillis":"UInt32?","followRedirects":"Bool","useCaches":"Bool","proxy":"RuntimeProxyRoute?"},
+    "Redirect":{"url":"String","method":"String","headerNames":"[String]"},
+    "RuntimeHTTPResponse":{"redirect":"Redirect?","code":"Int","headers":"[[String]]","body":"Data?","mediaPrefix":"Data?"}
+  },
+  "records":{
+    "Invocation":{"adapter":"text","package":"package","libraries":"buffers","count":"size","request":"buffer","expected":"text","requiredOperation":"text"},
+    "HostServices":{"cache":"cache","submit":"submit","cancelled":"cancel","memoryPressure":"pressure","exactMemoryPressure":"pressure","timezoneOffset":"timezone","user":"context","available":"mask","device":"device","userAgent":"text"},
+    "ExecutionPolicy":{"granted":"mask","required":"mask","privateFiles":"text","timezoneMode":"byte"},
+    "Result":{"data":"output","length":"size","code":"mask","missing":"mask","changed":"byte"}
+  }
+}

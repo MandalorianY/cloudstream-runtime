@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "groups": {
+    "transport": {
+      "http": ["url", "method", "headers", "body", "connectTimeoutMillis", "readTimeoutMillis", "followRedirects", "useCaches", "proxy"],
+      "websocket": ["connect", "poll", "text", "binary", "close", "cancel"],
+      "cookies": ["cookies", "setCookie", "removeCookies", "syncCookies"],
+      "control": ["cancelOutstanding"]
+    },
+    "browser": {
+      "operations": ["available", "defaultUserAgent", "create", "destroy", "settings", "currentURL", "canGoBack", "goBack", "clearHistory", "reload", "stop", "userAgent", "load", "html", "evaluate", "javascript", "interception", "resourceResponse", "script", "removeScript", "interface", "removeInterface", "poll", "dialog", "dialogTitle"]
+    },
+    "environment": {
+      "device": ["television", "touchscreen"],
+      "operations": ["displayMetrics", "networkPaths"],
+      "timezone": "epochMillis -> offsetMillis"
+    },
+    "storage": {
+      "inputs": ["packageSnapshot", "privateFiles", "preferences"]
+    },
+    "resources": {
+      "checks": ["cancelled", "memoryPressure", "exactMemoryPressure"]
+    },
+    "events": {
+      "messages": ["runtimeEvent", "guestMedia"]
+    }
+  }
+}

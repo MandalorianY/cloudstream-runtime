@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Optional message transport for a trusted runtime worker, not a public network API",
+  "type": "object",
+  "required": ["version", "kind", "id"],
+  "properties": {
+    "version": {"const": 1},
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+    "kind": {"enum": ["start", "cancel", "event", "result", "failure", "profile"]},
+    "packageId": {"type": "string", "minLength": 1, "maxLength": 256},
+    "adapter": {"type": "string", "minLength": 1, "maxLength": 128},
+    "payload": {"type": "object"},
+    "reason": {"enum": ["invalidRequest", "integrity", "unavailable", "cancelled", "timeout", "budget", "execution"]}
+  },
+  "oneOf": [
+    {"properties": {"kind": {"const": "start"}}, "required": ["packageId", "adapter", "payload"]},
+    {"properties": {"kind": {"const": "cancel"}}},
+    {"properties": {"kind": {"enum": ["event", "result"]}}, "required": ["payload"]},
+    {"properties": {"kind": {"const": "failure"}}, "required": ["reason"]},
+    {"properties": {"kind": {"const": "profile"}, "payload": {"$ref": "#/$defs/profile"}}, "required": ["payload"]}
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "profile": {
+      "type": "object", "required": ["version", "backend", "services"],
+      "properties": {
+        "version": {"const": 1},
+        "backend": {
+          "type": "object", "required": ["jpegEncoding", "nativeText", "systemTimezone", "optionalCiphers"],
+          "properties": {
+            "jpegEncoding": {"type": "boolean"}, "nativeText": {"type": "boolean"},
+            "systemTimezone": {"type": "boolean"}, "optionalCiphers": {"type": "array", "items": {"type": "string"}}
+          }
+        },
+        "services": {
+          "type": "object", "additionalProperties": {"type": "boolean"},
+          "required": ["http", "browser", "websocket", "environment", "guestMedia", "events", "privateFiles", "timezoneOffset", "cancellation", "memoryPressure", "exactMemoryPressure"]
+        },
+        "player": {
+          "type": "object", "required": ["formats", "systems"],
+          "properties": {
+            "formats": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+            "systems": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+            "externalAudio": {"type": "boolean"}, "subtitles": {"type": "boolean"}, "guestMedia": {"type": "boolean"}
+          }
+        }
+      }
+    }
+  }
+}

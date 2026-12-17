@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "code",
+    "retryable"
+  ],
+  "properties": {
+    "code": {
+      "enum": [
+        "invalidPackage",
+        "integrityMismatch",
+        "unsupportedCapability",
+        "unsupportedOperation",
+        "networkFailure",
+        "browserFailure",
+        "providerFailure",
+        "resourceLimit",
+        "timeout",
+        "cancelled",
+        "internalFailure",
+        "invalidRequest"
+      ]
+    },
+    "retryable": {
+      "type": "boolean"
+    },
+    "capability": {
+      "enum": [
+        "http",
+        "browser",
+        "socket",
+        "environment",
+        "media",
+        "events"
+      ]
+    }
+  }
+}
