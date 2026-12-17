@@ -40,7 +40,10 @@ fn notify(vm: &mut Vm, fragment: JValue, view: Option<JValue>) -> R {
     let mut calls = Vec::new();
     while !manager.is_null_ref() && seen.len() < 64 && !seen.contains(&manager) {
         seen.push(manager);
-        for entry in list(vm, get(vm, manager, "fragmentListeners")).into_iter().rev() {
+        for entry in list(vm, get(vm, manager, "fragmentListeners"))
+            .into_iter()
+            .rev()
+        {
             if let [listener, recursive] = list(vm, entry).as_slice() {
                 if manager == origin || *recursive == JValue::Int(1) {
                     calls.push((manager, *listener));
@@ -105,10 +108,13 @@ fn lifecycle(vm: &mut Vm) -> Result<(), String> {
 pub(super) fn attach(vm: &mut Vm, manager: JValue, fragment: JValue, tag: JValue) -> R {
     let mut fragments = list(vm, get(vm, manager, "activeFragments"));
     if !get(vm, fragment, "parentFragmentManager").is_null_ref() || fragments.len() >= 64 {
-        return Err(failure(vm, "fragment already added or manager capacity exceeded"));
+        return Err(failure(
+            vm,
+            "fragment already added or manager capacity exceeded",
+        ));
     }
-    if get(vm,fragment,"detached")==JValue::Int(1) {
-        set(vm,fragment,"lifecycle",JValue::Null);
+    if get(vm, fragment, "detached") == JValue::Int(1) {
+        set(vm, fragment, "lifecycle", JValue::Null);
     }
     set(vm, fragment, "detached", JValue::Int(0));
     fragments.push(fragment);
@@ -121,38 +127,49 @@ pub(super) fn attach(vm: &mut Vm, manager: JValue, fragment: JValue, tag: JValue
 
 pub(super) fn detach(vm: &mut Vm, fragment: JValue) -> R {
     let manager = get(vm, fragment, "parentFragmentManager");
-    if manager.is_null_ref() { return Ok(JValue::Null); }
-    if get(vm,fragment,"viewActive")==JValue::Int(1) {
-        set(vm,fragment,"viewActive",JValue::Int(0));
-        notify(vm,fragment,None)?;
+    if manager.is_null_ref() {
+        return Ok(JValue::Null);
+    }
+    if get(vm, fragment, "viewActive") == JValue::Int(1) {
+        set(vm, fragment, "viewActive", JValue::Int(0));
+        notify(vm, fragment, None)?;
     }
     let fragments = list(vm, get(vm, manager, "activeFragments"))
-        .into_iter().filter(|value| *value != fragment).collect();
+        .into_iter()
+        .filter(|value| *value != fragment)
+        .collect();
     let values = array(vm, fragments)?;
     set(vm, manager, "activeFragments", values);
     let id = get(vm, fragment, "fragmentId");
     let key = format!("fragment:{}", id.as_int());
-    if get(vm, manager, &key) == fragment { set(vm, manager, &key, JValue::Null); }
-    lifecycle::destroy_view(vm,fragment)?;
-    lifecycle::destroy(vm,fragment)?;
+    if get(vm, manager, &key) == fragment {
+        set(vm, manager, &key, JValue::Null);
+    }
+    lifecycle::destroy_view(vm, fragment)?;
+    lifecycle::destroy(vm, fragment)?;
     set(vm, fragment, "detached", JValue::Int(1));
-    let models = get(vm,fragment,"modelStore");
+    let models = get(vm, fragment, "modelStore");
     if !models.is_null_ref() {
-        set(vm,fragment,"modelStore",JValue::Null);
-        invoke(vm,models,"clear","()V",vec![])?;
+        set(vm, fragment, "modelStore", JValue::Null);
+        invoke(vm, models, "clear", "()V", vec![])?;
     }
     set(vm, fragment, "parentFragmentManager", JValue::Null);
     Ok(JValue::Null)
 }
 
 fn find_tag(vm: &mut Vm, a: &[JValue]) -> R {
-    if a[1].is_null_ref() { return Ok(JValue::Null); }
+    if a[1].is_null_ref() {
+        return Ok(JValue::Null);
+    }
     let requested = text(vm, a[1]);
-    Ok(list(vm, get(vm, a[0], "activeFragments")).into_iter().rev()
+    Ok(list(vm, get(vm, a[0], "activeFragments"))
+        .into_iter()
+        .rev()
         .find(|fragment| {
             let tag = get(vm, *fragment, "fragmentTag");
             !tag.is_null_ref() && text(vm, tag) == requested
-        }).unwrap_or(JValue::Null))
+        })
+        .unwrap_or(JValue::Null))
 }
 
 fn enqueue(vm: &mut Vm, a: &[JValue], replace: bool) -> R {
@@ -191,11 +208,20 @@ fn commit(vm: &mut Vm, a: &[JValue]) -> R {
             return Err(failure(vm, "invalid fragment operation"));
         };
         if id.is_null_ref() {
-            let class = vm.object_class(*fragment).ok_or_else(|| failure(vm, "missing fragment"))?;
-            let dialog = vm.ensure_class_by_desc("Landroidx/fragment/app/DialogFragment;").map_err(NatErr::Fatal)?;
+            let class = vm
+                .object_class(*fragment)
+                .ok_or_else(|| failure(vm, "missing fragment"))?;
+            let dialog = vm
+                .ensure_class_by_desc("Landroidx/fragment/app/DialogFragment;")
+                .map_err(NatErr::Fatal)?;
             if vm.is_assignable(class, dialog).map_err(NatErr::Fatal)? {
-                invoke(vm, *fragment, "show", "(Landroidx/fragment/app/FragmentManager;Ljava/lang/String;)V",
-                    vec![manager, *tag])?;
+                invoke(
+                    vm,
+                    *fragment,
+                    "show",
+                    "(Landroidx/fragment/app/FragmentManager;Ljava/lang/String;)V",
+                    vec![manager, *tag],
+                )?;
             } else {
                 attach(vm, manager, *fragment, *tag)?;
             }
@@ -247,32 +273,83 @@ fn is_destroyed(vm: &mut Vm, args: &[JValue]) -> R {
 pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
     lifecycle::install(vm)?;
     lifecycle(vm)?;
-    register(vm, MANAGER, "getFragments", "()Ljava/util/List;", true, |vm,a| {
-        let active = list(vm, get(vm, a[0], "activeFragments"));
-        array(vm, active)
-    })?;
+    register(
+        vm,
+        MANAGER,
+        "getFragments",
+        "()Ljava/util/List;",
+        true,
+        |vm, a| {
+            let active = list(vm, get(vm, a[0], "activeFragments"));
+            array(vm, active)
+        },
+    )?;
     register(vm, MANAGER, "isDestroyed", "()Z", true, is_destroyed)?;
-    register(vm, MANAGER, "findFragmentByTag", "(Ljava/lang/String;)Landroidx/fragment/app/Fragment;", true, find_tag)?;
+    register(
+        vm,
+        MANAGER,
+        "findFragmentByTag",
+        "(Ljava/lang/String;)Landroidx/fragment/app/Fragment;",
+        true,
+        find_tag,
+    )?;
     let fragment = "Landroidx/fragment/app/Fragment;";
-    register(vm, fragment, "setArguments", "(Landroid/os/Bundle;)V", true, |vm, a| {
-        set(vm, a[0], "arguments", a[1]);
-        Ok(JValue::Null)
-    })?;
-    register(vm, fragment, "getArguments", "()Landroid/os/Bundle;", true,
-        |vm, a| Ok(get(vm, a[0], "arguments")))?;
-    register(vm, fragment, "requireArguments", "()Landroid/os/Bundle;", true, |vm, a| {
-        let bundle = get(vm, a[0], "arguments");
-        if bundle.is_null_ref() {
-            return Err(NatErr::Throw(vm.throwable_of(
-                "Ljava/lang/IllegalStateException;", "fragment has no arguments",
-            )));
-        }
-        Ok(bundle)
-    })?;
-    register(vm, "Landroidx/fragment/app/Fragment;", "getTag", "()Ljava/lang/String;", true,
-        |vm, a| Ok(get(vm, a[0], "fragmentTag")))?;
-    register(vm, "Landroidx/fragment/app/Fragment;", "isAdded", "()Z", true,
-        |vm, a| Ok(JValue::Int(i32::from(!get(vm, a[0], "parentFragmentManager").is_null_ref()))))?;
+    register(
+        vm,
+        fragment,
+        "setArguments",
+        "(Landroid/os/Bundle;)V",
+        true,
+        |vm, a| {
+            set(vm, a[0], "arguments", a[1]);
+            Ok(JValue::Null)
+        },
+    )?;
+    register(
+        vm,
+        fragment,
+        "getArguments",
+        "()Landroid/os/Bundle;",
+        true,
+        |vm, a| Ok(get(vm, a[0], "arguments")),
+    )?;
+    register(
+        vm,
+        fragment,
+        "requireArguments",
+        "()Landroid/os/Bundle;",
+        true,
+        |vm, a| {
+            let bundle = get(vm, a[0], "arguments");
+            if bundle.is_null_ref() {
+                return Err(NatErr::Throw(vm.throwable_of(
+                    "Ljava/lang/IllegalStateException;",
+                    "fragment has no arguments",
+                )));
+            }
+            Ok(bundle)
+        },
+    )?;
+    register(
+        vm,
+        "Landroidx/fragment/app/Fragment;",
+        "getTag",
+        "()Ljava/lang/String;",
+        true,
+        |vm, a| Ok(get(vm, a[0], "fragmentTag")),
+    )?;
+    register(
+        vm,
+        "Landroidx/fragment/app/Fragment;",
+        "isAdded",
+        "()Z",
+        true,
+        |vm, a| {
+            Ok(JValue::Int(i32::from(
+                !get(vm, a[0], "parentFragmentManager").is_null_ref(),
+            )))
+        },
+    )?;
 
     register(
         vm,
@@ -318,17 +395,34 @@ fn nested_fragment_callbacks_follow_registration_and_removal() {
     let mut runtime = crate::Runtime::prepare(
         include_bytes!("../../../../Tests/Fixtures/custom-settings.cs3"),
         crate::operations::BUNDLED_SDK,
-    ).unwrap();
+    )
+    .unwrap();
     let vm = runtime.context.vm();
     super::install(vm).unwrap();
-    register(vm, CALLBACK, "onFragmentViewCreated", CREATED, true, |vm,a| {
-        set(vm, a[0], "seen", a[3]);
-        Ok(JValue::Null)
-    }).unwrap();
-    register(vm, CALLBACK, "onFragmentViewDestroyed", DESTROYED, true, |vm,a| {
-        set(vm, a[0], "destroyed", a[2]);
-        Ok(JValue::Null)
-    }).unwrap();
+    register(
+        vm,
+        CALLBACK,
+        "onFragmentViewCreated",
+        CREATED,
+        true,
+        |vm, a| {
+            set(vm, a[0], "seen", a[3]);
+            Ok(JValue::Null)
+        },
+    )
+    .unwrap();
+    register(
+        vm,
+        CALLBACK,
+        "onFragmentViewDestroyed",
+        DESTROYED,
+        true,
+        |vm, a| {
+            set(vm, a[0], "destroyed", a[2]);
+            Ok(JValue::Null)
+        },
+    )
+    .unwrap();
     let outer = new(vm, MANAGER).unwrap();
     let inner = new(vm, MANAGER).unwrap();
     let parent = new(vm, "Landroidx/fragment/app/Fragment;").unwrap();
@@ -340,18 +434,18 @@ fn nested_fragment_callbacks_follow_registration_and_removal() {
     attach(vm, inner, child, JValue::Null).unwrap();
     let snapshot = invoke(vm, inner, "getFragments", "()Ljava/util/List;", vec![]).unwrap();
     assert_eq!(list(vm, snapshot), vec![child]);
-    subscribe(vm, &[outer,listener,JValue::Int(0)]).unwrap();
-    created(vm,child,view).unwrap();
-    assert!(get(vm,listener,"seen").is_null_ref());
-    unsubscribe(vm, &[outer,listener]).unwrap();
-    subscribe(vm, &[outer,listener,JValue::Int(1)]).unwrap();
-    created(vm,child,view).unwrap();
-    assert_eq!(get(vm,listener,"seen"),view);
-    detach(vm,child).unwrap();
-    assert_eq!(get(vm,listener,"destroyed"),child);
+    subscribe(vm, &[outer, listener, JValue::Int(0)]).unwrap();
+    created(vm, child, view).unwrap();
+    assert!(get(vm, listener, "seen").is_null_ref());
+    unsubscribe(vm, &[outer, listener]).unwrap();
+    subscribe(vm, &[outer, listener, JValue::Int(1)]).unwrap();
+    created(vm, child, view).unwrap();
+    assert_eq!(get(vm, listener, "seen"), view);
+    detach(vm, child).unwrap();
+    assert_eq!(get(vm, listener, "destroyed"), child);
     let current = invoke(vm, inner, "getFragments", "()Ljava/util/List;", vec![]).unwrap();
     assert!(list(vm, current).is_empty());
     assert_eq!(list(vm, snapshot), vec![child]);
-    unsubscribe(vm, &[outer,listener]).unwrap();
-    assert!(list(vm,get(vm,outer,"fragmentListeners")).is_empty());
+    unsubscribe(vm, &[outer, listener]).unwrap();
+    assert!(list(vm, get(vm, outer, "fragmentListeners")).is_empty());
 }

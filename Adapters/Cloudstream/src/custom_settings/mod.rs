@@ -1,25 +1,25 @@
 //! Execute extension-owned Android settings callbacks into a bounded, renderer-neutral tree.
 mod animation;
+mod app_preferences;
 mod color_states;
+mod compose;
 mod controls;
 mod dialogs;
-mod compose;
 mod host_events;
 mod lifecycle;
+mod live_data;
 mod preference_fragments;
 mod prompt_fragments;
-mod sheets;
+mod recycler;
 mod resources;
+mod sheets;
 mod spinner;
+mod state_animator;
 mod transactions;
 mod vector_drawables;
-mod state_animator;
-mod live_data;
-mod app_preferences;
-mod recycler;
 mod widgets;
 use dexvm::vm::{
-    native::{NatErr, NativeEntry},
+    native::{NatErr, NativeEntry, NativeFn},
     object::Native,
     value::JValue,
     Vm,
@@ -39,7 +39,12 @@ fn retain(vm: &mut Vm, value: JValue) -> R {
     if vm.classes[id as usize].statics.contains(&value) {
         return Ok(value);
     }
-    if let Some(slot) = vm.classes[id as usize].statics.iter_mut().skip(2).find(|slot| slot.is_null_ref()) {
+    if let Some(slot) = vm.classes[id as usize]
+        .statics
+        .iter_mut()
+        .skip(2)
+        .find(|slot| slot.is_null_ref())
+    {
         *slot = value;
         return Ok(value);
     }
@@ -62,14 +67,24 @@ fn new(vm: &mut Vm, class: &str) -> R {
 fn text(vm: &Vm, value: JValue) -> String {
     match value {
         JValue::Obj(id) => match &vm.arena.objects[id as usize].native {
-            Some(Native::Str(s) | Native::StringBuilder(s) | Native::StyledText { text: s, .. }) => s.clone(),
+            Some(
+                Native::Str(s) | Native::StringBuilder(s) | Native::StyledText { text: s, .. },
+            ) => s.clone(),
             _ => String::new(),
         },
         _ => String::new(),
     }
 }
-fn get(vm: &Vm, value: JValue, key: &str) -> JValue {
+fn control_storage(vm: &Vm, value: JValue) -> JValue {
     if let JValue::Obj(id) = value {
+        if let Some(Native::BrowserView(browser)) = &vm.arena.objects[id as usize].native {
+            return browser.settings_metadata;
+        }
+    }
+    value
+}
+fn get(vm: &Vm, value: JValue, key: &str) -> JValue {
+    if let JValue::Obj(id) = control_storage(vm, value) {
         if let Some(Native::Map(entries)) = &vm.arena.objects[id as usize].native {
             return entries
                 .iter()
@@ -81,14 +96,18 @@ fn get(vm: &Vm, value: JValue, key: &str) -> JValue {
     JValue::Null
 }
 fn set(vm: &mut Vm, value: JValue, key: &str, data: JValue) {
-    let JValue::Obj(id) = value else {
+    let JValue::Obj(id) = control_storage(vm, value) else {
         return;
     };
     let found = match &vm.arena.objects[id as usize].native {
         Some(Native::Map(entries)) => entries.iter().position(|(k, _)| text(vm, *k) == key),
         _ => None,
     };
-    let key_value = if found.is_none() { vm.alloc_string(key) } else { JValue::Null };
+    let key_value = if found.is_none() {
+        vm.alloc_string(key)
+    } else {
+        JValue::Null
+    };
     let native = &mut vm.arena.objects[id as usize].native;
     if !matches!(native, Some(Native::Map(_))) {
         *native = Some(Native::Map(vec![]));
@@ -128,12 +147,16 @@ fn add(vm: &mut Vm, parent: JValue, child: JValue) -> R {
 fn append_child(vm: &mut Vm, parent: JValue, child: JValue) -> R {
     if let JValue::Obj(id) = get(vm, parent, "children") {
         if let Some(Native::List(values)) = &mut vm.arena.objects[id as usize].native {
-            if values.len() >= 512 { return Err(failure(vm, "settings child limit")); }
+            if values.len() >= 512 {
+                return Err(failure(vm, "settings child limit"));
+            }
             values.push(child);
             return Ok(JValue::Null);
         }
     }
-    let cid = vm.ensure_class_by_desc("Ljava/util/ArrayList;").map_err(NatErr::Fatal)?;
+    let cid = vm
+        .ensure_class_by_desc("Ljava/util/ArrayList;")
+        .map_err(NatErr::Fatal)?;
     let value = JValue::Obj(vm.alloc_instance(cid).map_err(NatErr::Fatal)?);
     vm.arena.objects[value.as_obj() as usize].native = Some(Native::List(vec![child]));
     set(vm, parent, "children", value);
@@ -168,13 +191,27 @@ fn screen(vm: &mut Vm, value: JValue) -> R {
     vm.classes[id as usize].statics[1] = value;
     Ok(value)
 }
+type MethodBinding = (&'static str, &'static str, NativeFn);
+
+fn register_methods(
+    vm: &mut Vm,
+    class: &'static str,
+    instance: bool,
+    methods: &[MethodBinding],
+) -> Result<(), String> {
+    for &(name, sig, f) in methods {
+        register(vm, class, name, sig, instance, f)?;
+    }
+    Ok(())
+}
+
 fn register(
     vm: &mut Vm,
     class: &'static str,
     name: &'static str,
     sig: &'static str,
     instance: bool,
-    f: fn(&mut Vm, &[JValue]) -> R,
+    f: NativeFn,
 ) -> Result<(), String> {
     let entry = NativeEntry {
         class,
@@ -278,6 +315,9 @@ fn id(vm: &mut Vm, value: JValue) -> Result<usize, String> {
         .map(|(index, _)| index)
         .ok_or("unknown control".into())
 }
+fn clickable(vm: &Vm, value: JValue) -> bool {
+    !get(vm, value, "click").is_null_ref() || spinner::has_autocomplete_choices(vm, value)
+}
 fn node(
     vm: &mut Vm,
     value: JValue,
@@ -297,15 +337,26 @@ fn node(
         .filter(|v| get(vm, *v, "visibility").as_int() == 0)
         .collect::<Vec<_>>();
     let kind = text(vm, get(vm, value, "kind"));
-    let mut title = text(vm, get(vm, value, "text"));
-    if depth == 0 && title.is_empty() {
-        title = children.iter().find_map(|child| {
-            let title = text(vm, get(vm, *child, "screenTitle"));
-            (!title.is_empty()).then_some(title)
-        }).unwrap_or_default();
+    let password = kind == "password";
+    let mut title = if password { String::new() } else { text(vm, get(vm, value, "text")) };
+    if !password && depth == 0 && title.is_empty() {
+        title = children
+            .iter()
+            .find_map(|child| {
+                let title = text(vm, get(vm, *child, "screenTitle"));
+                (!title.is_empty()).then_some(title)
+            })
+            .unwrap_or_default();
     }
-    let error = text(vm, get(vm, value, "error"));
-    let hint = text(vm, get(vm, value, "hint"));
+    let mut error = text(vm, get(vm, value, "error"));
+    let mut hint = text(vm, get(vm, value, "hint"));
+    if password {
+        let secret = text(vm, get(vm, value, "text"));
+        if !secret.is_empty() {
+            if error.contains(&secret) { error.clear(); }
+            if hint.contains(&secret) { hint.clear(); }
+        }
+    }
     *text_bytes += kind.len() + title.len() + error.len() + hint.len();
     if *text_bytes > 256 * 1024 {
         return Err("settings text limit".into());
@@ -314,14 +365,21 @@ fn node(
         .into_iter()
         .map(|v| node(vm, v, depth + 1, seen, text_bytes))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut result = json!({"id":id,"kind":kind,"title":title,"enabled":get(vm,value,"enabled")!=JValue::Int(0),"checked":get(vm,value,"checked")==JValue::Int(1),"clickable":!get(vm,value,"click").is_null_ref(),"error":error,"hint":hint,"canGoBack":!get(vm,value,"previous").is_null_ref(),"horizontal":get(vm,value,"orientation")==JValue::Int(0),"children":children});
+    let mut result = json!({"id":id,"kind":kind,"title":title,"enabled":get(vm,value,"enabled")!=JValue::Int(0),"checked":get(vm,value,"checked")==JValue::Int(1),"clickable":clickable(vm,value),"error":error,"hint":hint,"canGoBack":!get(vm,value,"previous").is_null_ref(),"horizontal":get(vm,value,"orientation")==JValue::Int(0),"children":children});
+    if let JValue::Int(color) = get(vm, get(vm, value, "backgroundTint"), "defaultColor") {
+        result["backgroundTint"] = json!(color as u32);
+    }
+    if get(vm, value, "textSelectable").truthy() {
+        result["textSelectable"] = json!(true);
+    }
     if let JValue::Int(clip) = get(vm, value, "clipChildren") {
         result["clipping"] = json!(if clip == 0 { "visible" } else { "bounds" });
     }
     match get(vm, value, "direction") {
         JValue::Int(value @ 0..=1) => result["direction"] = json!(value),
         JValue::Int(3) => {
-            let rtl = dexvm::vm::browser::locale_rtl(vm).map_err(|_| "locale unavailable".to_string())?;
+            let rtl =
+                dexvm::vm::browser::locale_rtl(vm).map_err(|_| "locale unavailable".to_string())?;
             result["direction"] = json!(i32::from(rtl));
         }
         _ => {}
@@ -351,7 +409,9 @@ fn visible_screen(vm: &mut Vm) -> R {
     let current = vm.classes[root as usize].statics[1];
     let mut pending = vec![current];
     for _ in 0..4096 {
-        let Some(value) = pending.pop() else { break; };
+        let Some(value) = pending.pop() else {
+            break;
+        };
         let dialog = get(vm, value, "composeDialog");
         if !dialog.is_null_ref() {
             return Ok(dialog);
@@ -408,8 +468,9 @@ pub fn act(vm: &mut Vm, action: &Value) -> Result<(), String> {
     let kind = text(vm, get(vm, target, "kind"));
     let valid = match action["kind"].as_str() {
         Some("click") => {
-            !get(vm, target, "click").is_null_ref() || kind == "button" || kind == "choice"
+            clickable(vm, target) || kind == "button" || kind == "choice"
         }
+        Some("browser") => kind == "browser",
         Some("toggle") => kind == "toggle",
         Some("text") => matches!(kind.as_str(), "text" | "password"),
         Some("back") => target == current && !get(vm, target, "previous").is_null_ref(),
@@ -418,7 +479,8 @@ pub fn act(vm: &mut Vm, action: &Value) -> Result<(), String> {
     if !valid {
         return Err("invalid control action".into());
     }
-    if text(vm, get(vm, target, "text")) != action["title"].as_str().unwrap_or("") {
+    let title = if kind == "password" { String::new() } else { text(vm, get(vm, target, "text")) };
+    if title != action["title"].as_str().unwrap_or("") {
         return Err("settings changed; reopen the screen".into());
     }
     if get(vm, target, "enabled") == JValue::Int(0) {
@@ -431,13 +493,28 @@ pub fn act(vm: &mut Vm, action: &Value) -> Result<(), String> {
     }
     let result = match action["kind"].as_str() {
         Some("click") if !get(vm, target, "preferenceClick").is_null_ref() => invoke(
-            vm, get(vm, target, "preferenceClick"), "onPreferenceClick",
-            "(Landroidx/preference/Preference;)Z", vec![target],
+            vm,
+            get(vm, target, "preferenceClick"),
+            "onPreferenceClick",
+            "(Landroidx/preference/Preference;)Z",
+            vec![target],
         ),
         Some("toggle") if get(vm, target, "preferenceToggle") == JValue::Int(1) => {
-            preference_fragments::change(vm, target, action["checked"].as_bool().ok_or("missing toggle")?)
+            preference_fragments::change(
+                vm,
+                target,
+                action["checked"].as_bool().ok_or("missing toggle")?,
+            )
         }
-        Some("click") => widgets::click(vm, &[target]),
+        Some("click") => preference_fragments::click(vm, target)
+            .unwrap_or_else(|| widgets::click(vm, &[target])),
+        Some("browser") => {
+            let title = get(vm, target, "text");
+            dexvm::vm::browser::present_settings_page(vm, target, title, |vm| {
+                visible_screen(vm).ok() == Some(current)
+            })
+        }
+
         Some("toggle") => widgets::checked(
             vm,
             &[

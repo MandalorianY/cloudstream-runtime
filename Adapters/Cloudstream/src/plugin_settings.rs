@@ -166,7 +166,8 @@ impl Runtime {
         let signature = "(Ljava/lang/Object;)Ljava/lang/Object;";
         let args = [JValue::Obj(context)];
         let open = move |vm: &mut dexvm::vm::Vm| {
-            let result = vm.invoke_virtual_args(JValue::Obj(callback), "invoke", signature, args.to_vec())?;
+            let result =
+                vm.invoke_virtual_args(JValue::Obj(callback), "invoke", signature, args.to_vec())?;
             custom_settings::refresh_spinners(vm)?;
             Ok(result)
         };
@@ -190,22 +191,13 @@ impl Runtime {
             .map_err(|_| "invalid settings request")?
             .unwrap_or(Value::Null);
         let interaction = request.get("interaction");
+        let replay = interaction.map(settings_actions).transpose()?;
         let initial_preferences = interaction
             .map(|value| value["preferences"].clone())
             .unwrap_or_else(|| self.plugin_preferences());
         let has_interface = self.open_plugin_settings(transport.clone(), &cancel)?;
         let mut unsupported = false;
-        if let Some(interaction) = interaction {
-            let actions = interaction["actions"]
-                .as_array()
-                .ok_or("invalid settings actions")?;
-            if actions.len() > 128 {
-                return Err("settings action limit".into());
-            }
-            let previous = interaction["previousActionCount"].as_u64().unwrap_or(0) as usize;
-            if previous >= actions.len() {
-                return Err("missing new settings action".into());
-            }
+        if let Some((actions, previous)) = replay {
             for (index, action) in actions.iter().enumerate() {
                 if index == previous {
                     self.settings_replay_preferences = Some(self.plugin_preferences());
@@ -396,6 +388,36 @@ mod tests {
     }
 }
 
+/// Validate the complete action list before opening the guest screen.
+fn settings_actions(interaction: &Value) -> Result<(&[Value], usize), String> {
+    let actions = interaction["actions"].as_array().ok_or("invalid settings actions")?;
+    if actions.len() > 128 {
+        return Err("settings action limit".into());
+    }
+    let previous = interaction["previousActionCount"].as_u64().unwrap_or(0) as usize;
+    if previous >= actions.len() {
+        return Err("missing new settings action".into());
+    }
+    if actions.iter().enumerate().any(|(index, action)| {
+        action["kind"] == "browser" && (index < previous || index + 1 != actions.len())
+    }) {
+        return Err("browser actions cannot be replayed".into());
+    }
+    Ok((actions, previous))
+}
+
+#[test]
+fn rejects_browser_replay_before_opening_the_guest_screen() {
+    for replay in [
+        json!({"actions":[{"kind":"browser"},{"kind":"click"}],"previousActionCount":1}),
+        json!({"actions":[{"kind":"browser"},{"kind":"click"}],"previousActionCount":0}),
+    ] {
+        assert_eq!(settings_actions(&replay).unwrap_err(), "browser actions cannot be replayed");
+    }
+    let fresh = json!({"actions":[{"kind":"click"},{"kind":"browser"}],"previousActionCount":1});
+    assert_eq!(settings_actions(&fresh).unwrap().1, 1);
+}
+
 /// Apply only the new callback's writes; replayed actions must not overwrite newer host edits.
 fn merge_changes(current: &Value, before: &Value, after: &Value) -> Value {
     let mut result = current.as_object().cloned().unwrap_or_default();
@@ -431,8 +453,17 @@ fn merge_changes(current: &Value, before: &Value, after: &Value) -> Value {
 
 #[test]
 fn deletion_preserves_concurrent_edits() {
-    let input: Value = serde_json::from_str(include_str!("../../../Tests/Conformance/Fixtures/host.json")).unwrap();
-    let expected: Value = serde_json::from_str(include_str!("../../../Tests/Conformance/Expected/host.json")).unwrap();
+    let input: Value = serde_json::from_str(include_str!(
+        "../../../Tests/Conformance/Fixtures/host.json"
+    ))
+    .unwrap();
+    let expected: Value = serde_json::from_str(include_str!(
+        "../../../Tests/Conformance/Expected/host.json"
+    ))
+    .unwrap();
     let case = &input["settings"];
-    assert_eq!(merge_changes(&case["current"], &case["before"], &case["after"]), expected["settings"]);
+    assert_eq!(
+        merge_changes(&case["current"], &case["before"], &case["after"]),
+        expected["settings"]
+    );
 }
