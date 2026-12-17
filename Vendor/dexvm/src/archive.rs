@@ -99,7 +99,10 @@ pub struct PackageSnapshot {
 
 impl PackageSnapshot {
     pub fn new(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Self {
-        Self { bytes: Arc::new(bytes), digest: Default::default() }
+        Self {
+            bytes: Arc::new(bytes),
+            digest: Default::default(),
+        }
     }
 
     /// Reuse a live verified owner, never an address or path alone. The weak
@@ -110,29 +113,43 @@ impl PackageSnapshot {
         type Entry = (Weak<Bytes>, Weak<std::sync::OnceLock<String>>);
         static LIVE: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
         let candidate = {
-            let mut live = LIVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut live = LIVE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             live.retain(|(bytes, _)| bytes.strong_count() != 0);
-            live.iter().find_map(|(bytes,digest)| {
+            live.iter().find_map(|(bytes, digest)| {
                 let digest = digest.upgrade()?;
-                if digest.get()? != expected { return None; }
-                Some(Self { bytes: bytes.upgrade()?, digest })
+                if digest.get()? != expected {
+                    return None;
+                }
+                Some(Self {
+                    bytes: bytes.upgrade()?,
+                    digest,
+                })
             })
         };
         if let Some(old) = candidate {
-            if std::ptr::eq(old.as_ref(),self.as_ref()) || old.as_ref() == self.as_ref() {
+            if std::ptr::eq(old.as_ref(), self.as_ref()) || old.as_ref() == self.as_ref() {
                 return Some(old);
             }
             return None;
         }
-        if self.fingerprint() != expected { return None; }
-        let mut live = LIVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if live.len() < 64 { live.push((Arc::downgrade(&self.bytes),Arc::downgrade(&self.digest))); }
+        if self.fingerprint() != expected {
+            return None;
+        }
+        let mut live = LIVE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if live.len() < 64 {
+            live.push((Arc::downgrade(&self.bytes), Arc::downgrade(&self.digest)));
+        }
         Some(self)
     }
 
     /// Cache only on this immutable owner. Never trust a path, timestamp or caller-supplied digest.
     pub fn fingerprint(&self) -> &str {
-        self.digest.get_or_init(|| crate::vm::execution::package_fingerprint(self.as_ref()))
+        self.digest
+            .get_or_init(|| crate::vm::execution::package_fingerprint(self.as_ref()))
     }
 }
 
@@ -161,12 +178,16 @@ pub(crate) const APPLICATION_PATH: &str = "/__guest__/application.cs3";
 impl ArchiveResources {
     #[cfg(any(feature = "android", feature = "okhttp"))]
     pub(crate) fn application_file(&self, path: &str) -> Option<&PackageSnapshot> {
-        if path != APPLICATION_PATH { return None; }
+        if path != APPLICATION_PATH {
+            return None;
+        }
         self.application.as_ref().map(|(_, snapshot)| snapshot)
     }
 
     pub(crate) fn owns_dex(&self, index: u32) -> bool {
-        self.application.as_ref().is_some_and(|(count, _)| (index as usize) < *count)
+        self.application
+            .as_ref()
+            .is_some_and(|(count, _)| (index as usize) < *count)
     }
 
     pub(crate) fn contains(&self, name: &str) -> bool {

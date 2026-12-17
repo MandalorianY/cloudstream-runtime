@@ -195,10 +195,17 @@ impl PreparedProgram {
         Self::load_with_shared_libraries(data, libraries, &dexes)
     }
 
-    pub fn parse_static_libraries(libraries: &[&'static [u8]]) -> Result<Vec<Arc<DexFile>>, ContextError> {
-        libraries.iter().map(|&raw| {
-            DexFile::parse_static(raw).map(Arc::new).map_err(|error| ContextError::Dex(error.to_string()))
-        }).collect()
+    pub fn parse_static_libraries(
+        libraries: &[&'static [u8]],
+    ) -> Result<Vec<Arc<DexFile>>, ContextError> {
+        libraries
+            .iter()
+            .map(|&raw| {
+                DexFile::parse_static(raw)
+                    .map(Arc::new)
+                    .map_err(|error| ContextError::Dex(error.to_string()))
+            })
+            .collect()
     }
 
     /// Application bytecode and supplied libraries keep precedence over the shared SDK.
@@ -229,26 +236,32 @@ impl PreparedProgram {
     ) -> Result<Self, ContextError> {
         let mut dexes = Vec::new();
         let mut resources = ArchiveResources::default();
-        let mut load = |raw: &[u8], snapshot, dexes: &mut Vec<Arc<DexFile>>| -> Result<(), ContextError> {
-            let as_dex_error = |error: crate::dex::read::DexError| ContextError::Dex(error.to_string());
-            if raw.starts_with(b"PK\x03\x04") || raw.starts_with(b"PK\x05\x06") {
-                resources.load(dexes.is_empty(), raw, snapshot, &reserve, |raw| {
-                    dexes.push(Arc::new(DexFile::parse_owned(raw).map_err(as_dex_error)?));
-                    Ok(())
-                })?;
-            } else {
-                reserve(raw.len())?;
-                dexes.push(Arc::new(DexFile::parse(raw).map_err(as_dex_error)?));
-            }
-            Ok(())
-        };
+        let mut load =
+            |raw: &[u8], snapshot, dexes: &mut Vec<Arc<DexFile>>| -> Result<(), ContextError> {
+                let as_dex_error =
+                    |error: crate::dex::read::DexError| ContextError::Dex(error.to_string());
+                if raw.starts_with(b"PK\x03\x04") || raw.starts_with(b"PK\x05\x06") {
+                    resources.load(dexes.is_empty(), raw, snapshot, &reserve, |raw| {
+                        dexes.push(Arc::new(DexFile::parse_owned(raw).map_err(as_dex_error)?));
+                        Ok(())
+                    })?;
+                } else {
+                    reserve(raw.len())?;
+                    dexes.push(Arc::new(DexFile::parse(raw).map_err(as_dex_error)?));
+                }
+                Ok(())
+            };
         load(data, snapshot, &mut dexes)?;
         let application_dex_count = dexes.len();
         for raw in libraries {
             load(raw, None, &mut dexes)?;
         }
         dexes.extend(shared_libraries.iter().cloned());
-        Ok(Self { dexes, application_dex_count, resources: Arc::new(resources) })
+        Ok(Self {
+            dexes,
+            application_dex_count,
+            resources: Arc::new(resources),
+        })
     }
 }
 
@@ -309,8 +322,13 @@ impl Context {
                     visible: *visible,
                     children: Vec::new(),
                     kind: vm.arena.objects.get(id).map(|o| vm.class_desc_str(o.class)),
-                    entries: options.entries.iter().filter_map(|e| text(vm, Some(*e))).collect(),
-                    entry_values: options.entry_values
+                    entries: options
+                        .entries
+                        .iter()
+                        .filter_map(|e| text(vm, Some(*e)))
+                        .collect(),
+                    entry_values: options
+                        .entry_values
                         .iter()
                         .filter_map(|e| text(vm, Some(*e)))
                         .collect(),
@@ -545,17 +563,27 @@ impl Context {
     pub fn set_private_files_directory(&mut self, root: &str) -> Result<(), JvmError> {
         let path = Path::new(root);
         if !path.is_absolute() || path.parent().and_then(Path::parent).is_none() {
-            return Err(JvmError::Fatal("invalid extension private files directory".into()));
+            return Err(JvmError::Fatal(
+                "invalid extension private files directory".into(),
+            ));
         }
         let root = crate::permission::resolved_path(root);
         if root.parent().and_then(Path::parent).is_none() {
-            return Err(JvmError::Fatal("invalid extension private files directory".into()));
+            return Err(JvmError::Fatal(
+                "invalid extension private files directory".into(),
+            ));
         }
-        let root = root.to_str().ok_or_else(|| JvmError::Fatal("invalid private files path".into()))?;
+        let root = root
+            .to_str()
+            .ok_or_else(|| JvmError::Fatal("invalid private files path".into()))?;
         if let Some(previous) = self.vm.private_files_root.as_deref() {
-            self.revoke(&Permission::Filesystem(FilesystemPermission::Path(previous.to_owned())));
+            self.revoke(&Permission::Filesystem(FilesystemPermission::Path(
+                previous.to_owned(),
+            )));
         }
-        self.grant(Permission::Filesystem(FilesystemPermission::Path(root.into())));
+        self.grant(Permission::Filesystem(FilesystemPermission::Path(
+            root.into(),
+        )));
         self.vm.private_files_root = Some(root.into());
         Ok(())
     }
