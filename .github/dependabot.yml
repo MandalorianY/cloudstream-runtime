@@ -1,0 +1,37 @@
+version: 2
+updates:
+  # The root Cargo workspace owns all members and the shared lockfile.
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: "Etc/UTC"
+    open-pull-requests-limit: 5
+    allow:
+      - dependency-type: all
+    commit-message:
+      prefix: "deps"
+    groups:
+      # Minor versions of pre-1.0 Rust crates can break APIs.
+      cargo-patches:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [patch]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: "Etc/UTC"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "ci"
+    groups:
+      workflow-maintenance:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]

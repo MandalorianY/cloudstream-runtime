@@ -1,0 +1,11 @@
+[extend]
+useDefault = true
+
+# NIST AES-CFB example, not a credential. Match only this exact test declaration.
+# https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/AES_CFB.pdf
+[[allowlists]]
+description = "Published AES-CFB 128-bit test key"
+condition = "AND"
+paths = ['''^Vendor/dexvm/src/vm/native/java/javax_crypto\.rs$''']
+regexTarget = "line"
+regexes = ['''^\s*key: 0x2b7e151628aed2a6abf7158809cf4f3cu128\s*$''']
