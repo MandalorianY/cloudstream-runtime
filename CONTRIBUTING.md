@@ -75,14 +75,14 @@ first-party breaking changes in the [changelog](CHANGELOG.md); update both
 host modes and all fixtures together. Preserve published extension bytes.
 Never post tokens, cookies, private catalogs or raw device captures.
 
-| Check | What it covers |
-| --- | --- |
-| `make repository-check` | Documentation links, SDK inventory, provenance hashes and metadata |
-| `make test` | Boundaries, Python and workspace library tests |
-| `make verify` | Standalone checkout, feature isolation, examples and native consumer |
-| `make conformance` | Offline contracts and capability reports |
-| `make verify-ios` | Swift tests and both Apple execution paths at compile time |
-| `make security-check` | Workflow syntax, Rust advisories, source records and Git history with actionlint, cargo-audit and Gitleaks |
+| Check                   | What it covers                                                                                             |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `make repository-check` | Documentation links, SDK inventory, provenance hashes and metadata                                         |
+| `make test`             | Boundaries, Python and workspace library tests                                                             |
+| `make verify`           | Standalone checkout, feature isolation, examples and native consumer                                       |
+| `make conformance`      | Offline contracts and capability reports                                                                   |
+| `make verify-ios`       | Swift tests and both Apple execution paths at compile time                                                 |
+| `make security-check`   | Workflow syntax, Rust advisories, source records and Git history with actionlint, cargo-audit and Gitleaks |
 
 Maintainers: label reports by type and affected boundary. Ask for the missing
 reproduction before assigning priority. Review changes to permissions,

@@ -12,13 +12,13 @@ Use `er_executor_submit` for bounded native scheduling with a terminal callback.
 
 ## Choose a boundary
 
-| Target | Entry point | What remains to implement |
-|---|---|---|
-| Linux native or server | Rust `host::Invocation` or [C](Bridge/include/ExtensionRuntime.h) | Bounded worker pool, storage per user, transport and optional renderer. Ubuntu CI runs standalone checks. |
-| Android | `make check-android` with `ANDROID_NDK_HOME`, Rust target `aarch64-linux-android`, Clang/libclang | This builds an API 26 arm64 static library and links the C smoke test without running it. Link a JNI library, attach callback threads, retain global references through cancellation, test each packaged ABI on devices. |
-| macOS | Rust/C or [shared in-process Swift sources](Hosts/Apple/README.md) | Build and link the appropriate architecture, inject device policy and app services. Do not copy iOS helper entitlements. |
-| Browser client | Authenticated application service with native runtime workers | Map authorized catalog operations, not arbitrary package paths, HTTP requests or VM commands. Use the optional [worker message contract](Contracts/v1/worker.schema.json) internally. |
-| Browser-local WASM | No executable binding yet | Independently port native QuickJS/build tooling, blocking frames, threading, clocks, randomness, storage and browser-origin transport. The C ABI contains native pointers, not serializable messages. |
+| Target                 | Entry point                                                                                       | What remains to implement                                                                                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Linux native or server | Rust `host::Invocation` or [C](Bridge/include/ExtensionRuntime.h)                                 | Bounded worker pool, storage per user, transport and optional renderer. Ubuntu CI runs standalone checks.                                                                                                                |
+| Android                | `make check-android` with `ANDROID_NDK_HOME`, Rust target `aarch64-linux-android`, Clang/libclang | This builds an API 26 arm64 static library and links the C smoke test without running it. Link a JNI library, attach callback threads, retain global references through cancellation, test each packaged ABI on devices. |
+| macOS                  | Rust/C or [shared in-process Swift sources](Hosts/Apple/README.md)                                | Build and link the appropriate architecture, inject device policy and app services. Do not copy iOS helper entitlements.                                                                                                 |
+| Browser client         | Authenticated application service with native runtime workers                                     | Map authorized catalog operations, not arbitrary package paths, HTTP requests or VM commands. Use the optional [worker message contract](Contracts/v1/worker.schema.json) internally.                                    |
+| Browser-local WASM     | No executable binding yet                                                                         | Independently port native QuickJS/build tooling, blocking frames, threading, clocks, randomness, storage and browser-origin transport. The C ABI contains native pointers, not serializable messages.                    |
 
 ## Implementation order and acceptance checks
 
@@ -104,6 +104,8 @@ belongs to the consumer, not the VM service grant mask.
 - Display `episode` if present (including zero), else `displayNumber`. The latter
   counts retained rows per season and audio variant; it is **not** a durable
   coordinate. Persist episode identities in the consumer. Durations are seconds.
+  Use the optional `airDateSeconds` for the episode’s Unix timestamp. The original
+  SDK `date` remains in milliseconds.
 - Use link `format` and opaque `deliveryID`; if selecting external audio, use
   the selected audio resource's delivery ID. Keep headers attached to each
   resource. IDs do not authorize a request. Apply URL, player and credential

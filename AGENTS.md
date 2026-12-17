@@ -31,16 +31,16 @@ Trace requests from host to bridge to adapter to core to VM. Trace results
 back in the opposite direction. Fix the first incorrect value, not every
 downstream symptom.
 
-| Symptom or change | Start here | Keep out |
-| --- | --- | --- |
-| Missing Java, Kotlin, Android or library behavior; DEX execution | `Vendor/dexvm/src/vm/native/` for shims, `Vendor/dexvm/src/vm/` for interpreter semantics | CS3 provider rules, app policy |
-| VM creation, budgets, cancellation, program reuse | `Core/src/lib.rs`, `Core/src/program_cache.rs` | SDK classes, OS selection, UI |
-| Package inspection, registration, missing symbols | `Adapters/Cloudstream/src/package.rs`, `provider_discovery/`, `dependency_preflight/` | Provider-specific exceptions |
-| Operation dispatch, catalogs, episodes, streams, settings | `Adapters/Cloudstream/src/`: `operation.rs`, `operations.rs`, `canonical.rs`, `stream_callbacks.rs`, `custom_settings/` | Player selection, view state |
-| Rust/C disagreement, callbacks, pending work | `Bridge/src/host.rs`, `ffi_execute.rs`, `pending/`, `Bridge/include/` | Reinterpreting adapter payloads |
-| Host transport, lifecycle, browser and Swift binding | `Hosts/Apple/`: `Shared/`, `InProcess/`, `iOS/`, `Browser/`, `Cloudstream/` | App models, credentials, renderer ownership |
-| Subtitle alignment and timing | `Media/Subtitles/` | Provider identity, native playback |
-| Scan, replay or reporting | `Tools/Compatibility/`, `Bridge/src/probe_compatibility.rs`, `Tests/Conformance/` | Changing execution semantics just to improve a report |
+| Symptom or change                                                | Start here                                                                                                              | Keep out                                              |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Missing Java, Kotlin, Android or library behavior; DEX execution | `Vendor/dexvm/src/vm/native/` for shims, `Vendor/dexvm/src/vm/` for interpreter semantics                               | CS3 provider rules, app policy                        |
+| VM creation, budgets, cancellation, program reuse                | `Core/src/lib.rs`, `Core/src/program_cache.rs`                                                                          | SDK classes, OS selection, UI                         |
+| Package inspection, registration, missing symbols                | `Adapters/Cloudstream/src/package.rs`, `provider_discovery/`, `dependency_preflight/`                                   | Provider-specific exceptions                          |
+| Operation dispatch, catalogs, episodes, streams, settings        | `Adapters/Cloudstream/src/`: `operation.rs`, `operations.rs`, `canonical.rs`, `stream_callbacks.rs`, `custom_settings/` | Player selection, view state                          |
+| Rust/C disagreement, callbacks, pending work                     | `Bridge/src/host.rs`, `ffi_execute.rs`, `pending/`, `Bridge/include/`                                                   | Reinterpreting adapter payloads                       |
+| Host transport, lifecycle, browser and Swift binding             | `Hosts/Apple/`: `Shared/`, `InProcess/`, `iOS/`, `Browser/`, `Cloudstream/`                                             | App models, credentials, renderer ownership           |
+| Subtitle alignment and timing                                    | `Media/Subtitles/`                                                                                                      | Provider identity, native playback                    |
+| Scan, replay or reporting                                        | `Tools/Compatibility/`, `Bridge/src/probe_compatibility.rs`, `Tests/Conformance/`                                       | Changing execution semantics just to improve a report |
 
 A new ecosystem implements `ExtensionAdapter` and registers in
 `Bridge/src/adapters.rs`. A new platform implements the [host contract](Contracts/v1/README.md)
@@ -139,14 +139,14 @@ transport and adapter schema versions distinct; version breaking contracts
 explicitly. This policy never relaxes compatibility with published extensions.
 Revisit it before committing to a stable public interface.
 
-| Authoritative input | What to update or run |
-| --- | --- |
-| [Native records](Contracts/v1/native.json) | `python3.14 scripts/generate-native.py` |
-| [Transport limits](Contracts/v1/transport.rs) | `python3.14 scripts/generate-transport.py` |
-| [Capabilities](Contracts/v1/capabilities.json) | Update host grants, wire handlers and capability tests together |
-| [CS3 contract](Adapters/Cloudstream/Contracts/v1/README.md) | Update adapter parsing, canonical output, Swift bindings and conformance vectors |
-| [Apple exports](Hosts/Apple/README.md) | Edit canonical `Hosts/Apple/` sources; check `scripts/apple_exports.py` and the adapter's `host.json` |
-| [SDK inventory](Adapters/Cloudstream/SDK/inventory.json) | After an intentional reviewed SDK change, run `python3.14 scripts/sdk_inventory.py` and inspect generated Rust and Swift bindings |
+| Authoritative input                                         | What to update or run                                                                                                             |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| [Native records](Contracts/v1/native.json)                  | `python3.14 scripts/generate-native.py`                                                                                           |
+| [Transport limits](Contracts/v1/transport.rs)               | `python3.14 scripts/generate-transport.py`                                                                                        |
+| [Capabilities](Contracts/v1/capabilities.json)              | Update host grants, wire handlers and capability tests together                                                                   |
+| [CS3 contract](Adapters/Cloudstream/Contracts/v1/README.md) | Update adapter parsing, canonical output, Swift bindings and conformance vectors                                                  |
+| [Apple exports](Hosts/Apple/README.md)                      | Edit canonical `Hosts/Apple/` sources; check `scripts/apple_exports.py` and the adapter's `host.json`                             |
+| [SDK inventory](Adapters/Cloudstream/SDK/inventory.json)    | After an intentional reviewed SDK change, run `python3.14 scripts/sdk_inventory.py` and inspect generated Rust and Swift bindings |
 
 Never edit staged exports, generated bindings, `target/` or `build/` as source.
 Run both contract generators with `--check` to detect drift without rewriting.
@@ -168,16 +168,16 @@ python3.14 -m unittest discover -s Tests -p 'test_extension_audit.py'
 
 Confirm filtered tests actually ran. Then apply the relevant gates:
 
-| Change | Required evidence |
-| --- | --- |
-| Documentation, links, metadata | `make repository-check`; inspect examples and local paths |
-| Python tooling or runtime behavior | `make test`; for portable code run `make verify` before handoff |
-| VM feature gates | Also `cargo check --locked -p dexvm --no-default-features --lib` |
-| ABI, callbacks, capabilities or normalized data | `make conformance`; compare Rust, C and applicable binding results |
-| Apple exports or host execution | `make verify-ios` on macOS with Xcode; it includes portable verification. Exercise lifecycle behavior on the affected host when needed |
-| Android portability | `make check-android` with the NDK and Rust target; this is not Android app parity |
-| SDK or bundled notices | `make sdk-check` with pinned inputs and Android Build Tools, plus `make repository-check` |
-| Dependencies, workflows or release | `make security-check`; follow [READINESS.md](READINESS.md) and [RELEASING.md](RELEASING.md) on a clean standalone candidate |
+| Change                                          | Required evidence                                                                                                                      |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Documentation, links, metadata                  | `make repository-check`; inspect examples and local paths                                                                              |
+| Python tooling or runtime behavior              | `make test`; for portable code run `make verify` before handoff                                                                        |
+| VM feature gates                                | Also `cargo check --locked -p dexvm --no-default-features --lib`                                                                       |
+| ABI, callbacks, capabilities or normalized data | `make conformance`; compare Rust, C and applicable binding results                                                                     |
+| Apple exports or host execution                 | `make verify-ios` on macOS with Xcode; it includes portable verification. Exercise lifecycle behavior on the affected host when needed |
+| Android portability                             | `make check-android` with the NDK and Rust target; this is not Android app parity                                                      |
+| SDK or bundled notices                          | `make sdk-check` with pinned inputs and Android Build Tools, plus `make repository-check`                                              |
+| Dependencies, workflows or release              | `make security-check`; follow [READINESS.md](READINESS.md) and [RELEASING.md](RELEASING.md) on a clean standalone candidate            |
 
 Use Rust tests alongside their owner, Python `unittest` under `Tests/` and
 Swift Testing under `Tests/Apple/`. Keep portable fixtures offline and

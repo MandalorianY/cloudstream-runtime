@@ -14,25 +14,25 @@ are not portable replacements for unsupported guest features.
 
 Its Cargo manifests, lockfile, vendored interpreter, SDK assets, test fixtures, Swift exports, generators, and licenses resolve without the consuming application checkout.
 
-| Owner | Responsibilities | Dependencies |
-|---|---|---|
-| `Core/` | Fresh VM creation, execution budgets, request admission and retry policy, denied capabilities, adapter interface and explicit dispatch | Vendored interpreter |
-| `Adapters/Cloudstream/src/` | CS3 inspection, registration, SDK native methods, settings, provider operations and canonical results/events | Core and interpreter |
-| `Hosts/Apple/Shared/` | Package snapshots, prioritized cancellable admission, execution contract, transport submissions and event dispatch | Generic contracts and injected broker |
-| `Hosts/Apple/Browser/` | iOS WebKit page, navigation policy, interception and scoped session reservations | Injected URL policy and consumer dialog model; profile storage, proxy and presentation belong to the consumer |
-| `Hosts/Apple/InProcess/` | Bounded admission and injected async operation handler for consumers without a helper target | Generic contracts and injected HTTP broker |
-| `Hosts/Apple/Cloudstream/Shared/` | Bindings for Rust archive inspection and execution shared by Apple hosts | Generic contracts and C headers |
-| [Host v1](Contracts/v1/README.md) | Portable invocation, capability policy and ownership contract | No Apple SDK or consumer dependency |
-| [Native host](Bridge/src/host.rs) | Shared input limits, adapter dispatch and contract discovery | Core capabilities and compiled adapters |
-| `Bridge/` | C pointer validation, callback conversion, panic containment and JSON buffer allocation | Core and compiled adapters |
-| `Hosts/Apple/Contracts/` | Versioned requests, callback wire types, split HTTP replies, bounded packets and reply failures | Foundation |
-| `Hosts/Apple/iOS/` | Isolated-only transport packets and memory policy | XPC and Darwin |
-| `Hosts/Apple/iOS/Client/` | Admission, cancellation, helper discovery, confirmed process teardown, request lifetime and HTTP forwarding | Contracts and injected host configuration/broker |
-| `Hosts/Apple/iOS/Helper/` | Helper lifecycle, watchdog and injected operation handler | Contracts and ExtensionFoundation |
-| `Hosts/Apple/Cloudstream/iOS/` | Isolated helper network and memory policy | Shared adapter handler and XPC |
-| `Resources/Cloudstream/` | Pinned SDK and support library bytecode, plus bundled license notices | No application resource paths |
-| `Adapters/Cloudstream/SDK/` | SDK provenance, dependency manifest and license notices | No application resource paths |
-| `Tests/`, `scripts/` | Original fixtures, generators, boundary checks and standalone verification/builds | Tools supplied by the host developer |
+| Owner                             | Responsibilities                                                                                                                       | Dependencies                                                                                                  |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `Core/`                           | Fresh VM creation, execution budgets, request admission and retry policy, denied capabilities, adapter interface and explicit dispatch | Vendored interpreter                                                                                          |
+| `Adapters/Cloudstream/src/`       | CS3 inspection, registration, SDK native methods, settings, provider operations and canonical results/events                           | Core and interpreter                                                                                          |
+| `Hosts/Apple/Shared/`             | Package snapshots, prioritized cancellable admission, execution contract, transport submissions and event dispatch                     | Generic contracts and injected broker                                                                         |
+| `Hosts/Apple/Browser/`            | iOS WebKit page, navigation policy, interception and scoped session reservations                                                       | Injected URL policy and consumer dialog model; profile storage, proxy and presentation belong to the consumer |
+| `Hosts/Apple/InProcess/`          | Bounded admission and injected async operation handler for consumers without a helper target                                           | Generic contracts and injected HTTP broker                                                                    |
+| `Hosts/Apple/Cloudstream/Shared/` | Bindings for Rust archive inspection and execution shared by Apple hosts                                                               | Generic contracts and C headers                                                                               |
+| [Host v1](Contracts/v1/README.md) | Portable invocation, capability policy and ownership contract                                                                          | No Apple SDK or consumer dependency                                                                           |
+| [Native host](Bridge/src/host.rs) | Shared input limits, adapter dispatch and contract discovery                                                                           | Core capabilities and compiled adapters                                                                       |
+| `Bridge/`                         | C pointer validation, callback conversion, panic containment and JSON buffer allocation                                                | Core and compiled adapters                                                                                    |
+| `Hosts/Apple/Contracts/`          | Versioned requests, callback wire types, split HTTP replies, bounded packets and reply failures                                        | Foundation                                                                                                    |
+| `Hosts/Apple/iOS/`                | Isolated-only transport packets and memory policy                                                                                      | XPC and Darwin                                                                                                |
+| `Hosts/Apple/iOS/Client/`         | Admission, cancellation, helper discovery, confirmed process teardown, request lifetime and HTTP forwarding                            | Contracts and injected host configuration/broker                                                              |
+| `Hosts/Apple/iOS/Helper/`         | Helper lifecycle, watchdog and injected operation handler                                                                              | Contracts and ExtensionFoundation                                                                             |
+| `Hosts/Apple/Cloudstream/iOS/`    | Isolated helper network and memory policy                                                                                              | Shared adapter handler and XPC                                                                                |
+| `Resources/Cloudstream/`          | Pinned SDK and support library bytecode, plus bundled license notices                                                                  | No application resource paths                                                                                 |
+| `Adapters/Cloudstream/SDK/`       | SDK provenance, dependency manifest and license notices                                                                                | No application resource paths                                                                                 |
+| `Tests/`, `scripts/`              | Original fixtures, generators, boundary checks and standalone verification/builds                                                      | Tools supplied by the host developer                                                                          |
 
 See [PORTING.md](PORTING.md) for binding, host, conformance and media responsibilities.
 
