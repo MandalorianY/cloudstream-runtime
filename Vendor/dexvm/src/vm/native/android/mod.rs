@@ -6,24 +6,24 @@ use base64::Engine as _;
 use super::*;
 use crate::permission::{FilesystemPermission, Permission};
 
-pub(crate) mod bundle;
-pub(crate) mod browser;
-pub(crate) mod graphics;
-mod resource;
-mod prefs_listeners;
-mod application;
-mod connectivity;
-mod atomic_file;
-mod uri_query;
-mod cache;
-pub(crate) mod json_reader;
-pub(crate) mod view_models;
-pub(crate) mod styled_text;
-pub(crate) mod clipboard;
 pub(crate) mod animation;
-pub(crate) mod widget_state;
+mod application;
+mod atomic_file;
+pub(crate) mod browser;
+pub(crate) mod bundle;
+mod cache;
+pub(crate) mod clipboard;
+mod connectivity;
 pub(crate) mod environment;
+pub(crate) mod graphics;
+pub(crate) mod json_reader;
+mod prefs_listeners;
+mod resource;
+pub(crate) mod styled_text;
 pub(crate) mod ui;
+mod uri_query;
+pub(crate) mod view_models;
+pub(crate) mod widget_state;
 use browser::*;
 use resource::*;
 
@@ -262,7 +262,11 @@ fn shared_prefs_name(vm: &mut Vm, value: JValue) -> Result<String, NatErr> {
 
 fn shared_prefs_get_all(vm: &mut Vm, args: &[JValue]) -> R {
     let name = shared_prefs_name(vm, args[0])?;
-    let snapshot = vm.shared_preferences.get(&name).cloned().unwrap_or_default();
+    let snapshot = vm
+        .shared_preferences
+        .get(&name)
+        .cloned()
+        .unwrap_or_default();
     let mut entries = Vec::with_capacity(snapshot.len());
     for (key, value) in snapshot {
         let value = match value {
@@ -280,7 +284,10 @@ fn shared_prefs_get_all(vm: &mut Vm, args: &[JValue]) -> R {
 fn preference<'a>(vm: &'a mut Vm, args: &[JValue]) -> Result<Option<&'a PreferenceValue>, NatErr> {
     let name = shared_prefs_name(vm, args[0])?;
     let key = jstr(vm, args[1])?;
-    Ok(vm.shared_preferences.get(&name).and_then(|values| values.get(&key)))
+    Ok(vm
+        .shared_preferences
+        .get(&name)
+        .and_then(|values| values.get(&key)))
 }
 
 macro_rules! preference_access {
@@ -328,7 +335,9 @@ pub(crate) fn shared_prefs_get_string_set(vm: &mut Vm, args: &[JValue]) -> R {
     let Some(PreferenceValue::String(value)) = preference(vm, args)? else {
         return Ok(args[2]);
     };
-    let items = value.clone().split('\n')
+    let items = value
+        .clone()
+        .split('\n')
         .filter(|line| !line.is_empty())
         .map(|line| vm.alloc_string(line))
         .collect();
@@ -385,36 +394,40 @@ fn finish_editor(vm: &mut Vm, editor: JValue, commit: bool) -> R {
     require_payload!(vm, editor => Native::SharedPreferencesEditor { name, edits, clear });
     let (name, edits, clear) = (name.clone(), edits.clone(), *clear);
     let values = vm.shared_preferences.entry(name.clone()).or_default();
-    let listeners = vm.preference_listeners.get(&name);
     let cleared = clear && !values.is_empty();
     if clear {
         values.clear();
     }
+    // The host needs actual preference changes even when the guest has no listener.
     let mut previous = std::collections::BTreeMap::new();
     for edit in edits {
-        let key = match &edit {
-            PreferenceEdit::Put(key, _) | PreferenceEdit::Remove(key) => key,
+        let (key, before) = match edit {
+            PreferenceEdit::Put(key, value) => (key.clone(), values.insert(key, value)),
+            PreferenceEdit::Remove(key) => {
+                let before = values.remove(&key);
+                (key, before)
+            }
         };
-        if listeners.is_some() && !previous.contains_key(key) {
-            previous.insert(key.clone(), values.get(key).cloned());
-        }
-        match edit {
-            PreferenceEdit::Put(key, value) => { values.insert(key, value); }
-            PreferenceEdit::Remove(key) => { values.remove(&key); }
-        }
+        previous.entry(key).or_insert(before);
     }
-    let keys: Vec<_> = previous.into_iter()
+    let keys: Vec<_> = previous
+        .into_iter()
         .filter_map(|(key, before)| (values.get(&key) != before.as_ref()).then_some(key))
         .collect();
     vm.preferences_dirty |= cleared || !keys.is_empty();
-    let persisted = vm.shared_preferences_path.as_ref().is_none_or(|path|
-        persist_shared_preferences(path, &vm.shared_preferences).is_ok()
-    );
+    let persisted = vm
+        .shared_preferences_path
+        .as_ref()
+        .is_none_or(|path| persist_shared_preferences(path, &vm.shared_preferences).is_ok());
     if !commit || persisted {
         notify_settings_update(vm, editor);
     }
     prefs_listeners::notify(vm, &name, cleared, &keys)?;
-    Ok(if commit { JValue::Int(i32::from(persisted)) } else { JValue::Null })
+    Ok(if commit {
+        JValue::Int(i32::from(persisted))
+    } else {
+        JValue::Null
+    })
 }
 
 pub(crate) fn editor_apply(vm: &mut Vm, args: &[JValue]) -> R {
@@ -456,8 +469,13 @@ fn context_wrapper_init(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn context_wrapper_base(vm: &mut Vm, args: &[JValue]) -> R {
-    let JValue::Obj(wrapper) = args[0] else { return Err(npe(vm)); };
-    if let Some((_, base)) = vm.instance_field_id(wrapper, "mBase").filter(|(_, base)| !base.is_null_ref()) {
+    let JValue::Obj(wrapper) = args[0] else {
+        return Err(npe(vm));
+    };
+    if let Some((_, base)) = vm
+        .instance_field_id(wrapper, "mBase")
+        .filter(|(_, base)| !base.is_null_ref())
+    {
         return Ok(base);
     }
     // Platform-created wrappers have a base Context, not another application wrapper.
@@ -469,9 +487,25 @@ fn context_wrapper_base(vm: &mut Vm, args: &[JValue]) -> R {
 #[test]
 fn application_lookup_is_scoped_to_the_current_vm() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    let app = vm.invoke_static("Landroid/app/ActivityThread;", "currentApplication", "()Landroid/app/Application;", vec![]).unwrap();
+    let app = vm
+        .invoke_static(
+            "Landroid/app/ActivityThread;",
+            "currentApplication",
+            "()Landroid/app/Application;",
+            vec![],
+        )
+        .unwrap();
     assert_eq!(app, application_context(&mut vm, &[]).unwrap());
-    assert_eq!(vm.invoke_virtual_args(app, "getApplicationContext", "()Landroid/content/Context;", vec![]).unwrap(), app);
+    assert_eq!(
+        vm.invoke_virtual_args(
+            app,
+            "getApplicationContext",
+            "()Landroid/content/Context;",
+            vec![]
+        )
+        .unwrap(),
+        app
+    );
 }
 
 fn log_stack_trace(vm: &mut Vm, args: &[JValue]) -> R {
@@ -480,14 +514,23 @@ fn log_stack_trace(vm: &mut Vm, args: &[JValue]) -> R {
     let mut seen = std::collections::HashSet::new();
     let mut output = String::new();
     while !current.is_null_ref() && seen.insert(current.as_obj()) {
-        let Some(Native::Throwable { message, cause, trace }) = payload(vm, current) else { break; };
+        let Some(Native::Throwable {
+            message,
+            cause,
+            trace,
+        }) = payload(vm, current)
+        else {
+            break;
+        };
         let class = &vm.classes[obj_class(vm, current.as_obj()) as usize];
         let desc = vm.str_of(class.descriptor);
         if desc == "Ljava/net/UnknownHostException;" {
             return Ok(vm.alloc_string(""));
         }
-        if !output.is_empty() { output.push_str("Caused by: "); }
-        output.push_str(&desc[1..desc.len()-1].replace('/', "."));
+        if !output.is_empty() {
+            output.push_str("Caused by: ");
+        }
+        output.push_str(&desc[1..desc.len() - 1].replace('/', "."));
         if let Some(message) = message {
             output.push_str(": ");
             output.push_str(message);
@@ -497,11 +540,13 @@ fn log_stack_trace(vm: &mut Vm, args: &[JValue]) -> R {
             let class = &vm.classes[class as usize];
             let method = &class.methods[slot as usize];
             let desc = vm.str_of(class.descriptor);
-            let name = desc[1..desc.len()-1].replace('/', ".");
+            let name = desc[1..desc.len() - 1].replace('/', ".");
             let file = vm.class_source_file(desc).unwrap_or("Unknown Source");
             let line = method.code.as_ref().and_then(|code| code.source_line(pc));
             let _ = write!(output, "\tat {name}.{}({file}", vm.str_of(method.name));
-            if let Some(line) = line { let _ = write!(output, ":{line}"); }
+            if let Some(line) = line {
+                let _ = write!(output, ":{line}");
+            }
             output.push_str(")\n");
         }
         current = *cause;
@@ -514,7 +559,10 @@ fn android_log_returns_trace_without_writing_to_host() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let error = JValue::Obj(vm.throwable_of("Ljava/lang/IllegalStateException;", "example"));
     let text = log_stack_trace(&mut vm, &[error]).unwrap();
-    assert_eq!(peek_str(&vm, text), Some("java.lang.IllegalStateException: example\n"));
+    assert_eq!(
+        peek_str(&vm, text),
+        Some("java.lang.IllegalStateException: example\n")
+    );
     let empty = log_stack_trace(&mut vm, &[JValue::Null]).unwrap();
     assert_eq!(peek_str(&vm, empty), Some(""));
 }
@@ -537,9 +585,10 @@ pub(crate) fn context_get_cache_dir(vm: &mut Vm, _args: &[JValue]) -> R {
 }
 
 fn context_get_files_dir(vm: &mut Vm, _args: &[JValue]) -> R {
-    let path = vm.private_files_root.clone().ok_or_else(|| {
-        uoe(vm, "host did not configure package-private files")
-    })?;
+    let path = vm
+        .private_files_root
+        .clone()
+        .ok_or_else(|| uoe(vm, "host did not configure package-private files"))?;
     super::private_files::write(vm, &path, 0, || std::fs::create_dir_all(&path))?
         .map_err(|error| ioe(vm, error.to_string()))?;
     alloc(vm, "Ljava/io/File;", Native::File { path })
@@ -555,7 +604,11 @@ fn existing_native(vm: &mut Vm, receiver: JValue) -> Result<&mut Native, NatErr>
 pub(crate) fn intent_init(vm: &mut Vm, args: &[JValue]) -> R {
     let action = args.get(1).copied().filter(|v| !v.is_null_ref());
     let action = action.map(|v| jstr(vm, v)).transpose()?;
-    let data = args.get(2).filter(|v| !v.is_null_ref()).map(|v| uri_string_of(vm, *v)).transpose()?;
+    let data = args
+        .get(2)
+        .filter(|v| !v.is_null_ref())
+        .map(|v| uri_string_of(vm, *v))
+        .transpose()?;
     let native = existing_native(vm, args[0])?;
     *native = Native::Intent {
         flags: 0,
@@ -603,11 +656,20 @@ pub(crate) fn intent_set_action(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(crate) fn context_wrapper_start_activity(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[1].is_null_ref() { return Err(npe(vm)); }
-    if vm.activity_launcher.is_some_and(|launch| launch(vm, args[1])) {
+    if args[1].is_null_ref() {
+        return Err(npe(vm));
+    }
+    if vm
+        .activity_launcher
+        .is_some_and(|launch| launch(vm, args[1]))
+    {
         return Ok(JValue::Null);
     }
-    Err(guest_exception(vm, "Landroid/content/ActivityNotFoundException;", "no host for this intent"))
+    Err(guest_exception(
+        vm,
+        "Landroid/content/ActivityNotFoundException;",
+        "no host for this intent",
+    ))
 }
 
 pub(crate) fn context_get_package_name(vm: &mut Vm, _args: &[JValue]) -> R {
@@ -633,7 +695,8 @@ pub(crate) fn activity_init(vm: &mut Vm, args: &[JValue]) -> R {
         window: JValue::Null,
         content_view: JValue::Null,
         focused_view: JValue::Null,
-        requested_orientation: -1, fragment_manager: JValue::Null,
+        requested_orientation: -1,
+        fragment_manager: JValue::Null,
         finished: false,
     });
     Ok(JValue::Null)
@@ -730,8 +793,13 @@ pub(crate) fn file_output_stream_init(vm: &mut Vm, args: &[JValue]) -> R {
     let path = file_path(vm, args[1])?;
     let append = args.get(2).is_some_and(|flag| flag.as_int() != 0);
     super::private_files::write(vm, &path, 0, || {
-        std::fs::OpenOptions::new().create(true).write(true).truncate(!append).open(&path)
-    })?.map_err(|e| fnf(vm, e.to_string()))?;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(!append)
+            .open(&path)
+    })?
+    .map_err(|e| fnf(vm, e.to_string()))?;
     let JValue::Obj(id) = args[0] else {
         return Err(npe(vm));
     };
@@ -761,7 +829,9 @@ pub(crate) fn file_output_stream_close(vm: &mut Vm, args: &[JValue]) -> R {
 /// `File.listFiles() -> File[]`: real directory listing.
 pub(crate) fn file_list_files(vm: &mut Vm, args: &[JValue]) -> R {
     let path = file_path(vm, args[0])?;
-    if vm.resources.application_file(&path).is_some() { return Ok(JValue::Null); }
+    if vm.resources.application_file(&path).is_some() {
+        return Ok(JValue::Null);
+    }
     check_file_read(vm, &path)?;
     let Ok(entries) = std::fs::read_dir(&path) else {
         return Ok(JValue::Null);
@@ -771,7 +841,9 @@ pub(crate) fn file_list_files(vm: &mut Vm, args: &[JValue]) -> R {
         let p = entry.path().to_string_lossy().into_owned();
         let file = alloc(vm, "Ljava/io/File;", Native::File { path: p })?;
         if let Some(&filter) = args.get(1).filter(|v| !v.is_null_ref()) {
-            if inv_virt(vm, filter, "accept", "(Ljava/io/File;)Z", &[file])?.as_int() == 0 {continue;}
+            if inv_virt(vm, filter, "accept", "(Ljava/io/File;)Z", &[file])?.as_int() == 0 {
+                continue;
+            }
         }
         items.push(file);
     }
@@ -789,7 +861,9 @@ pub(crate) fn file_mkdirs(vm: &mut Vm, args: &[JValue]) -> R {
 /// `File.exists() -> boolean`: real filesystem check.
 pub(crate) fn file_exists(vm: &mut Vm, args: &[JValue]) -> R {
     let path = file_path(vm, args[0])?;
-    if vm.resources.application_file(&path).is_some() { return Ok(JValue::Int(1)); }
+    if vm.resources.application_file(&path).is_some() {
+        return Ok(JValue::Int(1));
+    }
     check_file_read(vm, &path)?;
     Ok(JValue::Int(i32::from(std::fs::metadata(&path).is_ok())))
 }
@@ -798,7 +872,9 @@ pub(crate) fn file_exists(vm: &mut Vm, args: &[JValue]) -> R {
 /// file is missing, exactly like the JVM).
 pub(crate) fn file_last_modified(vm: &mut Vm, args: &[JValue]) -> R {
     let path = file_path(vm, args[0])?;
-    if vm.resources.application_file(&path).is_some() { return Ok(JValue::Long(0)); }
+    if vm.resources.application_file(&path).is_some() {
+        return Ok(JValue::Long(0));
+    }
     check_file_read(vm, &path)?;
     let millis = std::fs::metadata(&path)
         .ok()
@@ -815,7 +891,9 @@ pub(crate) fn file_last_modified(vm: &mut Vm, args: &[JValue]) -> R {
 /// `File.length() -> long`: real size in bytes (0 when missing).
 pub(crate) fn file_length(vm: &mut Vm, args: &[JValue]) -> R {
     let path = file_path(vm, args[0])?;
-    if let Some(file) = vm.resources.application_file(&path) { return Ok(JValue::Long(file.as_ref().len() as i64)); }
+    if let Some(file) = vm.resources.application_file(&path) {
+        return Ok(JValue::Long(file.as_ref().len() as i64));
+    }
     check_file_read(vm, &path)?;
     let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     Ok(JValue::Long(len as i64))
@@ -824,7 +902,9 @@ pub(crate) fn file_length(vm: &mut Vm, args: &[JValue]) -> R {
 /// `File.isDirectory() -> boolean`: real check.
 pub(crate) fn file_is_directory(vm: &mut Vm, args: &[JValue]) -> R {
     let path = file_path(vm, args[0])?;
-    if vm.resources.application_file(&path).is_some() { return Ok(JValue::Int(0)); }
+    if vm.resources.application_file(&path).is_some() {
+        return Ok(JValue::Int(0));
+    }
     check_file_read(vm, &path)?;
     Ok(JValue::Int(i32::from(
         std::fs::metadata(&path)
@@ -835,7 +915,9 @@ pub(crate) fn file_is_directory(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) fn file_is_file(vm: &mut Vm, args: &[JValue]) -> R {
     let path = file_path(vm, args[0])?;
-    if vm.resources.application_file(&path).is_some() { return Ok(JValue::Int(1)); }
+    if vm.resources.application_file(&path).is_some() {
+        return Ok(JValue::Int(1));
+    }
     check_file_read(vm, &path)?;
     Ok(JValue::Int(i32::from(
         std::fs::metadata(path).is_ok_and(|m| m.is_file()),
@@ -844,9 +926,14 @@ pub(crate) fn file_is_file(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) fn file_create_new_file(vm: &mut Vm, args: &[JValue]) -> R {
     let path = file_path(vm, args[0])?;
-    if vm.resources.application_file(&path).is_some() { return Ok(JValue::Int(0)); }
+    if vm.resources.application_file(&path).is_some() {
+        return Ok(JValue::Int(0));
+    }
     match super::private_files::write(vm, &path, 0, || {
-        std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
     })? {
         Ok(_) => Ok(JValue::Int(1)),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(JValue::Int(0)),
@@ -857,7 +944,9 @@ pub(crate) fn file_create_new_file(vm: &mut Vm, args: &[JValue]) -> R {
 /// `File.delete() -> boolean`: really removes the file or empty directory.
 pub(crate) fn file_delete(vm: &mut Vm, args: &[JValue]) -> R {
     let path = file_path(vm, args[0])?;
-    if vm.resources.application_file(&path).is_some() { return Ok(JValue::Int(0)); }
+    if vm.resources.application_file(&path).is_some() {
+        return Ok(JValue::Int(0));
+    }
     check_file_write(vm, &path)?;
     Ok(JValue::Int(i32::from(
         std::fs::remove_file(&path)
@@ -886,7 +975,9 @@ pub(crate) fn file_get_absolute_path(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) fn file_get_canonical_path(vm: &mut Vm, args: &[JValue]) -> R {
     let path = file_path(vm, args[0])?;
-    if vm.resources.application_file(&path).is_some() { return Ok(new_str(vm, &path)); }
+    if vm.resources.application_file(&path).is_some() {
+        return Ok(new_str(vm, &path));
+    }
     check_file_read(vm, &path)?;
     let canonical = std::fs::canonicalize(&path).map_err(|e| ioe(vm, e.to_string()))?;
     Ok(new_str(vm, &canonical.to_string_lossy()))
@@ -937,7 +1028,9 @@ pub(crate) fn file_create_temp_file(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) fn file_create_temp_file_default_dir(vm: &mut Vm, args: &[JValue]) -> R {
     let prefix = jstr(vm, args[0]).unwrap_or_default();
     let suffix = jstr(vm, args[1]).unwrap_or_default();
-    let dir = vm.private_files_root.clone()
+    let dir = vm
+        .private_files_root
+        .clone()
         .unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned());
     tempfile_in(vm, &dir, &prefix, &suffix)
 }
@@ -946,7 +1039,9 @@ pub(crate) fn file_create_temp_file_default_dir(vm: &mut Vm, args: &[JValue]) ->
 pub(crate) fn file_rename_to(vm: &mut Vm, args: &[JValue]) -> R {
     let from = file_path(vm, args[0])?;
     let to = file_path(vm, args[1])?;
-    if vm.resources.application_file(&from).is_some() || vm.resources.application_file(&to).is_some() {
+    if vm.resources.application_file(&from).is_some()
+        || vm.resources.application_file(&to).is_some()
+    {
         return Ok(JValue::Int(0));
     }
     check_file_write(vm, &from)?;
@@ -966,8 +1061,12 @@ fn tempfile_in(vm: &mut Vm, dir: &str, prefix: &str, suffix: &str) -> R {
     let path = format!("{base}/{prefix}dexvm{}-{}{}", std::process::id(), n, suffix);
     super::private_files::write(vm, &path, 0, || {
         std::fs::create_dir_all(dir)?;
-        std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
-    })?.map_err(|error| fnf(vm, error.to_string()))?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+    })?
+    .map_err(|error| fnf(vm, error.to_string()))?;
     alloc(vm, "Ljava/io/File;", Native::File { path })
 }
 
@@ -988,8 +1087,8 @@ pub(crate) fn fileskt_resolve(vm: &mut Vm, args: &[JValue]) -> R {
 /// Keep these semantics local to android.util, not java.util or Kotlin.
 fn decode_android(vm: &mut Vm, mut input: Vec<u8>, flags: i32) -> R {
     use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
-    const CONFIG: GeneralPurposeConfig = GeneralPurposeConfig::new()
-        .with_decode_allow_trailing_bits(true);
+    const CONFIG: GeneralPurposeConfig =
+        GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true);
     const STD: GeneralPurpose = GeneralPurpose::new(&base64::alphabet::STANDARD, CONFIG);
     const URL: GeneralPurpose = GeneralPurpose::new(&base64::alphabet::URL_SAFE, CONFIG);
 
@@ -1004,7 +1103,9 @@ fn decode_android(vm: &mut Vm, mut input: Vec<u8>, flags: i32) -> R {
         }
     }
     let engine = if url { &URL } else { &STD };
-    let decoded = engine.decode(&input).map_err(|_| iae(vm, "Base64 decode failed"))?;
+    let decoded = engine
+        .decode(&input)
+        .map_err(|_| iae(vm, "Base64 decode failed"))?;
     drop(input);
     byte_array(vm, decoded)
 }
@@ -1180,8 +1281,12 @@ fn uri_string_of(vm: &mut Vm, v: JValue) -> Result<String, NatErr> {
 /// (plain `new-instance`) get an empty payload on first use.
 fn uri_builder_mut(vm: &mut Vm, v: JValue) -> Result<&mut Native, NatErr> {
     if !matches!(payload(vm, v), Some(Native::URI(_))) {
-        let JValue::Obj(id) = v else { return Err(npe(vm)) };
-        let Some(object) = vm.arena.get_mut(id) else { return Err(npe(vm)) };
+        let JValue::Obj(id) = v else {
+            return Err(npe(vm));
+        };
+        let Some(object) = vm.arena.get_mut(id) else {
+            return Err(npe(vm));
+        };
         object.native = Some(Native::URI(String::new()));
     }
     existing_native(vm, v)
@@ -1241,16 +1346,30 @@ fn uri_parse(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn uri_decode(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[0].is_null_ref() { return Ok(JValue::Null); }
+    if args[0].is_null_ref() {
+        return Ok(JValue::Null);
+    }
     let text = jstr(vm, args[0])?;
     Ok(vm.alloc_owned_string(percent_decode(&text)))
 }
 
 fn uri_from_file(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::File { path });
-    let encoded = path.split('/').map(uri_encode_impl).collect::<Vec<_>>().join("/");
-    let prefix = if encoded.starts_with('/') { "file://" } else { "file:///" };
-    alloc(vm, "Landroid/net/Uri;", Native::URI(format!("{prefix}{encoded}")))
+    let encoded = path
+        .split('/')
+        .map(uri_encode_impl)
+        .collect::<Vec<_>>()
+        .join("/");
+    let prefix = if encoded.starts_with('/') {
+        "file://"
+    } else {
+        "file:///"
+    };
+    alloc(
+        vm,
+        "Landroid/net/Uri;",
+        Native::URI(format!("{prefix}{encoded}")),
+    )
 }
 
 struct UriParts {
@@ -1353,7 +1472,9 @@ fn context_wrapper_external_cache_dir(vm: &mut Vm, _args: &[JValue]) -> R {
 }
 
 fn context_wrapper_application_info(vm: &mut Vm, _args: &[JValue]) -> R {
-    let class = vm.ensure_class_by_desc("Landroid/content/pm/ApplicationInfo;").map_err(nat_fatal)?;
+    let class = vm
+        .ensure_class_by_desc("Landroid/content/pm/ApplicationInfo;")
+        .map_err(nat_fatal)?;
     let info = vm.alloc_instance(class).map_err(nat_fatal)?;
     let package = context_get_package_name(vm, &[])?;
     vm.instance_field_set(info, "packageName", package);
@@ -1371,13 +1492,19 @@ fn context_package_manager(vm: &mut Vm, _args: &[JValue]) -> R {
 fn check_own_package(vm: &mut Vm, value: JValue) -> Result<JValue, NatErr> {
     let own = context_get_package_name(vm, &[])?;
     if jstr(vm, value)? != jstr(vm, own)? {
-        return Err(guest_exception(vm, "Landroid/content/pm/PackageManager$NameNotFoundException;", "package is outside the guest context"));
+        return Err(guest_exception(
+            vm,
+            "Landroid/content/pm/PackageManager$NameNotFoundException;",
+            "package is outside the guest context",
+        ));
     }
     Ok(own)
 }
 
 fn application_label(vm: &mut Vm, _args: &[JValue]) -> R {
-    let name = vm.read_resource("manifest.json").map_err(nat_fatal)?
+    let name = vm
+        .read_resource("manifest.json")
+        .map_err(nat_fatal)?
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|manifest| manifest["name"].as_str().map(str::to_owned));
     match name {
@@ -1389,11 +1516,15 @@ fn application_label(vm: &mut Vm, _args: &[JValue]) -> R {
 fn package_info(vm: &mut Vm, args: &[JValue]) -> R {
     let package = check_own_package(vm, args[1])?;
     let application = context_wrapper_application_info(vm, &[])?;
-    let class = vm.ensure_class_by_desc("Landroid/content/pm/PackageInfo;").map_err(nat_fatal)?;
+    let class = vm
+        .ensure_class_by_desc("Landroid/content/pm/PackageInfo;")
+        .map_err(nat_fatal)?;
     let info = vm.alloc_instance(class).map_err(nat_fatal)?;
     vm.instance_field_set(info, "packageName", package);
     vm.instance_field_set(info, "applicationInfo", application);
-    if let Some(version) = vm.read_resource("manifest.json").map_err(nat_fatal)?
+    if let Some(version) = vm
+        .read_resource("manifest.json")
+        .map_err(nat_fatal)?
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|manifest| manifest["version"].as_i64())
         .and_then(|version| i32::try_from(version).ok())
@@ -1406,8 +1537,12 @@ fn package_info(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn package_long_version_code(vm: &mut Vm, args: &[JValue]) -> R {
-    let JValue::Obj(info) = args[0] else { return Err(npe(vm)); };
-    let version = vm.instance_field_id(info, "versionCode").map_or(0, |(_, value)| value.as_int());
+    let JValue::Obj(info) = args[0] else {
+        return Err(npe(vm));
+    };
+    let version = vm
+        .instance_field_id(info, "versionCode")
+        .map_or(0, |(_, value)| value.as_int());
     Ok(JValue::Long(i64::from(version)))
 }
 
@@ -1424,7 +1559,9 @@ fn context_system_service(vm: &mut Vm, args: &[JValue]) -> R {
     match jstr(vm, args[1])?.as_str() {
         "clipboard" => clipboard::service(vm),
         "activity" => opaque_object(vm, "Landroid/app/ActivityManager;"),
-        "connectivity" if vm.environment.is_some() => opaque_object(vm, "Landroid/net/ConnectivityManager;"),
+        "connectivity" if vm.environment.is_some() => {
+            alloc(vm, "Landroid/net/ConnectivityManager;", Native::Map(Vec::new()))
+        }
         "window" => opaque_object(vm, "Landroid/view/WindowManager;"),
         "uimode" => opaque_object(vm, "Landroid/app/UiModeManager;"),
         _ => Ok(JValue::Null),
@@ -1434,7 +1571,11 @@ fn context_system_service(vm: &mut Vm, args: &[JValue]) -> R {
 fn ui_mode_type(vm: &Vm) -> i32 {
     const NORMAL: i32 = 1;
     const TELEVISION: i32 = 4;
-    if vm.device.television { TELEVISION } else { NORMAL }
+    if vm.device.television {
+        TELEVISION
+    } else {
+        NORMAL
+    }
 }
 
 fn activity_manager_memory_info(vm: &mut Vm, args: &[JValue]) -> R {
@@ -1460,7 +1601,11 @@ fn activity_manager_memory_info(vm: &mut Vm, args: &[JValue]) -> R {
 fn intent_flags<const ADD: bool>(vm: &mut Vm, args: &[JValue]) -> R {
     match existing_native(vm, args[0])? {
         Native::Intent { flags, .. } => {
-            *flags = if ADD { *flags | args[1].as_int() } else { args[1].as_int() };
+            *flags = if ADD {
+                *flags | args[1].as_int()
+            } else {
+                args[1].as_int()
+            };
             Ok(args[0])
         }
         _ => Err(npe(vm)),
@@ -1725,11 +1870,27 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
     ["Landroid/content/Context;"] instance "getResources" "()Landroid/content/res/Resources;" => resources_system;
     ["Landroid/view/View;"] instance "getResources" "()Landroid/content/res/Resources;" => resources_system;
     ["Landroid/app/Activity;"] instance "addContentView" "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V" => return_void;
+    ["Landroid/net/NetworkRequest$Builder;"]
+        instance "<init>" "()V" => connectivity::new_request;
+        instance "addCapability" "(I)Landroid/net/NetworkRequest$Builder;" => connectivity::add_capability;
+        instance "removeCapability" "(I)Landroid/net/NetworkRequest$Builder;" => connectivity::remove_capability;
+        instance "build" "()Landroid/net/NetworkRequest;" => connectivity::build_request;
+    ["Landroid/net/NetworkRequest;"]
+        instance "hasCapability" "(I)Z" => connectivity::requested_capability;
+    ["Landroid/net/ConnectivityManager$NetworkCallback;"]
+        instance "<init>" "()V" => return_void;
+        instance "onAvailable" "(Landroid/net/Network;)V" => return_void;
+        instance "onLost" "(Landroid/net/Network;)V" => return_void;
+        instance "onCapabilitiesChanged" "(Landroid/net/Network;Landroid/net/NetworkCapabilities;)V" => return_void;
     ["Landroid/net/ConnectivityManager;"]
+        instance "registerNetworkCallback" "(Landroid/net/NetworkRequest;Landroid/net/ConnectivityManager$NetworkCallback;)V" => rooted_native!(connectivity::register);
+        instance "unregisterNetworkCallback" "(Landroid/net/ConnectivityManager$NetworkCallback;)V" => connectivity::unregister;
         instance "getActiveNetwork" "()Landroid/net/Network;" => rooted_native!(connectivity::active);
         instance "getAllNetworks" "()[Landroid/net/Network;" => rooted_native!(connectivity::all);
         instance "getNetworkCapabilities" "(Landroid/net/Network;)Landroid/net/NetworkCapabilities;" => connectivity::capabilities;
-    ["Landroid/net/NetworkCapabilities;"] instance "hasTransport" "(I)Z" => connectivity::has_transport;
+    ["Landroid/net/NetworkCapabilities;"]
+        instance "hasCapability" "(I)Z" => connectivity::has_capability;
+        instance "hasTransport" "(I)Z" => connectivity::has_transport;
     ["Landroid/os/Build;"] static "getSerial" "()Ljava/lang/String;" => |vm,_| Ok(vm.alloc_string("unknown"));
     ["Landroid/app/ActivityThread;"]
         static "currentApplication" "()Landroid/app/Application;" => application_context;
@@ -2179,7 +2340,9 @@ fn parsed_uri_exposes_the_original_scheme() {
         ("//example.org:8080/", None),
     ] {
         let uri = alloc(&mut vm, "Landroid/net/Uri;", Native::URI(input.into())).unwrap();
-        let scheme = vm.invoke_virtual_args(uri, "getScheme", "()Ljava/lang/String;", vec![]).unwrap();
+        let scheme = vm
+            .invoke_virtual_args(uri, "getScheme", "()Ljava/lang/String;", vec![])
+            .unwrap();
         assert_eq!(peek_str(&vm, scheme).as_deref(), expected);
     }
 }

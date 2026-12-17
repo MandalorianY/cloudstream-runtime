@@ -15,13 +15,24 @@ fn context_exposes_default_ui_mode() {
     with_denied_vm(|vm| {
         let context = opaque_inst(vm, "Landroid/app/Application;");
         let key = vm.alloc_string("uimode");
-        let manager = vm.invoke_virtual_args(
-            context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", vec![key],
-        ).unwrap();
-        let result = vm.invoke_virtual_args(manager, "getCurrentModeType", "()I", vec![]).unwrap();
+        let manager = vm
+            .invoke_virtual_args(
+                context,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                vec![key],
+            )
+            .unwrap();
+        let result = vm
+            .invoke_virtual_args(manager, "getCurrentModeType", "()I", vec![])
+            .unwrap();
         assert_eq!(result, JValue::Int(1));
         vm.device.television = true;
-        assert_eq!(vm.invoke_virtual_args(manager, "getCurrentModeType", "()I", vec![]).unwrap(), JValue::Int(4));
+        assert_eq!(
+            vm.invoke_virtual_args(manager, "getCurrentModeType", "()I", vec![])
+                .unwrap(),
+            JValue::Int(4)
+        );
     });
 }
 
@@ -31,9 +42,18 @@ fn activity_unwraps_to_a_stable_base_context() {
         let class = vm.ensure_class_by_desc("Landroid/app/Activity;").unwrap();
         let activity = JValue::Obj(vm.alloc_instance(class).unwrap());
         let signature = "()Landroid/content/Context;";
-        let base = vm.invoke_virtual_args(activity, "getBaseContext", signature, vec![]).unwrap();
-        assert_eq!(vm.class_desc_str(vm.object_class(base).unwrap()), "android.content.Context");
-        assert_eq!(vm.invoke_virtual_args(activity, "getBaseContext", signature, vec![]).unwrap(), base);
+        let base = vm
+            .invoke_virtual_args(activity, "getBaseContext", signature, vec![])
+            .unwrap();
+        assert_eq!(
+            vm.class_desc_str(vm.object_class(base).unwrap()),
+            "android.content.Context"
+        );
+        assert_eq!(
+            vm.invoke_virtual_args(activity, "getBaseContext", signature, vec![])
+                .unwrap(),
+            base
+        );
     });
 }
 
@@ -41,19 +61,45 @@ fn activity_unwraps_to_a_stable_base_context() {
 fn package_queries_are_limited_to_the_guest() {
     with_denied_vm(|vm| {
         let context = opaque_inst(vm, "Landroid/app/Application;");
-        let manager = vm.invoke_virtual_args(
-            context, "getPackageManager", "()Landroid/content/pm/PackageManager;", vec![],
-        ).unwrap();
-        let package = vm.invoke_virtual_args(context, "getPackageName", "()Ljava/lang/String;", vec![]).unwrap();
+        let manager = vm
+            .invoke_virtual_args(
+                context,
+                "getPackageManager",
+                "()Landroid/content/pm/PackageManager;",
+                vec![],
+            )
+            .unwrap();
+        let package = vm
+            .invoke_virtual_args(context, "getPackageName", "()Ljava/lang/String;", vec![])
+            .unwrap();
         let signature = "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;";
-        let info = vm.invoke_virtual_args(manager, "getPackageInfo", signature, vec![package, JValue::Int(0)]).unwrap();
-        let name = vm.instance_field_id(info.as_obj(), "packageName").unwrap().1;
+        let info = vm
+            .invoke_virtual_args(
+                manager,
+                "getPackageInfo",
+                signature,
+                vec![package, JValue::Int(0)],
+            )
+            .unwrap();
+        let name = vm
+            .instance_field_id(info.as_obj(), "packageName")
+            .unwrap()
+            .1;
         assert_eq!(vm.str_of_jvalue(name), vm.str_of_jvalue(package));
         let foreign = vm.alloc_string("example.other.package");
-        let result = vm.invoke_virtual_args(manager, "getPackageInfo", signature, vec![foreign, JValue::Int(0)]);
-        let Err(JvmError::Uncaught(error)) = result else { panic!("expected package lookup to fail") };
-        assert_eq!(vm.class_desc_str(vm.arena.objects[error as usize].class),
-                   "android.content.pm.PackageManager$NameNotFoundException");
+        let result = vm.invoke_virtual_args(
+            manager,
+            "getPackageInfo",
+            signature,
+            vec![foreign, JValue::Int(0)],
+        );
+        let Err(JvmError::Uncaught(error)) = result else {
+            panic!("expected package lookup to fail")
+        };
+        assert_eq!(
+            vm.class_desc_str(vm.arena.objects[error as usize].class),
+            "android.content.pm.PackageManager$NameNotFoundException"
+        );
     });
 }
 
@@ -119,9 +165,59 @@ fn shared_preferences_roundtrip() {
         editor_apply(vm, &[editor]).unwrap();
         // A stored boolean must not coerce to a numeric preference.
         let fallback = JValue::Long(42);
-        assert_eq!(shared_prefs_get_long(vm, &[prefs, key, fallback]).unwrap(), fallback);
+        assert_eq!(
+            shared_prefs_get_long(vm, &[prefs, key, fallback]).unwrap(),
+            fallback
+        );
         let got = shared_prefs_get_boolean(vm, &[prefs, key, def]).unwrap();
         assert_eq!(got, JValue::Int(0));
+    });
+}
+
+#[test]
+fn shared_preferences_track_in_memory_changes_without_listeners() {
+    with_denied_vm(|vm| {
+        let context = opaque_inst(vm, "Landroid/content/Context;");
+        let name = vm.alloc_string("prefs");
+        let prefs = context_get_shared_prefs(vm, &[context, name, JValue::Int(0)]).unwrap();
+        assert!(vm.shared_preferences_path.is_none());
+        assert!(vm.preference_listeners.is_empty());
+        let key = vm.alloc_string("count");
+        let editor = shared_prefs_edit(vm, &[prefs]).unwrap();
+
+        editor_put_int(vm, &[editor, key, JValue::Int(1)]).unwrap();
+        editor_apply(vm, &[editor]).unwrap();
+        assert!(std::mem::take(&mut vm.preferences_dirty));
+        assert_eq!(
+            vm.shared_preferences["prefs"]["count"],
+            PreferenceValue::Int(1)
+        );
+
+        // Rewriting the same value or reverting to it within one edit is not dirty.
+        editor_apply(vm, &[editor]).unwrap();
+        assert!(!vm.preferences_dirty);
+        editor_put_int(vm, &[editor, key, JValue::Int(2)]).unwrap();
+        editor_put_int(vm, &[editor, key, JValue::Int(1)]).unwrap();
+        assert_eq!(editor_commit(vm, &[editor]).unwrap(), JValue::Int(1));
+        assert!(!vm.preferences_dirty);
+
+        let removal = shared_prefs_edit(vm, &[prefs]).unwrap();
+        editor_remove(vm, &[removal, key]).unwrap();
+        editor_apply(vm, &[removal]).unwrap();
+        assert!(std::mem::take(&mut vm.preferences_dirty));
+        assert!(!vm.shared_preferences["prefs"].contains_key("count"));
+        editor_apply(vm, &[removal]).unwrap();
+        assert!(!vm.preferences_dirty);
+
+        let clearing = shared_prefs_edit(vm, &[prefs]).unwrap();
+        editor_clear(vm, &[clearing]).unwrap();
+        editor_apply(vm, &[clearing]).unwrap();
+        assert!(!vm.preferences_dirty);
+        editor_apply(vm, &[editor]).unwrap();
+        assert!(std::mem::take(&mut vm.preferences_dirty));
+        editor_apply(vm, &[clearing]).unwrap();
+        assert!(vm.preferences_dirty);
+        assert!(vm.shared_preferences["prefs"].is_empty());
     });
 }
 
@@ -133,10 +229,10 @@ fn shared_preferences_get_all_returns_boxed_snapshot_without_filesystem_access()
         let prefs = context_get_shared_prefs(vm, &[context, name, JValue::Int(0)]).unwrap();
         let other = vm.alloc_string("other");
         context_get_shared_prefs(vm, &[context, other, JValue::Int(0)]).unwrap();
-        vm.shared_preferences.get_mut("other").unwrap().insert(
-            "private".into(),
-            PreferenceValue::Int(9),
-        );
+        vm.shared_preferences
+            .get_mut("other")
+            .unwrap()
+            .insert("private".into(), PreferenceValue::Int(9));
         let values = vm.shared_preferences.get_mut("prefs").unwrap();
         values.insert("bool".into(), PreferenceValue::Bool(true));
         values.insert("text".into(), PreferenceValue::String("hello".into()));
@@ -144,21 +240,35 @@ fn shared_preferences_get_all_returns_boxed_snapshot_without_filesystem_access()
         values.insert("long".into(), PreferenceValue::Long(i64::MAX));
         values.insert("float".into(), PreferenceValue::Float(1.5));
 
-        let map = vm.invoke_virtual_args(prefs, "getAll", "()Ljava/util/Map;", vec![]).unwrap();
+        let map = vm
+            .invoke_virtual_args(prefs, "getAll", "()Ljava/util/Map;", vec![])
+            .unwrap();
         vm.shared_preferences.get_mut("prefs").unwrap().clear();
-        let Some(Native::Map(entries)) = payload(vm, map) else { panic!("expected map") };
+        let Some(Native::Map(entries)) = payload(vm, map) else {
+            panic!("expected map")
+        };
         assert_eq!(entries.len(), 5);
         for &(key, value) in entries {
             match (payload(vm, key), payload(vm, value)) {
                 (Some(Native::Str(key)), Some(Native::BoolBox(true))) if key == "bool" => (),
-                (Some(Native::Str(key)), Some(Native::Str(value))) if key == "text" && value == "hello" => (),
+                (Some(Native::Str(key)), Some(Native::Str(value)))
+                    if key == "text" && value == "hello" =>
+                {
+                    ()
+                }
                 (Some(Native::Str(key)), Some(Native::IntBox(3))) if key == "int" => (),
                 (Some(Native::Str(key)), Some(Native::LongBox(i64::MAX))) if key == "long" => (),
-                (Some(Native::Str(key)), Some(Native::FloatBox(value))) if key == "float" && *value == 1.5 => (),
+                (Some(Native::Str(key)), Some(Native::FloatBox(value)))
+                    if key == "float" && *value == 1.5 =>
+                {
+                    ()
+                }
                 _ => panic!("unexpected preference entry"),
             }
         }
-        let empty = vm.invoke_virtual_args(prefs, "getAll", "()Ljava/util/Map;", vec![]).unwrap();
+        let empty = vm
+            .invoke_virtual_args(prefs, "getAll", "()Ljava/util/Map;", vec![])
+            .unwrap();
         assert!(matches!(payload(vm, empty), Some(Native::Map(entries)) if entries.is_empty()));
     });
 }
@@ -255,7 +365,10 @@ fn private_files_survive_vm_recreation_and_stay_scoped_and_bounded() {
     let base = std::env::temp_dir().join(format!(
         "dexvm-private-files-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
     ));
     let package = base.join("package");
     let root = package.to_str().unwrap();
@@ -268,35 +381,63 @@ fn private_files_survive_vm_recreation_and_stay_scoped_and_bounded() {
     assert_eq!(file_exists(first.vm(), &[cache]).unwrap(), JValue::Int(1));
     assert!(package.join("cache").is_dir());
     super::super::private_files::write(first.vm(), path, 3, || std::fs::write(&file, b"one"))
-        .unwrap().unwrap();
+        .unwrap()
+        .unwrap();
     let denied = super::super::private_files::write(first.vm(), path, 9 * 1024 * 1024, || {
         std::fs::write(&file, b"overwritten")
-    }).unwrap();
+    })
+    .unwrap();
     assert!(denied.is_err());
     drop(first);
 
     let mut fresh = crate::Context::new_with(&crate::test_fixture(), Default::default()).unwrap();
     fresh.set_private_files_directory(root).unwrap();
-    let guest_file = alloc(fresh.vm(), "Ljava/io/File;", Native::File { path: path.into() }).unwrap();
-    assert_eq!(file_length(fresh.vm(), &[guest_file]).unwrap(), JValue::Long(3));
+    let guest_file = alloc(
+        fresh.vm(),
+        "Ljava/io/File;",
+        Native::File { path: path.into() },
+    )
+    .unwrap();
+    assert_eq!(
+        file_length(fresh.vm(), &[guest_file]).unwrap(),
+        JValue::Long(3)
+    );
     assert_eq!(std::fs::read(&file).unwrap(), b"one");
 
     let text = new_str(fresh.vm(), "é");
-    let write = |vm: &mut Vm| vm.invoke_static("Lkotlin/io/FilesKt;", "writeText$default",
-        "(Ljava/io/File;Ljava/lang/String;Ljava/nio/charset/Charset;ILjava/lang/Object;)V",
-        vec![guest_file, text, JValue::Null, JValue::Int(2), JValue::Null]);
+    let write = |vm: &mut Vm| {
+        vm.invoke_static(
+            "Lkotlin/io/FilesKt;",
+            "writeText$default",
+            "(Ljava/io/File;Ljava/lang/String;Ljava/nio/charset/Charset;ILjava/lang/Object;)V",
+            vec![guest_file, text, JValue::Null, JValue::Int(2), JValue::Null],
+        )
+    };
     write(fresh.vm()).unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), "é".as_bytes());
 
     let other = base.join("other");
-    fresh.set_private_files_directory(other.to_str().unwrap()).unwrap();
+    fresh
+        .set_private_files_directory(other.to_str().unwrap())
+        .unwrap();
     assert!(write(fresh.vm()).is_err());
-    assert!(matches!(file_exists(fresh.vm(), &[guest_file]), Err(NatErr::Throw(_))));
+    assert!(matches!(
+        file_exists(fresh.vm(), &[guest_file]),
+        Err(NatErr::Throw(_))
+    ));
     let unscoped = base.join("outside");
-    let unscoped = alloc(fresh.vm(), "Ljava/io/File;", Native::File {
-        path: unscoped.to_str().unwrap().into(),
-    }).unwrap();
-    assert!(matches!(file_create_new_file(fresh.vm(), &[unscoped]), Err(NatErr::Throw(_))));
+    let unscoped = alloc(
+        fresh.vm(),
+        "Ljava/io/File;",
+        Native::File {
+            path: unscoped.to_str().unwrap().into(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        file_create_new_file(fresh.vm(), &[unscoped]),
+        Err(NatErr::Throw(_))
+    ));
     std::fs::remove_dir_all(base).unwrap();
 }
 
@@ -342,19 +483,42 @@ fn bundle_arguments_preserve_type_and_are_scoped_to_the_instance() {
         let first = JValue::Obj(vm.alloc_instance(class).unwrap());
         let second = JValue::Obj(vm.alloc_instance(class).unwrap());
         for bundle in [first, second] {
-            vm.invoke_virtual_args(bundle, "<init>", "()V", vec![]).unwrap();
+            vm.invoke_virtual_args(bundle, "<init>", "()V", vec![])
+                .unwrap();
         }
         let key = new_str(vm, "episode");
         let equal_key = new_str(vm, "episode");
-        vm.invoke_virtual_args(first, "putInt", "(Ljava/lang/String;I)V", vec![key, JValue::Int(7)]).unwrap();
-        let read = |vm: &mut Vm, bundle| vm.invoke_virtual_args(bundle, "getInt",
-            "(Ljava/lang/String;I)I", vec![equal_key, JValue::Int(-1)]).unwrap();
+        vm.invoke_virtual_args(
+            first,
+            "putInt",
+            "(Ljava/lang/String;I)V",
+            vec![key, JValue::Int(7)],
+        )
+        .unwrap();
+        let read = |vm: &mut Vm, bundle| {
+            vm.invoke_virtual_args(
+                bundle,
+                "getInt",
+                "(Ljava/lang/String;I)I",
+                vec![equal_key, JValue::Int(-1)],
+            )
+            .unwrap()
+        };
         assert_eq!(read(vm, first), JValue::Int(7));
         assert_eq!(read(vm, second), JValue::Int(-1));
-        vm.invoke_virtual_args(first, "putBoolean", "(Ljava/lang/String;Z)V", vec![key, JValue::Int(1)]).unwrap();
+        vm.invoke_virtual_args(
+            first,
+            "putBoolean",
+            "(Ljava/lang/String;Z)V",
+            vec![key, JValue::Int(1)],
+        )
+        .unwrap();
         assert_eq!(read(vm, first), JValue::Int(-1));
-        assert_eq!(vm.invoke_virtual_args(first, "getBoolean", "(Ljava/lang/String;)Z", vec![key]).unwrap(),
-            JValue::Int(1));
+        assert_eq!(
+            vm.invoke_virtual_args(first, "getBoolean", "(Ljava/lang/String;)Z", vec![key])
+                .unwrap(),
+            JValue::Int(1)
+        );
     });
 }
 
@@ -378,7 +542,8 @@ fn android_base64_matches_device_for_both_inputs() {
             let string = vm.alloc_string(text);
             let bytes = alloc_arr(vm, "B", text.len(), || {
                 ArrayData::Byte(text.bytes().map(|b| b as i8).collect())
-            }).unwrap();
+            })
+            .unwrap();
             for result in [
                 base64_decode(vm, &[string, JValue::Int(flags)]),
                 base64_decode_bytes(vm, &[bytes, JValue::Int(flags)]),
