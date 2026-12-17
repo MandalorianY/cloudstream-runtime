@@ -20,7 +20,11 @@ fn path(vm: &mut Vm, value: JValue) -> Result<String, NatErr> {
 
 fn name_without_extension(vm: &mut Vm, args: &[JValue]) -> R {
     let path = path(vm, args[0])?;
-    let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    let name = path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
     // Kotlin strips the final dot and suffix even for a leading dot.
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     Ok(new_str(vm, stem))
@@ -52,7 +56,9 @@ fn uri(vm: &mut Vm, a: &[JValue]) -> R {
 
 fn canonical(vm: &mut Vm, a: &[JValue]) -> R {
     let path = path(vm, a[0])?;
-    if vm.resources.application_file(&path).is_some() { return Ok(a[0]); }
+    if vm.resources.application_file(&path).is_some() {
+        return Ok(a[0]);
+    }
     readable(vm, &path)?;
     alloc(
         vm,
@@ -207,7 +213,9 @@ fn delete_tree(vm: &mut Vm, a: &[JValue]) -> R {
 fn set_access<const MASK: u32>(vm: &mut Vm, a: &[JValue]) -> R {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let name = path(vm, a[0])?;
-    if name == crate::archive::APPLICATION_PATH { return Ok(JValue::Int(0)); }
+    if name == crate::archive::APPLICATION_PATH {
+        return Ok(JValue::Int(0));
+    }
     let Some(root) = vm.private_files_root.as_deref().map(resolved_path) else {
         return Ok(JValue::Int(0));
     };
@@ -215,10 +223,12 @@ fn set_access<const MASK: u32>(vm: &mut Vm, a: &[JValue]) -> R {
     let owner_only = a.get(2).is_none_or(|value| value.as_int() != 0);
     let result = private_files::write(vm, &name, 0, || {
         let expected = fs::symlink_metadata(&name)?;
-        if !expected.is_file() || expected.nlink() != 1 || !resolved_path(&name).starts_with(&root) {
+        if !expected.is_file() || expected.nlink() != 1 || !resolved_path(&name).starts_with(&root)
+        {
             return Ok(false);
         }
-        let file = fs::File::open(&name).or_else(|_| fs::OpenOptions::new().write(true).open(&name))?;
+        let file =
+            fs::File::open(&name).or_else(|_| fs::OpenOptions::new().write(true).open(&name))?;
         let actual = file.metadata()?;
         if expected.dev() != actual.dev() || expected.ino() != actual.ino() || actual.nlink() != 1 {
             return Ok(false);
@@ -226,8 +236,16 @@ fn set_access<const MASK: u32>(vm: &mut Vm, a: &[JValue]) -> R {
         let original = actual.permissions().mode() & 0o777;
         // A guest cannot grant access to other host principals. Clearing
         // access for everyone is safe and honours the two-argument overload.
-        let mask = if owner_only || grant { MASK } else { MASK | (MASK >> 3) | (MASK >> 6) };
-        let mode = if grant { original | mask } else { original & !mask };
+        let mask = if owner_only || grant {
+            MASK
+        } else {
+            MASK | (MASK >> 3) | (MASK >> 6)
+        };
+        let mode = if grant {
+            original | mask
+        } else {
+            original & !mask
+        };
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         Ok(true)
     })?;
@@ -312,9 +330,14 @@ fn kotlin_file_stem_is_lexical_and_strips_only_the_last_suffix() {
         ("/", ""),
     ] {
         let file = alloc(vm, FILE, Native::File { path: name.into() }).unwrap();
-        let stem = vm.invoke_static(
-            FILES, "getNameWithoutExtension", "(Ljava/io/File;)Ljava/lang/String;", vec![file],
-        ).unwrap();
+        let stem = vm
+            .invoke_static(
+                FILES,
+                "getNameWithoutExtension",
+                "(Ljava/io/File;)Ljava/lang/String;",
+                vec![file],
+            )
+            .unwrap();
         assert_eq!(peek_str(vm, stem), Some(expected));
     }
 }
@@ -395,7 +418,7 @@ fn copy_append_sync_and_delete_respect_package_boundary() {
 #[test]
 #[cfg(unix)]
 fn private_mode_changes_are_reversible_and_never_cross_mounts() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::{symlink, PermissionsExt};
     let mut context = crate::Context::new(&crate::test_fixture()).unwrap();
     let root = context.vm().cache_root_path().to_owned();
     fs::create_dir_all(&root).unwrap();
@@ -411,31 +434,75 @@ fn private_mode_changes_are_reversible_and_never_cross_mounts() {
         ("setReadable", "canRead", 0o400, false),
     ] {
         for flag in [grant, !grant] {
-            let yes = vm.invoke_virtual_args(file, setter, "(ZZ)Z", vec![JValue::Int(flag.into()), JValue::Int(1)]).unwrap();
+            let yes = vm
+                .invoke_virtual_args(
+                    file,
+                    setter,
+                    "(ZZ)Z",
+                    vec![JValue::Int(flag.into()), JValue::Int(1)],
+                )
+                .unwrap();
             assert_eq!(yes, JValue::Int(1));
-            assert_eq!(vm.invoke_virtual_args(file, getter, "()Z", vec![]).unwrap(), JValue::Int(flag.into()));
-            assert_eq!(fs::metadata(&name).unwrap().permissions().mode() & bit != 0, flag);
+            assert_eq!(
+                vm.invoke_virtual_args(file, getter, "()Z", vec![]).unwrap(),
+                JValue::Int(flag.into())
+            );
+            assert_eq!(
+                fs::metadata(&name).unwrap().permissions().mode() & bit != 0,
+                flag
+            );
         }
     }
     fs::set_permissions(&name, fs::Permissions::from_mode(0o622)).unwrap();
     let read_only = |vm: &mut Vm, target| {
-        vm.invoke_virtual_args(target, "setReadOnly", "()Z", vec![]).unwrap()
+        vm.invoke_virtual_args(target, "setReadOnly", "()Z", vec![])
+            .unwrap()
     };
     assert_eq!(read_only(vm, file), JValue::Int(1));
-    assert_eq!(fs::metadata(&name).unwrap().permissions().mode() & 0o777, 0o400);
-    assert_eq!(vm.invoke_virtual_args(file, "canWrite", "()Z", vec![]).unwrap(), JValue::Int(0));
-    assert_eq!(vm.invoke_virtual_args(file, "setWritable", "(Z)Z", vec![JValue::Int(1)]).unwrap(), JValue::Int(1));
+    assert_eq!(
+        fs::metadata(&name).unwrap().permissions().mode() & 0o777,
+        0o400
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(file, "canWrite", "()Z", vec![])
+            .unwrap(),
+        JValue::Int(0)
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(file, "setWritable", "(Z)Z", vec![JValue::Int(1)])
+            .unwrap(),
+        JValue::Int(1)
+    );
     let link = format!("{name}.link");
     symlink(&name, &link).unwrap();
     let alias = alloc(vm, FILE, Native::File { path: link.clone() }).unwrap();
-    assert_eq!(set_access::<0o100>(vm, &[alias, JValue::Int(1)]).unwrap(), JValue::Int(0));
+    assert_eq!(
+        set_access::<0o100>(vm, &[alias, JValue::Int(1)]).unwrap(),
+        JValue::Int(0)
+    );
     assert_eq!(read_only(vm, alias), JValue::Int(0));
     fs::remove_file(&link).unwrap();
     fs::hard_link(&name, &link).unwrap();
-    assert_eq!(set_access::<0o100>(vm, &[file, JValue::Int(1)]).unwrap(), JValue::Int(0));
-    assert_eq!(fs::metadata(&name).unwrap().permissions().mode() & 0o777, 0o600);
-    let package = alloc(vm, FILE, Native::File { path: crate::archive::APPLICATION_PATH.into() }).unwrap();
-    assert_eq!(set_access::<0o200>(vm, &[package, JValue::Int(1)]).unwrap(), JValue::Int(0));
+    assert_eq!(
+        set_access::<0o100>(vm, &[file, JValue::Int(1)]).unwrap(),
+        JValue::Int(0)
+    );
+    assert_eq!(
+        fs::metadata(&name).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let package = alloc(
+        vm,
+        FILE,
+        Native::File {
+            path: crate::archive::APPLICATION_PATH.into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        set_access::<0o200>(vm, &[package, JValue::Int(1)]).unwrap(),
+        JValue::Int(0)
+    );
     assert_eq!(read_only(vm, package), JValue::Int(0));
     assert_eq!(read_only(vm, file), JValue::Int(0));
     fs::remove_file(link).unwrap();

@@ -15,11 +15,14 @@ pub(crate) fn bais_init_range(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) fn bais_read(vm: &mut Vm, args: &[JValue]) -> R {
     if let Some(Native::InterruptedStream { bytes, pos }) = payload_mut(vm, args[0]) {
-        return ByteWindow::read_byte(bytes, pos).map(|byte| JValue::Int(i32::from(byte)))
+        return ByteWindow::read_byte(bytes, pos)
+            .map(|byte| JValue::Int(i32::from(byte)))
             .ok_or_else(|| ioe(vm, "interrupted response"));
     }
     require_payload!(mut vm, args[0] => Native::ByteArrayInputStream { bytes, pos });
-    Ok(JValue::Int(ByteWindow::read_byte(bytes, pos).map_or(-1, i32::from)))
+    Ok(JValue::Int(
+        ByteWindow::read_byte(bytes, pos).map_or(-1, i32::from),
+    ))
 }
 
 pub(crate) fn bais_read_buf(vm: &mut Vm, args: &[JValue]) -> R {
@@ -27,9 +30,12 @@ pub(crate) fn bais_read_buf(vm: &mut Vm, args: &[JValue]) -> R {
     let len = usize::try_from(int_of(vm, args[3])).unwrap_or(0);
     let (src, dst) = payload_mut_two(vm, args[0], args[1]);
     let (bytes, pos) = match src {
-        Some(Native::InterruptedStream { bytes, pos }) if *pos == bytes.len() && len > 0 =>
-            return Err(ioe(vm, "interrupted response")),
-        Some(Native::InterruptedStream { bytes, pos } | Native::ByteArrayInputStream { bytes, pos }) => (bytes, pos),
+        Some(Native::InterruptedStream { bytes, pos }) if *pos == bytes.len() && len > 0 => {
+            return Err(ioe(vm, "interrupted response"))
+        }
+        Some(
+            Native::InterruptedStream { bytes, pos } | Native::ByteArrayInputStream { bytes, pos },
+        ) => (bytes, pos),
         _ => return Err(npe(vm)),
     };
     let Some(Native::Array(ArrayData::Byte(dst))) = dst else {
@@ -37,7 +43,9 @@ pub(crate) fn bais_read_buf(vm: &mut Vm, args: &[JValue]) -> R {
     };
     let off = off.min(dst.len());
     let len = len.min(dst.len() - off);
-    if len == 0 { return Ok(JValue::Int(0)); }
+    if len == 0 {
+        return Ok(JValue::Int(0));
+    }
     let window = ByteWindow::take(bytes, pos, len);
     let n = window.range.len();
     for (out, &byte) in dst[off..off + n].iter_mut().zip(window.slice()) {
@@ -53,7 +61,8 @@ pub(crate) fn bais_read_buf(vm: &mut Vm, args: &[JValue]) -> R {
 
 /// `InputStream.read(byte[])` — fills the whole buffer starting at 0.
 pub(crate) fn bais_read_all_buf(vm: &mut Vm, args: &[JValue]) -> R {
-    let len = require_payload!(vm, args[1] => Native::Array(ArrayData::Byte(dst)) => dst.len() as i32);
+    let len =
+        require_payload!(vm, args[1] => Native::Array(ArrayData::Byte(dst)) => dst.len() as i32);
     bais_read_buf(vm, &[args[0], args[1], JValue::Int(0), JValue::Int(len)])
 }
 
@@ -69,7 +78,9 @@ pub(crate) fn bais_close(_vm: &mut Vm, _args: &[JValue]) -> R {
 pub(crate) fn bais_read_n_bytes(vm: &mut Vm, args: &[JValue]) -> R {
     let n = int_of(vm, args[1]).max(0) as usize;
     if let Some(Native::InterruptedStream { bytes, pos }) = payload_mut(vm, args[0]) {
-        if n > bytes.len() - *pos { return Err(ioe(vm, "interrupted response")); }
+        if n > bytes.len() - *pos {
+            return Err(ioe(vm, "interrupted response"));
+        }
         return ByteWindow::take(bytes, pos, n).guest_array(vm);
     }
     require_payload!(mut vm, args[0] => Native::ByteArrayInputStream { bytes, pos });
@@ -109,11 +120,20 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
 #[test]
 fn interrupted_media_raises_after_real_bytes() {
     with_vm(|vm| {
-        let stream = alloc(vm, "Ljava/io/InputStream;", Native::InterruptedStream {
-            bytes: vec![0x47].into(), pos: 0,
-        }).unwrap();
+        let stream = alloc(
+            vm,
+            "Ljava/io/InputStream;",
+            Native::InterruptedStream {
+                bytes: vec![0x47].into(),
+                pos: 0,
+            },
+        )
+        .unwrap();
         let dst = alloc_arr(vm, "B", 2, || ArrayData::Byte(vec![0, 0])).unwrap();
-        assert_eq!(bais_read_all_buf(vm, &[stream, dst]).unwrap(), JValue::Int(1));
+        assert_eq!(
+            bais_read_all_buf(vm, &[stream, dst]).unwrap(),
+            JValue::Int(1)
+        );
         assert_eq!(bytes_of(vm, dst).unwrap().as_slice(), &[0x47, 0]);
         assert!(bais_read_all_buf(vm, &[stream, dst]).is_err());
         assert!(bais_read(vm, &[stream]).is_err());

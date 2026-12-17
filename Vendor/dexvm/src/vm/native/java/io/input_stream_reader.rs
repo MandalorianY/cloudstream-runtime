@@ -19,12 +19,15 @@ pub(super) fn string_reader_read(vm: &mut Vm, args: &[JValue]) -> R {
     if let Some(Native::Reader(text)) = payload(vm, args[0]) {
         let units = text.encode_utf16().collect();
         vm.arena.objects[args[0].as_obj() as usize].native = Some(Native::CharacterReader {
-            units, position: 0, closed: false,
+            units,
+            position: 0,
+            closed: false,
         });
     }
     let offset = int_of(vm, args[2]);
     let length = int_of(vm, args[3]);
-    let buffer_len = require_payload!(vm, args[1] => Native::Array(ArrayData::Char(chars)) => chars.len());
+    let buffer_len =
+        require_payload!(vm, args[1] => Native::Array(ArrayData::Char(chars)) => chars.len());
     let (units, position, closed) = match payload(vm, args[0]) {
         Some(Native::CharacterReader {
             units,
@@ -63,7 +66,9 @@ pub(super) fn string_reader_read(vm: &mut Vm, args: &[JValue]) -> R {
 pub(super) fn string_reader_close(vm: &mut Vm, args: &[JValue]) -> R {
     if matches!(payload(vm, args[0]), Some(Native::Reader(_))) {
         vm.arena.objects[args[0].as_obj() as usize].native = Some(Native::CharacterReader {
-            units: vec![], position: 0, closed: true,
+            units: vec![],
+            position: 0,
+            closed: true,
         });
     }
     require_payload!(mut vm, args[0] => Native::CharacterReader { closed, .. });
@@ -110,11 +115,19 @@ mod playback_tests {
         let dex = crate::test_fixture();
         let mut ctx = crate::Context::new_with(&dex, crate::SandboxOptions::allow_all()).unwrap();
         let vm = ctx.vm();
-        let cid = vm.ensure_class_by_desc("Ljava/io/InputStreamReader;").unwrap();
+        let cid = vm
+            .ensure_class_by_desc("Ljava/io/InputStreamReader;")
+            .unwrap();
         let reader = JValue::Obj(vm.alloc_instance(cid).unwrap());
-        let input = alloc(vm, "Ljava/io/ByteArrayInputStream;", Native::ByteArrayInputStream {
-            bytes: "xé".as_bytes().to_vec().into(), pos: 1,
-        }).unwrap();
+        let input = alloc(
+            vm,
+            "Ljava/io/ByteArrayInputStream;",
+            Native::ByteArrayInputStream {
+                bytes: "xé".as_bytes().to_vec().into(),
+                pos: 1,
+            },
+        )
+        .unwrap();
         input_stream_reader_init(vm, &[reader, input]).unwrap();
         assert!(matches!(payload(vm, reader), Some(Native::Reader(text)) if text == "é"));
     }

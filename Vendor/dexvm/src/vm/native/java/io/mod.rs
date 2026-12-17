@@ -10,16 +10,16 @@ mod byte_array_output_stream;
 mod file;
 #[cfg(feature = "android")]
 mod file_walk;
-#[cfg(feature = "android")]
-mod private_storage;
-#[cfg(feature = "android")]
-mod zip_file;
 mod gzip;
 mod input_stream_reader;
 mod output_stream;
 mod print_stream;
 #[cfg(feature = "android")]
+mod private_storage;
+#[cfg(feature = "android")]
 mod writer;
+#[cfg(feature = "android")]
+mod zip_file;
 
 #[cfg(test)]
 pub(crate) use byte_array_input_stream::*;
@@ -39,4 +39,10 @@ pub(crate) const IO_TABLE: &[&[NativeEntry]] = &[
     print_stream::TABLE,
 ];
 #[cfg(feature = "android")]
-pub(crate) const FILE_TABLE: &[&[NativeEntry]] = &[file::TABLE, file_walk::TABLE, private_storage::TABLE, zip_file::TABLE, writer::TABLE];
+pub(crate) const FILE_TABLE: &[&[NativeEntry]] = &[
+    file::TABLE,
+    file_walk::TABLE,
+    private_storage::TABLE,
+    zip_file::TABLE,
+    writer::TABLE,
+];

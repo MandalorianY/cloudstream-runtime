@@ -44,7 +44,10 @@ impl std::ops::Deref for Snapshot {
 fn snapshot(vm: &mut Vm, v: JValue) -> Result<Snapshot, NatErr> {
     match payload(vm, v) {
         Some(Native::ZipFile(data)) => Ok(Snapshot::Private(data.clone())),
-        Some(Native::ApplicationZip) => vm.resources.application.as_ref()
+        Some(Native::ApplicationZip) => vm
+            .resources
+            .application
+            .as_ref()
             .map(|(_, data)| Snapshot::Application(data.clone()))
             .ok_or_else(|| ioe(vm, "application archive unavailable")),
         _ => Err(ioe(vm, "ZIP file is closed")),
@@ -156,10 +159,28 @@ fn application_code_source_is_read_only_scoped_and_zip_accessible() {
     let desc = dex.type_descriptor(dex.classes[0].class_idx).to_string();
     let class = vm.ensure_class_by_desc(&desc).unwrap();
     let object = vm.class_obj(class).unwrap();
-    let domain = vm.invoke_virtual_args(object, "getProtectionDomain", "()Ljava/security/ProtectionDomain;", vec![]).unwrap();
-    let source = vm.invoke_virtual_args(domain, "getCodeSource", "()Ljava/security/CodeSource;", vec![]).unwrap();
-    let location = vm.invoke_virtual_args(source, "getLocation", "()Ljava/net/URL;", vec![]).unwrap();
-    let path = vm.invoke_virtual_args(location, "getPath", "()Ljava/lang/String;", vec![]).unwrap();
+    let domain = vm
+        .invoke_virtual_args(
+            object,
+            "getProtectionDomain",
+            "()Ljava/security/ProtectionDomain;",
+            vec![],
+        )
+        .unwrap();
+    let source = vm
+        .invoke_virtual_args(
+            domain,
+            "getCodeSource",
+            "()Ljava/security/CodeSource;",
+            vec![],
+        )
+        .unwrap();
+    let location = vm
+        .invoke_virtual_args(source, "getLocation", "()Ljava/net/URL;", vec![])
+        .unwrap();
+    let path = vm
+        .invoke_virtual_args(location, "getPath", "()Ljava/lang/String;", vec![])
+        .unwrap();
     assert_eq!(jstr(vm, path).unwrap(), crate::archive::APPLICATION_PATH);
     let zip = alloc(vm, ZIP, Native::Opaque).unwrap();
     init(vm, &[zip, path]).unwrap();
@@ -169,12 +190,30 @@ fn application_code_source_is_read_only_scoped_and_zip_accessible() {
     let found = entry(vm, &[zip, name]).unwrap();
     let input = stream(vm, &[zip, found]).unwrap();
     close(vm, &[zip]).unwrap();
-    assert_eq!(inv_virt(vm, input, "read", "()I", &[]).unwrap(), JValue::Int(66));
+    assert_eq!(
+        inv_virt(vm, input, "read", "()I", &[]).unwrap(),
+        JValue::Int(66)
+    );
     assert_eq!(vm.application_bytes(data.len()).unwrap(), data);
     assert!(vm.application_bytes(1).is_err());
     assert!(private_files::write(vm, crate::archive::APPLICATION_PATH, 0, || Ok(())).is_err());
     let builtin = vm.ensure_class_by_desc("Ljava/lang/Object;").unwrap();
     let object = vm.class_obj(builtin).unwrap();
-    let domain = vm.invoke_virtual_args(object, "getProtectionDomain", "()Ljava/security/ProtectionDomain;", vec![]).unwrap();
-    assert!(vm.invoke_virtual_args(domain, "getCodeSource", "()Ljava/security/CodeSource;", vec![]).unwrap().is_null_ref());
+    let domain = vm
+        .invoke_virtual_args(
+            object,
+            "getProtectionDomain",
+            "()Ljava/security/ProtectionDomain;",
+            vec![],
+        )
+        .unwrap();
+    assert!(vm
+        .invoke_virtual_args(
+            domain,
+            "getCodeSource",
+            "()Ljava/security/CodeSource;",
+            vec![]
+        )
+        .unwrap()
+        .is_null_ref());
 }

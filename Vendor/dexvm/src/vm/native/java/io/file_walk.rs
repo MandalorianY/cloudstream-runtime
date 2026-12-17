@@ -79,7 +79,9 @@ fn has_next(vm: &mut Vm, args: &[JValue]) -> R {
                     }
                     let path = entry.path();
                     path_bytes += path.capacity() + 2 * std::mem::size_of::<(PathBuf, usize)>();
-                    vm.execution.check_allocation(path_bytes).map_err(nat_fatal)?;
+                    vm.execution
+                        .check_allocation(path_bytes)
+                        .map_err(nat_fatal)?;
                     children.push((path, level + 1));
                 }
             }

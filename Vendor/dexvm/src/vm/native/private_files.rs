@@ -14,12 +14,22 @@ pub(crate) fn read(vm: &mut Vm, path: &str, max_bytes: usize) -> Result<Vec<u8>,
     if vm.resources.application_file(path).is_some() {
         return vm.application_bytes(max_bytes).map_err(nat_fatal);
     }
-    check_native_permission(vm, &Permission::Filesystem(FilesystemPermission::ReadPath(path.into())))?;
+    check_native_permission(
+        vm,
+        &Permission::Filesystem(FilesystemPermission::ReadPath(path.into())),
+    )?;
     let mut file = std::fs::File::open(path).map_err(|error| fnf(vm, error.to_string()))?;
-    let length = file.metadata().map_err(|error| ioe(vm, error.to_string()))?.len();
-    let length = usize::try_from(length).ok().filter(|length| *length <= max_bytes)
+    let length = file
+        .metadata()
+        .map_err(|error| ioe(vm, error.to_string()))?
+        .len();
+    let length = usize::try_from(length)
+        .ok()
+        .filter(|length| *length <= max_bytes)
         .ok_or_else(|| ioe(vm, "file is too large"))?;
-    vm.execution.check_exact_allocation(length).map_err(nat_fatal)?;
+    vm.execution
+        .check_exact_allocation(length)
+        .map_err(nat_fatal)?;
     // The file length bounds the buffer strictly. A concurrent truncation can shorten it.
     let mut bytes = vec![0; length];
     let mut offset = 0;
@@ -91,7 +101,9 @@ pub(crate) fn write<T>(
     additional_bytes: u64,
     operation: impl FnOnce() -> io::Result<T>,
 ) -> Result<io::Result<T>, NatErr> {
-    if path == crate::archive::APPLICATION_PATH { return Err(ioe(vm, "read-only package")); }
+    if path == crate::archive::APPLICATION_PATH {
+        return Err(ioe(vm, "read-only package"));
+    }
     let permission = Permission::Filesystem(FilesystemPermission::WritePath(path.to_owned()));
     let Some(root) = vm.private_files_root.as_deref() else {
         check_native_permission(vm, &permission)?;
