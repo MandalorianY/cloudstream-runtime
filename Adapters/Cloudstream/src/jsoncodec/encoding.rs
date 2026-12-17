@@ -1,8 +1,28 @@
 //! Serialize guest graphs without building a second expanded object tree.
 use super::*;
-use std::{collections::BTreeMap, io::Write, rc::Rc};
+use std::{borrow::Cow, collections::BTreeMap, io::Write, rc::Rc};
 
 const MAXIMUM_BYTES: usize = 16 * 1024 * 1024;
+
+fn map_key(vm: &Vm, key: JValue, depth: usize) -> Result<Cow<'_, str>, NatErr> {
+    if depth <= 48 {
+        if let JValue::Obj(id) = key {
+            if let Some(Native::Str(text) | Native::Enum { name: text, .. }) = vm
+                .arena
+                .objects
+                .get(id as usize)
+                .and_then(|object| object.native.as_ref())
+            {
+                // The writer still escapes the key and enforces the same output budget.
+                return Ok(Cow::Borrowed(text));
+            }
+        }
+    }
+    Ok(Cow::Owned(match encode(vm, key, depth)? {
+        Value::String(key) => key,
+        other => other.to_string(),
+    }))
+}
 
 struct Output {
     bytes: Vec<u8>,
@@ -84,11 +104,7 @@ impl Encoder<'_> {
                 // Match the existing canonical key order and last-key-wins behavior.
                 let mut entries = BTreeMap::new();
                 for (key, value) in values {
-                    let key = match encode(self.vm, *key, depth + 1)? {
-                        Value::String(key) => key,
-                        other => other.to_string(),
-                    };
-                    entries.insert(key, *value);
+                    entries.insert(map_key(self.vm, *key, depth + 1)?, *value);
                 }
                 self.raw(b"{")?;
                 for (index, (key, value)) in entries.into_iter().enumerate() {
@@ -231,6 +247,72 @@ mod tests {
         let value = vm.alloc_owned_string("x".repeat(400));
         assert!(bounded_bytes(&vm, value, 0, 100).is_err());
         assert_eq!(bounded_bytes(&vm, value, 0, 402).unwrap().len(), 402);
+    }
+
+    #[test]
+    fn text_map_keys_borrow_guest_storage_without_weakening_output_or_depth_limits() {
+        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+        let key = vm.alloc_owned_string("\0".repeat(400));
+        assert!(matches!(map_key(&vm, key, 48).unwrap(), Cow::Borrowed(_)));
+        assert!(map_key(&vm, key, 49).is_err());
+        let map = alloc(
+            &mut vm,
+            "Ljava/util/LinkedHashMap;",
+            Native::Map(vec![(key, JValue::Null)]),
+        )
+        .unwrap();
+        assert!(bounded_bytes(&vm, map, 0, 100).is_err());
+    }
+
+    #[test]
+    #[ignore = "local release-mode benchmark"]
+    fn benchmark_guest_metadata_keys() {
+        use std::{hint::black_box, time::Instant};
+
+        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+        let keys: Vec<_> = (0..256)
+            .map(|index| vm.alloc_owned_string(format!("metadata-épisode-{index:04}")))
+            .collect();
+        let build = |borrowed| {
+            keys.iter()
+                .map(|&key| {
+                    let text = if borrowed {
+                        map_key(&vm, key, 1).unwrap()
+                    } else {
+                        Cow::Owned(match encode(&vm, key, 1).unwrap() {
+                            Value::String(key) => key,
+                            other => other.to_string(),
+                        })
+                    };
+                    (text, 1)
+                })
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(build(false), build(true));
+        let time = |borrowed| {
+            let start = Instant::now();
+            for _ in 0..2_000 {
+                black_box(build(black_box(borrowed)));
+            }
+            start.elapsed()
+        };
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        for sample in 0..5 {
+            if sample % 2 == 0 {
+                before.push(time(false));
+                after.push(time(true));
+            } else {
+                after.push(time(true));
+                before.push(time(false));
+            }
+        }
+        before.sort_unstable();
+        after.sort_unstable();
+        eprintln!(
+            "512,000 guest metadata keys, median: {:?} -> {:?}",
+            before[2], after[2]
+        );
     }
 
     #[test]

@@ -102,7 +102,10 @@ fn fields(vm: &Vm, cid: u32) -> Result<Vec<Field>, NatErr> {
     if let Some((di, index)) = vm.class_location(desc) {
         let dex = vm.dex_at(di);
         let meta = annotations::metadata(dex, index).map_err(|e| error(e.to_string()))?;
-        if let Some(data) = dex.loaded_class_data(index).map_err(|e| error(e.to_string()))? {
+        if let Some(data) = dex
+            .loaded_class_data(index)
+            .map_err(|e| error(e.to_string()))?
+        {
             let mut getter_properties = annotations::getter_properties(dex, &data, &meta)
                 .map_err(|e| error(e.to_string()))?;
             for f in &data.instance_fields {
@@ -137,7 +140,13 @@ fn fields(vm: &Vm, cid: u32) -> Result<Vec<Field>, NatErr> {
                 };
                 let mut aliases = HashMap::new();
                 let mut reg = code.registers_size - code.ins_size + 1;
-                for (i, ty) in dex.protos.at(method.proto as usize).params.iter().enumerate() {
+                for (i, ty) in dex
+                    .protos
+                    .at(method.proto as usize)
+                    .params
+                    .iter()
+                    .enumerate()
+                {
                     aliases.insert(reg as u16, i);
                     reg += if matches!(dex.type_descriptor(*ty), "J" | "D") {
                         2
@@ -145,7 +154,8 @@ fn fields(vm: &Vm, cid: u32) -> Result<Vec<Field>, NatErr> {
                         1
                     };
                 }
-                for ins in code.decoded()
+                for ins in code
+                    .decoded()
                     .map_err(|e| error(e.to_string()))?
                     .insns
                     .iter()
@@ -208,12 +218,15 @@ pub fn encode(vm: &Vm, value: JValue, depth: usize) -> Result<Value, NatErr> {
 }
 /// Jackson's default scalar coercion accepts numeric strings and truncates floating numbers.
 /// Check the range before casting: Rust's saturating casts would silently hide overflow.
-fn integer(value: &Value, accept_float: bool) -> Result<i64, NatErr> {
+fn integer(value: &Value, accept_float: bool) -> Result<i64, &'static str> {
     if let Some(value) = value.as_i64() {
         return Ok(value);
     }
     if let Some(value) = value.as_str() {
-        return value.trim().parse().map_err(|_| error("JSON integer type mismatch"));
+        return value
+            .trim()
+            .parse()
+            .map_err(|_| "JSON integer type mismatch");
     }
     if let Some(value) = value.as_f64().filter(|_| accept_float && value.is_f64()) {
         let value = value.trunc();
@@ -221,13 +234,14 @@ fn integer(value: &Value, accept_float: bool) -> Result<i64, NatErr> {
             return Ok(value as i64);
         }
     }
-    Err(error("JSON integer overflow or type mismatch"))
+    Err("JSON integer overflow or type mismatch")
 }
 
-fn floating_number(value: &Value) -> Result<f64, NatErr> {
-    value.as_f64()
+fn floating_number(value: &Value) -> Result<f64, &'static str> {
+    value
+        .as_f64()
         .or_else(|| value.as_str()?.trim().parse().ok())
-        .ok_or_else(|| error("JSON number type mismatch"))
+        .ok_or("JSON number type mismatch")
 }
 
 fn list_subclass_element(vm: &Vm, mut class: u32) -> Option<Ty> {
@@ -252,8 +266,22 @@ struct DecodeFeatures {
     accept_single_value_as_array: bool,
 }
 
-fn decode(vm: &mut Vm, value: Value, ty: &Ty, depth: usize, features: DecodeFeatures) -> Result<JValue, NatErr> {
-    decode_value(vm, value, ty, depth, features, &mut HashMap::new())
+fn decode(
+    vm: &mut Vm,
+    value: Value,
+    ty: &Ty,
+    depth: usize,
+    features: DecodeFeatures,
+) -> Result<JValue, NatErr> {
+    decode_value(
+        vm,
+        value,
+        ty,
+        depth,
+        features,
+        &mut HashMap::new(),
+        &str::to_owned,
+    )
 }
 
 // Metadata belongs to one JSON read: class IDs are local to the guest VM.
@@ -264,13 +292,19 @@ struct DecodeField {
     shared: bool,
 }
 
-fn decode_fields(vm: &Vm, cid: u32, schemas: &mut DecodeSchemas) -> Result<Rc<Vec<DecodeField>>, NatErr> {
+fn decode_fields(
+    vm: &Vm,
+    cid: u32,
+    schemas: &mut DecodeSchemas,
+) -> Result<Rc<Vec<DecodeField>>, NatErr> {
     if let Some(schema) = schemas.get(&cid) {
         return Ok(schema.clone());
     }
     // Only the last field for an alias may move the JSON subtree out of the map.
     let mut names = std::collections::HashSet::new();
-    let mut plan: Vec<_> = fields(vm, cid)?.into_iter().rev()
+    let mut plan: Vec<_> = fields(vm, cid)?
+        .into_iter()
+        .rev()
         .filter(|field| field.flags & 0x80 == 0)
         .map(|field| DecodeField {
             shared: !names.insert(field.json_name.clone()),
@@ -287,8 +321,13 @@ fn decode_fields(vm: &Vm, cid: u32, schemas: &mut DecodeSchemas) -> Result<Rc<Ve
 }
 
 fn decode_value(
-    vm: &mut Vm, value: Value, ty: &Ty, depth: usize, features: DecodeFeatures,
+    vm: &mut Vm,
+    value: Value,
+    ty: &Ty,
+    depth: usize,
+    features: DecodeFeatures,
     schemas: &mut DecodeSchemas,
+    field_path: &dyn Fn(&str) -> String,
 ) -> Result<JValue, NatErr> {
     if depth > 48 {
         return Err(error("JSON nesting limit"));
@@ -296,79 +335,79 @@ fn decode_value(
     if value.is_null() {
         return Ok(JValue::Null);
     }
-    let collection = matches!(ty.desc.as_str(), "Ljava/util/List;" | "Ljava/util/ArrayList;" | "Ljava/util/Collection;");
+    let collection = matches!(
+        ty.desc.as_str(),
+        "Ljava/util/List;" | "Ljava/util/ArrayList;" | "Ljava/util/Collection;"
+    );
     if ty.desc.starts_with('L') && ty.desc != "Ljava/lang/Object;" {
-        if features.empty_array_as_null && !collection && value.as_array().is_some_and(Vec::is_empty) {
+        if features.empty_array_as_null
+            && !collection
+            && value.as_array().is_some_and(Vec::is_empty)
+        {
             return Ok(JValue::Null);
         }
-        if features.empty_string_as_null && ty.desc != "Ljava/lang/String;" && value.as_str() == Some("") {
+        if features.empty_string_as_null
+            && ty.desc != "Ljava/lang/String;"
+            && value.as_str() == Some("")
+        {
             return Ok(JValue::Null);
         }
     }
+    // Build the field path only on error; never turn a VM limit or a lookup failure into guest input.
+    let scalar_error = |vm: &mut Vm, reason: &str| {
+        let class = if value.is_string() {
+            "Lcom/fasterxml/jackson/databind/exc/InvalidFormatException;"
+        } else {
+            "Lcom/fasterxml/jackson/databind/exc/MismatchedInputException;"
+        };
+        NatErr::Throw(vm.throwable_of(class, field_path(reason)))
+    };
     match ty.desc.as_str() {
         "Ljava/lang/String;" => {
             let s = match value {
                 Value::String(s) => s,
                 Value::Number(_) | Value::Bool(_) => value.to_string(),
-                _ => return Err(error("JSON string type mismatch")),
+                _ => return Err(scalar_error(vm, "JSON string type mismatch")),
             };
             return Ok(vm.alloc_owned_string(s));
         }
-        "I" | "S" | "B" => {
-            return Ok(JValue::Int(
-                i32::try_from(integer(&value, features.accept_float_as_int)?)
-                .map_err(|_| error("JSON integer overflow"))?,
-            ))
+        "I" | "S" | "B" | "Ljava/lang/Integer;" => {
+            let n = integer(&value, features.accept_float_as_int)
+                .and_then(|n| i32::try_from(n).map_err(|_| "JSON integer overflow"))
+                .map_err(|reason| scalar_error(vm, reason))?;
+            return if ty.desc == "Ljava/lang/Integer;" {
+                alloc(vm, &ty.desc, Native::IntBox(n))
+            } else {
+                Ok(JValue::Int(n))
+            };
         }
-        "J" => {
-            return Ok(JValue::Long(
-                integer(&value, features.accept_float_as_int)?,
-            ))
+        "J" | "Ljava/lang/Long;" => {
+            let n = integer(&value, features.accept_float_as_int)
+                .map_err(|reason| scalar_error(vm, reason))?;
+            return if ty.desc == "J" {
+                Ok(JValue::Long(n))
+            } else {
+                alloc(vm, &ty.desc, Native::LongBox(n))
+            };
         }
-        "D" => return Ok(JValue::Double(floating_number(&value)?)),
-        "F" => return Ok(JValue::Float(floating_number(&value)? as f32)),
-        "Z" => {
-            return Ok(JValue::Int(i32::from(
-                value
-                    .as_bool()
-                    .ok_or_else(|| error("JSON boolean type mismatch"))?,
-            )))
+        "D" | "F" | "Ljava/lang/Double;" | "Ljava/lang/Float;" => {
+            let n = floating_number(&value).map_err(|reason| scalar_error(vm, reason))?;
+            return match ty.desc.as_str() {
+                "D" => Ok(JValue::Double(n)),
+                "F" => Ok(JValue::Float(n as f32)),
+                "Ljava/lang/Double;" => alloc(vm, &ty.desc, Native::DoubleBox(n)),
+                _ => alloc(vm, &ty.desc, Native::FloatBox(n as f32)),
+            };
         }
-        "Ljava/lang/Integer;" => {
-            return alloc(
-                vm,
-                &ty.desc,
-                Native::IntBox(
-                    i32::try_from(integer(&value, features.accept_float_as_int)?)
-                    .map_err(|_| error("JSON integer overflow"))?,
-                ),
-            )
-        }
-        "Ljava/lang/Long;" => {
-            return alloc(
-                vm,
-                &ty.desc,
-                Native::LongBox(
-                    integer(&value, features.accept_float_as_int)?,
-                ),
-            )
-        }
-        "Ljava/lang/Double;" => {
-            return alloc(vm, &ty.desc, Native::DoubleBox(floating_number(&value)?));
-        }
-        "Ljava/lang/Float;" => {
-            return alloc(vm, &ty.desc, Native::FloatBox(floating_number(&value)? as f32));
-        }
-        "Ljava/lang/Boolean;" => {
-            return alloc(
-                vm,
-                &ty.desc,
-                Native::BoolBox(
-                    value
-                        .as_bool()
-                        .ok_or_else(|| error("JSON boolean type mismatch"))?,
-                ),
-            )
+        "Z" | "Ljava/lang/Boolean;" => {
+            let b = value
+                .as_bool()
+                .ok_or_else(|| scalar_error(vm, "JSON boolean type mismatch"))?;
+            return if ty.desc == "Z" {
+                Ok(JValue::Int(i32::from(b)))
+            } else {
+                alloc(vm, &ty.desc, Native::BoolBox(b))
+            };
         }
         "Ljava/util/List;" | "Ljava/util/ArrayList;" | "Ljava/util/Collection;" => {
             let list = match value {
@@ -386,12 +425,22 @@ fn decode_value(
             let element = ty.args.first().unwrap_or(&default);
             let mut out = Vec::new();
             for v in list {
-                out.push(decode_value(vm, v, element, depth + 1, features, schemas)?);
+                out.push(decode_value(
+                    vm,
+                    v,
+                    element,
+                    depth + 1,
+                    features,
+                    schemas,
+                    field_path,
+                )?);
             }
             return alloc(vm, "Ljava/util/ArrayList;", Native::List(out));
         }
         "Ljava/util/Map;" | "Ljava/util/HashMap;" | "Ljava/util/LinkedHashMap;" => {
-            let Value::Object(map) = value else { return Err(type_mismatch(vm, ty, "object")); };
+            let Value::Object(map) = value else {
+                return Err(type_mismatch(vm, ty, "object"));
+            };
             if map.len() > 20_000 {
                 return Err(error("JSON map limit"));
             }
@@ -403,7 +452,10 @@ fn decode_value(
             let mut out = Vec::new();
             for (k, v) in map {
                 let key = vm.alloc_owned_string(k);
-                out.push((key, decode_value(vm, v, element, depth + 1, features, schemas)?));
+                out.push((
+                    key,
+                    decode_value(vm, v, element, depth + 1, features, schemas, field_path)?,
+                ));
             }
             return alloc(vm, "Ljava/util/LinkedHashMap;", Native::Map(out));
         }
@@ -427,6 +479,7 @@ fn decode_value(
                 depth + 1,
                 features,
                 schemas,
+                field_path,
             );
         }
         _ => {}
@@ -442,36 +495,68 @@ fn decode_value(
             .map_err(NatErr::Fatal)?;
     }
     if let Value::Array(values) = value {
-        let array_list = vm.ensure_class_by_desc("Ljava/util/ArrayList;").map_err(NatErr::Fatal)?;
+        let array_list = vm
+            .ensure_class_by_desc("Ljava/util/ArrayList;")
+            .map_err(NatErr::Fatal)?;
         if !vm.is_assignable(cid, array_list).map_err(NatErr::Fatal)? {
             return Err(type_mismatch(vm, ty, "object"));
         }
         if values.len() > 20_000 {
             return Err(error("JSON collection limit"));
         }
-        let element = ty.args.first().cloned()
+        let element = ty
+            .args
+            .first()
+            .cloned()
             .or_else(|| list_subclass_element(vm, cid))
-            .unwrap_or(Ty { desc: "Ljava/lang/Object;".into(), args: vec![] });
+            .unwrap_or(Ty {
+                desc: "Ljava/lang/Object;".into(),
+                args: vec![],
+            });
         for value in values {
-            let value = decode_value(vm, value, &element, depth + 1, features, schemas)?;
-            vm.invoke_virtual_args(JValue::Obj(object), "add", "(Ljava/lang/Object;)Z", vec![value])
-                .map_err(NatErr::Fatal)?;
+            let value = decode_value(
+                vm,
+                value,
+                &element,
+                depth + 1,
+                features,
+                schemas,
+                field_path,
+            )?;
+            vm.invoke_virtual_args(
+                JValue::Obj(object),
+                "add",
+                "(Ljava/lang/Object;)Z",
+                vec![value],
+            )
+            .map_err(NatErr::Fatal)?;
         }
         return Ok(JValue::Obj(object));
     }
-    let Value::Object(mut map) = value else { return Err(type_mismatch(vm, ty, "object")); };
+    let Value::Object(mut map) = value else {
+        return Err(type_mismatch(vm, ty, "object"));
+    };
     let definitions = decode_fields(vm, cid, schemas)?;
     for DecodeField { field: f, shared } in definitions.iter() {
         // Release each parsed subtree as it becomes guest data. Preserve repeated
         // aliases while moving the common single-owner case without string copies.
         let value = if *shared {
             map.get(&f.json_name).cloned()
-        } else { map.remove(&f.json_name) };
+        } else {
+            map.remove(&f.json_name)
+        };
         if let Some(value) = value {
-            let v = decode_value(vm, value, &f.ty, depth + 1, features, schemas).map_err(|e| match e {
-                NatErr::Fatal(JvmError::Resolution(message)) => error(format!(
-                    "JSON field {}.{} ({}) : {message}", ty.desc, f.json_name, f.ty.desc,
-                )),
+            let here = |message: &str| {
+                format!(
+                    "JSON field {}.{} ({}) : {message}",
+                    ty.desc, f.json_name, f.ty.desc
+                )
+            };
+            let v = decode_value(vm, value, &f.ty, depth + 1, features, schemas, &|message| {
+                field_path(&here(message))
+            })
+            .map_err(|e| match e {
+                NatErr::Fatal(JvmError::Resolution(message)) => error(here(&message)),
                 other => other,
             })?;
             let field = vm.arena.objects[object as usize]
@@ -483,10 +568,14 @@ fn decode_value(
     }
     if !has_default_constructor {
         if let Some((signature, parameters)) = constructor::delegated_constructor(vm, cid) {
-            let arguments = parameters.iter().map(|name| {
-                vm.instance_field_id(object, name).map(|(_, value)| value)
-                    .ok_or_else(|| error("invalid constructor field"))
-            }).collect::<Result<Vec<_>, _>>()?;
+            let arguments = parameters
+                .iter()
+                .map(|name| {
+                    vm.instance_field_id(object, name)
+                        .map(|(_, value)| value)
+                        .ok_or_else(|| error("invalid constructor field"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             vm.invoke_virtual_args(JValue::Obj(object), "<init>", &signature, arguments)
                 .map_err(NatErr::Fatal)?;
         }
@@ -527,8 +616,13 @@ fn read(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     // Delegate tree reads to the bundled mapper. Instantiating JsonNode
     // directly would leave an abstract object without path/get implementations.
     if ty.desc == "Lcom/fasterxml/jackson/databind/JsonNode;" {
-        return vm.invoke_virtual_args(args[0], "readTree",
-            "(Ljava/lang/String;)Lcom/fasterxml/jackson/databind/JsonNode;", vec![args[1]])
+        return vm
+            .invoke_virtual_args(
+                args[0],
+                "readTree",
+                "(Ljava/lang/String;)Lcom/fasterxml/jackson/databind/JsonNode;",
+                vec![args[1]],
+            )
             .map_err(|err| match err {
                 JvmError::Uncaught(id) => NatErr::Throw(id),
                 other => NatErr::Fatal(other),
@@ -543,22 +637,180 @@ fn read(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     })?;
     let features = DecodeFeatures {
         empty_array_as_null: mapper_has_feature(vm, args[0], "ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT")?,
-        empty_string_as_null: mapper_has_feature(vm, args[0], "ACCEPT_EMPTY_STRING_AS_NULL_OBJECT")?,
+        empty_string_as_null: mapper_has_feature(
+            vm,
+            args[0],
+            "ACCEPT_EMPTY_STRING_AS_NULL_OBJECT",
+        )?,
         accept_float_as_int: mapper_has_feature(vm, args[0], "ACCEPT_FLOAT_AS_INT")?,
-        accept_single_value_as_array: mapper_has_feature(vm, args[0], "ACCEPT_SINGLE_VALUE_AS_ARRAY")?,
+        accept_single_value_as_array: mapper_has_feature(
+            vm,
+            args[0],
+            "ACCEPT_SINGLE_VALUE_AS_ARRAY",
+        )?,
     };
     decode(vm, value, &ty, 0, features)
+}
+
+fn guest_error(error: JvmError) -> NatErr {
+    match error {
+        JvmError::Uncaught(id) => NatErr::Throw(id),
+        other => NatErr::Fatal(other),
+    }
+}
+
+// A plain tree can round-trip through JSON. Embedded POJOs, binary values and
+// custom nodes carry information that is only available to Jackson's parser.
+fn plain_json_tree(vm: &Vm, root: JValue) -> Result<bool, NatErr> {
+    let mut pending = vec![(root, 0)];
+    let mut remaining = 1_000_000usize;
+    while let Some((node, depth)) = pending.pop() {
+        if depth >= 128 || remaining == 0 {
+            return Err(error("JSON tree limit"));
+        }
+        remaining -= 1;
+        let Some(class) = vm.object_class(node) else {
+            return Ok(false);
+        };
+        let desc = vm.str_of(vm.classes[class as usize].descriptor);
+        let Some(kind) = desc.strip_prefix("Lcom/fasterxml/jackson/databind/node/") else {
+            return Ok(false);
+        };
+        if matches!(
+            kind,
+            "TextNode;"
+                | "BooleanNode;"
+                | "NullNode;"
+                | "ShortNode;"
+                | "IntNode;"
+                | "LongNode;"
+                | "BigIntegerNode;"
+                | "FloatNode;"
+                | "DoubleNode;"
+                | "DecimalNode;"
+        ) {
+            continue;
+        }
+        if !matches!(kind, "ObjectNode;" | "ArrayNode;") {
+            return Ok(false);
+        }
+        let Some((_, JValue::Obj(children))) = vm.instance_field_id(node.as_obj(), "_children")
+        else {
+            return Ok(false);
+        };
+        match &vm.arena.objects[children as usize].native {
+            Some(Native::Map(items)) if kind == "ObjectNode;" => {
+                if items.len() > remaining.saturating_sub(pending.len()) {
+                    return Err(error("JSON tree limit"));
+                }
+                pending.extend(items.iter().map(|&(_, value)| (value, depth + 1)));
+            }
+            Some(Native::List(items)) if kind == "ArrayNode;" => {
+                if items.len() > remaining.saturating_sub(pending.len()) {
+                    return Err(error("JSON tree limit"));
+                }
+                pending.extend(items.iter().map(|&value| (value, depth + 1)));
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+fn tree_to_value(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
+    let [mapper, node, target] = *args else {
+        return Err(error(
+            "JSON tree conversion needs a mapper, tree and target",
+        ));
+    };
+    if node.is_null_ref() {
+        return Ok(JValue::Null);
+    }
+    let node_class = vm
+        .object_class(node)
+        .ok_or_else(|| error("JSON tree missing"))?;
+    let node_desc = vm
+        .str_of(vm.classes[node_class as usize].descriptor)
+        .to_owned();
+    let target_class = match target {
+        JValue::Obj(id) => match &vm.arena.objects[id as usize].native {
+            Some(Native::ClassObj(ClassOrPrim::Class(class))) => Some(*class),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(target_class) = target_class {
+        let tree = vm
+            .ensure_class_by_desc("Lcom/fasterxml/jackson/core/TreeNode;")
+            .map_err(NatErr::Fatal)?;
+        if vm
+            .is_assignable(target_class, tree)
+            .map_err(NatErr::Fatal)?
+            && vm
+                .is_assignable(node_class, target_class)
+                .map_err(NatErr::Fatal)?
+        {
+            return Ok(node);
+        }
+        if node_desc == "Lcom/fasterxml/jackson/databind/node/POJONode;" {
+            let pojo = vm
+                .invoke_virtual_args(node, "getPojo", "()Ljava/lang/Object;", vec![])
+                .map_err(guest_error)?;
+            if pojo.is_null_ref()
+                || vm
+                    .object_class(pojo)
+                    .map(|class| vm.is_assignable(class, target_class))
+                    .transpose()
+                    .map_err(NatErr::Fatal)?
+                    == Some(true)
+            {
+                return Ok(pojo);
+            }
+        }
+        // A plain tree can use the typed decoder already used for textual JSON.
+        if plain_json_tree(vm, node)? {
+            let text = vm
+                .invoke_virtual_args(node, "toString", "()Ljava/lang/String;", vec![])
+                .map_err(guest_error)?;
+            return read(vm, &[mapper, text, target]);
+        }
+    }
+    // Preserve Jackson's token semantics for specialized nodes.
+    let parser = vm
+        .invoke_virtual_args(
+            mapper,
+            "treeAsTokens",
+            "(Lcom/fasterxml/jackson/core/TreeNode;)Lcom/fasterxml/jackson/core/JsonParser;",
+            vec![node],
+        )
+        .map_err(guest_error)?;
+    vm.invoke_virtual_args(
+        mapper,
+        "readValue",
+        "(Lcom/fasterxml/jackson/core/JsonParser;Ljava/lang/Class;)Ljava/lang/Object;",
+        vec![parser, target],
+    )
+    .map_err(guest_error)
 }
 
 fn mapper_has_feature(vm: &mut Vm, mapper: JValue, name: &str) -> Result<bool, NatErr> {
     let feature_desc = vm.intern("Lcom/fasterxml/jackson/databind/DeserializationFeature;");
     let feature_name = vm.intern(name);
-    let feature = vm.static_field_get(dexvm::vm::FieldRef {
-        class_desc: feature_desc, name: feature_name, ty: feature_desc,
-    }).map_err(NatErr::Fatal)?;
-    vm.invoke_virtual_args(mapper, "isEnabled",
-        "(Lcom/fasterxml/jackson/databind/DeserializationFeature;)Z", vec![feature])
-        .map(|enabled| enabled.truthy()).map_err(NatErr::Fatal)
+    let feature = vm
+        .static_field_get(dexvm::vm::FieldRef {
+            class_desc: feature_desc,
+            name: feature_name,
+            ty: feature_desc,
+        })
+        .map_err(NatErr::Fatal)?;
+    vm.invoke_virtual_args(
+        mapper,
+        "isEnabled",
+        "(Lcom/fasterxml/jackson/databind/DeserializationFeature;)Z",
+        vec![feature],
+    )
+    .map(|enabled| enabled.truthy())
+    .map_err(NatErr::Fatal)
 }
 
 fn reference_init(_vm: &mut Vm, _args: &[JValue]) -> Result<JValue, NatErr> {
@@ -588,6 +840,13 @@ pub const TABLE: &[NativeEntry] = &[
         f: read,
     },
     NativeEntry {
+        class: "Lcom/fasterxml/jackson/databind/ObjectMapper;",
+        name: "treeToValue",
+        sig: "(Lcom/fasterxml/jackson/core/TreeNode;Ljava/lang/Class;)Ljava/lang/Object;",
+        instance: true,
+        f: tree_to_value,
+    },
+    NativeEntry {
         class: "Lcom/fasterxml/jackson/core/type/TypeReference;",
         name: "<init>",
         sig: "()V",
@@ -604,12 +863,23 @@ mod coercion_tests {
         let mut runtime = crate::Runtime::prepare(
             include_bytes!("../../../Tests/Fixtures/runtime-fixture.dex"),
             crate::operations::BUNDLED_SDK,
-        ).unwrap();
+        )
+        .unwrap();
         let vm = runtime.context.vm();
-        let ty = parse_ty("Ljava/util/List<Lapp/cloudstream/RuntimeFixture$AnnotatedMetadata;>;").unwrap();
+        let ty = parse_ty("Ljava/util/List<Lapp/cloudstream/RuntimeFixture$AnnotatedMetadata;>;")
+            .unwrap();
         let input = json!([{"original_title":"First"}, {"original_title":"Second"}]);
         let mut schemas = DecodeSchemas::new();
-        let result = decode_value(vm, input, &ty, 0, DecodeFeatures::default(), &mut schemas).unwrap();
+        let result = decode_value(
+            vm,
+            input,
+            &ty,
+            0,
+            DecodeFeatures::default(),
+            &mut schemas,
+            &str::to_owned,
+        )
+        .unwrap();
         assert_eq!(schemas.len(), 1);
         let output = encode(vm, result, 0).unwrap();
         assert_eq!(output[0]["original_title"], "First");
@@ -625,10 +895,20 @@ mod coercion_tests {
         assert!(decode(&mut vm, json!([]), &string, 0, features).is_err());
         features.empty_array_as_null = true;
         features.empty_string_as_null = true;
-        assert_eq!(decode(&mut vm, json!([]), &string, 0, features).unwrap(), JValue::Null);
-        assert_eq!(decode(&mut vm, json!(""), &list, 0, features).unwrap(), JValue::Null);
-        assert!(!decode(&mut vm, json!([]), &list, 0, features).unwrap().is_null_ref());
-        assert!(!decode(&mut vm, json!(""), &string, 0, features).unwrap().is_null_ref());
+        assert_eq!(
+            decode(&mut vm, json!([]), &string, 0, features).unwrap(),
+            JValue::Null
+        );
+        assert_eq!(
+            decode(&mut vm, json!(""), &list, 0, features).unwrap(),
+            JValue::Null
+        );
+        assert!(!decode(&mut vm, json!([]), &list, 0, features)
+            .unwrap()
+            .is_null_ref());
+        assert!(!decode(&mut vm, json!(""), &string, 0, features)
+            .unwrap()
+            .is_null_ref());
         assert!(decode(&mut vm, json!(["one"]), &string, 0, features).is_err());
     }
 
@@ -636,8 +916,14 @@ mod coercion_tests {
     fn nested_collection_mismatches_are_catchable_by_the_guest() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         for (target, input) in [
-            ("Ljava/util/List<Ljava/util/List<Ljava/lang/String;>;>;", json!([{}])),
-            ("Ljava/util/Map<Ljava/lang/String;Ljava/lang/String;>;", json!([])),
+            (
+                "Ljava/util/List<Ljava/util/List<Ljava/lang/String;>;>;",
+                json!([{}]),
+            ),
+            (
+                "Ljava/util/Map<Ljava/lang/String;Ljava/lang/String;>;",
+                json!([]),
+            ),
         ] {
             let ty = parse_ty(target).unwrap();
             let result = decode(&mut vm, input, &ty, 0, DecodeFeatures::default());
@@ -656,7 +942,11 @@ mod coercion_tests {
         assert!(decode(&mut vm, json!("artist"), &ty, 0, features).is_err());
         features.accept_single_value_as_array = true;
         let list = decode(&mut vm, json!("artist"), &ty, 0, features).unwrap();
-        let Some(Native::List(values)) = vm.arena.get(list.as_obj()).and_then(|object| object.native.as_ref()) else {
+        let Some(Native::List(values)) = vm
+            .arena
+            .get(list.as_obj())
+            .and_then(|object| object.native.as_ref())
+        else {
             panic!("expected a list");
         };
         assert_eq!(values.len(), 1);
@@ -673,21 +963,38 @@ mod coercion_tests {
         };
         for input in [json!(1234.5), json!(" 1234.5 ")] {
             let decoded = decode(&mut vm, input, &ty, 0, features).unwrap();
-            assert!(matches!(vm.arena.get(decoded.as_obj()).and_then(|object| object.native.as_ref()),
-                             Some(Native::FloatBox(value)) if *value == 1234.5));
+            assert!(
+                matches!(vm.arena.get(decoded.as_obj()).and_then(|object| object.native.as_ref()),
+                             Some(Native::FloatBox(value)) if *value == 1234.5)
+            );
         }
-        assert_eq!(decode(&mut vm, Value::Null, &ty, 0, features).unwrap(), JValue::Null);
+        assert_eq!(
+            decode(&mut vm, Value::Null, &ty, 0, features).unwrap(),
+            JValue::Null
+        );
         assert!(decode(&mut vm, json!({}), &ty, 0, features).is_err());
     }
 
     #[test]
     fn jackson_integral_coercion_truncates_only_when_enabled_and_checks_bounds() {
-        for (input, expected) in [(json!(1420.9), 1420), (json!(-1.9), -1), (json!(" 42 "), 42), (json!(i64::MAX), i64::MAX)] {
+        for (input, expected) in [
+            (json!(1420.9), 1420),
+            (json!(-1.9), -1),
+            (json!(" 42 "), 42),
+            (json!(i64::MAX), i64::MAX),
+        ] {
             assert_eq!(integer(&input, true).unwrap(), expected);
         }
         assert!(integer(&json!(1.1), false).is_err());
         assert_eq!(integer(&json!(42), false).unwrap(), 42);
-        for invalid in [json!(9223372036854775808u64), json!(9223372036854775808.0), json!(-1e30), json!("oops"), json!(true), json!({})] {
+        for invalid in [
+            json!(9223372036854775808u64),
+            json!(9223372036854775808.0),
+            json!(-1e30),
+            json!("oops"),
+            json!(true),
+            json!({}),
+        ] {
             assert!(integer(&invalid, true).is_err());
         }
     }

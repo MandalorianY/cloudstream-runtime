@@ -49,7 +49,9 @@ fn distance(vm: &mut Vm, left: &[u16], right: &[u16], substitution: i32) -> Resu
         )));
     }
     // The row is scratch space and is dropped before returning to the guest.
-    vm.execution.check_allocation((left.len() + 1) * 4).map_err(NatErr::Fatal)?;
+    vm.execution
+        .check_allocation((left.len() + 1) * 4)
+        .map_err(NatErr::Fatal)?;
     let mut row: Vec<i32> = (0..=left.len()).map(|index| index as i32).collect();
     for (outer, b) in right.iter().enumerate() {
         vm.execution.check().map_err(NatErr::Fatal)?;
@@ -129,7 +131,8 @@ fn alignment(vm: &mut Vm, left: &[u16], right: &[u16]) -> Result<Vec<Edit>, NatE
             "edit-distance input limit exceeded".into(),
         )));
     }
-    vm.execution.check_allocation(cells * 4 + (a.len() + b.len()) * 2 * std::mem::size_of::<Edit>())
+    vm.execution
+        .check_allocation(cells * 4 + (a.len() + b.len()) * 2 * std::mem::size_of::<Edit>())
         .map_err(NatErr::Fatal)?;
     let mut costs = vec![0i32; cells];
     for column in 0..width {
