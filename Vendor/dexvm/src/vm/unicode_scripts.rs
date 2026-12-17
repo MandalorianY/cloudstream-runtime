@@ -2,7 +2,11 @@
 use super::class::{ShimStaticDef, ShimValue};
 pub const CLASS: &str = "Ljava/lang/Character$UnicodeScript;";
 const fn script(name: &'static str, ordinal: i32) -> ShimStaticDef {
-    ShimStaticDef { name, ty: CLASS, value: ShimValue::EnumOrdinal(ordinal) }
+    ShimStaticDef {
+        name,
+        ty: CLASS,
+        value: ShimValue::EnumOrdinal(ordinal),
+    }
 }
 pub const SCRIPTS: &[ShimStaticDef] = &[
     script("COMMON", 0),

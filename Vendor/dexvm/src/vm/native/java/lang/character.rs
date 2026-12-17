@@ -6,10 +6,14 @@ fn char_code_point_at(vm: &mut Vm, args: &[JValue]) -> R {
     let text = charseq_of(vm, args[0])?;
     let i = args[1].as_int();
     let mut units = text.encode_utf16();
-    let Some(high) = units.nth(i as usize) else { return Err(ioobe(vm, i)); };
+    let Some(high) = units.nth(i as usize) else {
+        return Err(ioobe(vm, i));
+    };
     if (0xd800..=0xdbff).contains(&high) {
         if let Some(low @ 0xdc00..=0xdfff) = units.next() {
-            return Ok(JValue::Int(0x10000 + ((i32::from(high) - 0xd800) << 10) + i32::from(low) - 0xdc00));
+            return Ok(JValue::Int(
+                0x10000 + ((i32::from(high) - 0xd800) << 10) + i32::from(low) - 0xdc00,
+            ));
         }
     }
     Ok(JValue::Int(i32::from(high)))
@@ -104,7 +108,11 @@ fn for_digit(vm: &mut Vm, args: &[JValue]) -> R {
     let digit = int_of(vm, args[0]);
     let radix = int_of(vm, args[1]);
     let value = if (2..=36).contains(&radix) && (0..radix).contains(&digit) {
-        if digit < 10 { '0' as i32 + digit } else { 'a' as i32 + digit - 10 }
+        if digit < 10 {
+            '0' as i32 + digit
+        } else {
+            'a' as i32 + digit - 10
+        }
     } else {
         0
     };
@@ -128,8 +136,14 @@ fn java_identifier_start(category: unicode_general_category::GeneralCategory) ->
     use unicode_general_category::GeneralCategory::*;
     matches!(
         category,
-        UppercaseLetter | LowercaseLetter | TitlecaseLetter | ModifierLetter | OtherLetter
-            | LetterNumber | CurrencySymbol | ConnectorPunctuation
+        UppercaseLetter
+            | LowercaseLetter
+            | TitlecaseLetter
+            | ModifierLetter
+            | OtherLetter
+            | LetterNumber
+            | CurrencySymbol
+            | ConnectorPunctuation
     )
 }
 
@@ -147,18 +161,30 @@ fn char_java_identifier_part(vm: &mut Vm, args: &[JValue]) -> R {
     let valid = char::from_u32(code).is_some_and(|c| {
         let category = get_general_category(c);
         java_identifier_start(category)
-            || matches!(category, DecimalNumber | NonspacingMark | SpacingMark | Format)
+            || matches!(
+                category,
+                DecimalNumber | NonspacingMark | SpacingMark | Format
+            )
     });
     Ok(JValue::Int(i32::from(ignorable || valid)))
 }
 
 fn unicode_identifier_start(code: u32) -> bool {
     use unicode_general_category::{get_general_category, GeneralCategory::*};
-    matches!(code, 0x1885 | 0x1886 | 0x2118 | 0x212e | 0x2e2f | 0x309b | 0x309c)
-        || char::from_u32(code).is_some_and(|character| matches!(
-            get_general_category(character), UppercaseLetter | LowercaseLetter | TitlecaseLetter
-                | ModifierLetter | OtherLetter | LetterNumber
-        ))
+    matches!(
+        code,
+        0x1885 | 0x1886 | 0x2118 | 0x212e | 0x2e2f | 0x309b | 0x309c
+    ) || char::from_u32(code).is_some_and(|character| {
+        matches!(
+            get_general_category(character),
+            UppercaseLetter
+                | LowercaseLetter
+                | TitlecaseLetter
+                | ModifierLetter
+                | OtherLetter
+                | LetterNumber
+        )
+    })
 }
 
 fn char_unicode_identifier_part(vm: &mut Vm, args: &[JValue]) -> R {
@@ -166,9 +192,12 @@ fn char_unicode_identifier_part(vm: &mut Vm, args: &[JValue]) -> R {
     let code = int_of(vm, args[0]) as u32;
     let valid = unicode_identifier_start(code)
         || matches!(code, 0..=8 | 14..=27 | 127..=159 | 0x00b7 | 0x0387 | 0x1369..=0x1371 | 0x19da)
-        || char::from_u32(code).is_some_and(|character| matches!(
-            get_general_category(character), ConnectorPunctuation | DecimalNumber | NonspacingMark | SpacingMark | Format
-        ));
+        || char::from_u32(code).is_some_and(|character| {
+            matches!(
+                get_general_category(character),
+                ConnectorPunctuation | DecimalNumber | NonspacingMark | SpacingMark | Format
+            )
+        });
     Ok(JValue::Int(i32::from(valid)))
 }
 
@@ -243,8 +272,18 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
 #[test]
 fn for_digit_validates_radix_and_uses_lowercase() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    for (digit, radix, expected) in [(0, 2, 48), (15, 16, 102), (35, 36, 122), (2, 2, 0), (-1, 16, 0), (1, 37, 0)] {
-        assert_eq!(for_digit(&mut vm, &[JValue::Int(digit), JValue::Int(radix)]).unwrap(), JValue::Int(expected));
+    for (digit, radix, expected) in [
+        (0, 2, 48),
+        (15, 16, 102),
+        (35, 36, 122),
+        (2, 2, 0),
+        (-1, 16, 0),
+        (1, 37, 0),
+    ] {
+        assert_eq!(
+            for_digit(&mut vm, &[JValue::Int(digit), JValue::Int(radix)]).unwrap(),
+            JValue::Int(expected)
+        );
     }
 }
 
@@ -253,15 +292,30 @@ fn script_lookup_preserves_static_identity_and_all_codepoint_boundaries() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let values = unicode_script_values(&mut vm, &[]).unwrap();
     vm.gc(&[values.as_obj()]);
-    for (point,name) in [(0,"COMMON"), (65,"LATIN"), (0x627,"ARABIC"), (0x3042,"HIRAGANA"),
-        (0x30ab,"KATAKANA"), (0x20000,"HAN"), (0x10ffff,"UNKNOWN")] {
-        let script = unicode_script_of(&mut vm,&[JValue::Int(point)]).unwrap();
-        let class_desc=vm.intern(scripts::CLASS);
-        let field=crate::vm::FieldRef { class_desc, name:vm.intern(name), ty:class_desc };
+    for (point, name) in [
+        (0, "COMMON"),
+        (65, "LATIN"),
+        (0x627, "ARABIC"),
+        (0x3042, "HIRAGANA"),
+        (0x30ab, "KATAKANA"),
+        (0x20000, "HAN"),
+        (0x10ffff, "UNKNOWN"),
+    ] {
+        let script = unicode_script_of(&mut vm, &[JValue::Int(point)]).unwrap();
+        let class_desc = vm.intern(scripts::CLASS);
+        let field = crate::vm::FieldRef {
+            class_desc,
+            name: vm.intern(name),
+            ty: class_desc,
+        };
         assert_eq!(script, vm.static_field_get(field).unwrap());
-        let index=inv_virt(&mut vm,script,"ordinal","()I",&[]).unwrap().as_int() as usize;
-        assert!(matches!(payload(&vm,values),Some(Native::Array(ArrayData::Obj(items))) if items[index]==script));
+        let index = inv_virt(&mut vm, script, "ordinal", "()I", &[])
+            .unwrap()
+            .as_int() as usize;
+        assert!(
+            matches!(payload(&vm,values),Some(Native::Array(ArrayData::Obj(items))) if items[index]==script)
+        );
     }
-    assert!(unicode_script_of(&mut vm,&[JValue::Int(-1)]).is_err());
-    assert!(unicode_script_of(&mut vm,&[JValue::Int(0x110000)]).is_err());
+    assert!(unicode_script_of(&mut vm, &[JValue::Int(-1)]).is_err());
+    assert!(unicode_script_of(&mut vm, &[JValue::Int(0x110000)]).is_err());
 }

@@ -86,7 +86,9 @@ fn latin1_charset(charset: &str) -> bool {
 /// For recoding, check the exact output length before allocating the string.
 #[cfg(feature = "android")]
 pub(crate) fn decode_owned_octets(
-    vm: &mut Vm, bytes: Vec<u8>, charset: &str,
+    vm: &mut Vm,
+    bytes: Vec<u8>,
+    charset: &str,
 ) -> Result<String, NatErr> {
     let latin1 = latin1_charset(charset);
     let bytes = if latin1 && !bytes.is_ascii() {
@@ -100,9 +102,17 @@ pub(crate) fn decode_owned_octets(
     let length = if latin1 {
         bytes.len() + bytes.iter().filter(|byte| !byte.is_ascii()).count()
     } else {
-        bytes.utf8_chunks().map(|chunk| {
-            chunk.valid().len() + if chunk.invalid().is_empty() { 0 } else { '\u{fffd}'.len_utf8() }
-        }).sum()
+        bytes
+            .utf8_chunks()
+            .map(|chunk| {
+                chunk.valid().len()
+                    + if chunk.invalid().is_empty() {
+                        0
+                    } else {
+                        '\u{fffd}'.len_utf8()
+                    }
+            })
+            .sum()
     };
     if length > 8 * 1024 * 1024 {
         return Err(ioe(vm, "decoded text exceeds guest string limit"));
@@ -111,7 +121,8 @@ pub(crate) fn decode_owned_octets(
         return Err(ioe(vm, "decoded text exceeds available guest memory"));
     }
     let mut text = String::new();
-    text.try_reserve_exact(length).map_err(|error| ioe(vm, error.to_string()))?;
+    text.try_reserve_exact(length)
+        .map_err(|error| ioe(vm, error.to_string()))?;
     if latin1 {
         text.extend(bytes.into_iter().map(char::from));
     } else {
@@ -157,7 +168,9 @@ pub(crate) fn encode_bytes(s: &str, charset: &str) -> Vec<i8> {
 }
 
 pub(crate) fn string_char_at(vm: &mut Vm, args: &[JValue]) -> R {
-    let Some(s) = peek_str(vm, args[0]) else { return Err(npe(vm)); };
+    let Some(s) = peek_str(vm, args[0]) else {
+        return Err(npe(vm));
+    };
     let i = int_of(vm, args[1]);
     if i < 0 {
         return Err(sioobe(vm, format!("String index out of range: {i}")));
@@ -172,25 +185,43 @@ fn string_code_points(vm: &mut Vm, args: &[JValue]) -> R {
     if peek_str(vm, args[0]).is_none() {
         return Err(npe(vm));
     }
-    alloc(vm, "Ljava/util/stream/IntStream;", Native::ArrayStream(Some(args[0])))
+    alloc(
+        vm,
+        "Ljava/util/stream/IntStream;",
+        Native::ArrayStream(Some(args[0])),
+    )
 }
 
 fn code_points_to_array(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(mut vm, args[0] => Native::ArrayStream(source));
     let Some(source) = source.take() else {
-        return Err(guest_exception(vm, "Ljava/lang/IllegalStateException;", "stream has already been consumed"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IllegalStateException;",
+            "stream has already been consumed",
+        ));
     };
-    let Some(text) = peek_str(vm, source) else { return Err(npe(vm)); };
-    let len = if text.is_ascii() { text.len() } else { text.chars().count() };
+    let Some(text) = peek_str(vm, source) else {
+        return Err(npe(vm));
+    };
+    let len = if text.is_ascii() {
+        text.len()
+    } else {
+        text.chars().count()
+    };
     vm.check_array_allocation("I", len).map_err(nat_fatal)?;
-    let Some(text) = peek_str(vm, source) else { return Err(npe(vm)); };
+    let Some(text) = peek_str(vm, source) else {
+        return Err(npe(vm));
+    };
     let points = text.chars().map(|point| point as i32).collect();
     alloc_arr(vm, "I", len, move || ArrayData::Int(points))
 }
 
 fn string_code_point_at(vm: &mut Vm, args: &[JValue]) -> R {
     let index = int_of(vm, args[1]);
-    let Some(text) = peek_str(vm, args[0]) else { return Err(npe(vm)); };
+    let Some(text) = peek_str(vm, args[0]) else {
+        return Err(npe(vm));
+    };
     let code_point = usize::try_from(index).ok().and_then(|index| {
         if text.is_ascii() {
             return text.as_bytes().get(index).copied().map(i32::from);
@@ -200,7 +231,9 @@ fn string_code_point_at(vm: &mut Vm, args: &[JValue]) -> R {
         let scalar = char::decode_utf16(std::iter::once(first).chain(units.take(1))).next()?;
         Some(scalar.map_or(i32::from(first), |character| character as i32))
     });
-    code_point.map(JValue::Int).ok_or_else(|| sioobe(vm, format!("String index out of range: {index}")))
+    code_point
+        .map(JValue::Int)
+        .ok_or_else(|| sioobe(vm, format!("String index out of range: {index}")))
 }
 
 pub(crate) fn string_equals(vm: &mut Vm, args: &[JValue]) -> R {
@@ -259,7 +292,11 @@ fn string_region_matches(vm: &mut Vm, args: &[JValue]) -> R {
     let left = jstr(vm, args[0])?;
     let right = jstr(vm, args[2])?;
     let matched = matching_region(
-        &left, args[1].as_int(), &right, args[3].as_int(), args[4].as_int(),
+        &left,
+        args[1].as_int(),
+        &right,
+        args[3].as_int(),
+        args[4].as_int(),
     );
     Ok(JValue::Int(i32::from(matched)))
 }
@@ -287,7 +324,10 @@ pub(crate) fn string_starts_with(vm: &mut Vm, args: &[JValue]) -> R {
     let sv = u16(&s);
     let pv = u16(&p);
     let result = sv.get(off..).is_some_and(|suffix| {
-        if args.get(3).is_some_and(|ignore_case| ignore_case.as_int() != 0) {
+        if args
+            .get(3)
+            .is_some_and(|ignore_case| ignore_case.as_int() != 0)
+        {
             suffix.get(..pv.len()).is_some_and(|region| {
                 String::from_utf16_lossy(region).to_lowercase() == p.to_lowercase()
             })
@@ -446,10 +486,17 @@ pub(crate) fn str_array(vm: &mut Vm, parts: Vec<String>) -> Result<JValue, NatEr
 #[test]
 fn string_comparison_returns_utf16_deltas() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    for (a, b, expected) in [("a", "z", -25), ("x😀", "x", 2), ("x", "x😀", -2), ("x", "x", 0)] {
+    for (a, b, expected) in [
+        ("a", "z", -25),
+        ("x😀", "x", 2),
+        ("x", "x😀", -2),
+        ("x", "x", 0),
+    ] {
         let left = vm.alloc_string(a);
         let right = vm.alloc_string(b);
-        let result = vm.invoke_virtual_args(left, "compareTo", "(Ljava/lang/Object;)I", vec![right]).unwrap();
+        let result = vm
+            .invoke_virtual_args(left, "compareTo", "(Ljava/lang/Object;)I", vec![right])
+            .unwrap();
         assert!(matches!(result, JValue::Int(value) if value == expected));
     }
 }
@@ -457,7 +504,10 @@ fn string_comparison_returns_utf16_deltas() {
 pub(crate) fn string_compare_to_ignore_case(vm: &mut Vm, args: &[JValue]) -> R {
     fn fold(c: char) -> char {
         let mut uppercase = c.to_uppercase();
-        let upper = uppercase.next().filter(|_| uppercase.next().is_none()).unwrap_or(c);
+        let upper = uppercase
+            .next()
+            .filter(|_| uppercase.next().is_none())
+            .unwrap_or(c);
         upper.to_lowercase().next().unwrap_or(upper)
     }
     let s = jstr(vm, args[0])?.chars().map(fold).collect::<String>();
@@ -475,7 +525,11 @@ fn case_insensitive_compare(vm: &mut Vm, args: &[JValue]) -> R {
             return Err(npe(vm));
         }
         if peek_str(vm, *value).is_none() {
-            return Err(guest_exception(vm, "Ljava/lang/ClassCastException;", "Expected a String for case-insensitive comparison"));
+            return Err(guest_exception(
+                vm,
+                "Ljava/lang/ClassCastException;",
+                "Expected a String for case-insensitive comparison",
+            ));
         }
     }
     string_compare_to_ignore_case(vm, &args[1..3])

@@ -17,18 +17,28 @@ fn reserve_builder(vm: &mut Vm, target: JValue, required: usize) -> Result<(), N
     if required <= capacity {
         return Ok(());
     }
-    let goal = capacity.saturating_mul(2).max(required).min(MAX_BUILDER_BYTES);
-    vm.execution.check_allocation(goal - capacity).map_err(nat_fatal)?;
+    let goal = capacity
+        .saturating_mul(2)
+        .max(required)
+        .min(MAX_BUILDER_BYTES);
+    vm.execution
+        .check_allocation(goal - capacity)
+        .map_err(nat_fatal)?;
     require_payload!(mut vm, target => Native::StringBuilder(value));
-    value.try_reserve_exact(goal - length)
-        .map_err(|error| nat_fatal(JvmError::Fatal(format!("guest string allocation failed: {error}"))))?;
+    value.try_reserve_exact(goal - length).map_err(|error| {
+        nat_fatal(JvmError::Fatal(format!(
+            "guest string allocation failed: {error}"
+        )))
+    })?;
     vm.arena.update_payload_size(target.as_obj());
     Ok(())
 }
 
 fn replace_builder(vm: &mut Vm, target: JValue, text: String) -> Result<(), NatErr> {
     if text.len() > MAX_BUILDER_BYTES {
-        return Err(nat_fatal(JvmError::Fatal("guest string allocation limit exceeded".into())));
+        return Err(nat_fatal(JvmError::Fatal(
+            "guest string allocation limit exceeded".into(),
+        )));
     }
     require_payload!(mut vm, target => Native::StringBuilder(value));
     *value = text;
@@ -191,7 +201,9 @@ pub(crate) fn sb_replace(vm: &mut Vm, args: &[JValue]) -> R {
             "guest string allocation limit exceeded".into(),
         )));
     }
-    vm.execution.check_allocation(replacement.len().saturating_mul(3)).map_err(nat_fatal)?;
+    vm.execution
+        .check_allocation(replacement.len().saturating_mul(3))
+        .map_err(nat_fatal)?;
     units.splice(start as usize..end, replacement.encode_utf16());
     let updated = String::from_utf16(&units)
         .map_err(|_| sioobe(vm, "unsupported unpaired UTF16 surrogate"))?;
@@ -205,7 +217,8 @@ pub(crate) fn sb_set_length(vm: &mut Vm, args: &[JValue]) -> R {
     if new_len < 0 {
         return Err(sioobe(vm, "StringBuilder.setLength negative"));
     }
-    vm.check_array_allocation("C", new_len as usize).map_err(nat_fatal)?;
+    vm.check_array_allocation("C", new_len as usize)
+        .map_err(nat_fatal)?;
     let v = u16(s);
     let out = if (new_len as usize) <= v.len() {
         u16str(&v[..new_len as usize])
@@ -232,7 +245,9 @@ fn insert(vm: &mut Vm, args: &[JValue], s: &str) -> R {
         }
         offset += ch.len_utf16();
     }
-    if offset != idx { return Err(sioobe(vm, "insert index out of bounds")); }
+    if offset != idx {
+        return Err(sioobe(vm, "insert index out of bounds"));
+    }
     dst.insert_str(boundary, s);
     Ok(args[0])
 }
