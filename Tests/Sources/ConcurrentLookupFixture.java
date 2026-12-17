@@ -28,25 +28,29 @@ public final class ConcurrentLookupFixture extends Plugin {
         public java.util.List<com.lagradost.cloudstream3.MainPageData> getMainPage() {
             ArrayList<com.lagradost.cloudstream3.MainPageData> pages = new ArrayList<>();
             for (int index = 0; index < 8; index++) {
-                pages.add(new com.lagradost.cloudstream3.MainPageData("Section " + index, String.valueOf(index), false));
+                pages.add(new com.lagradost.cloudstream3.MainPageData(
+                    "Section " + index, String.valueOf(index), false));
             }
             return pages;
         }
-        public Object getMainPage(int page, com.lagradost.cloudstream3.MainPageRequest request, Continuation continuation) {
+        public Object getMainPage(int page, com.lagradost.cloudstream3.MainPageRequest request,
+                                  Continuation continuation) {
             if (page == 2) {
                 int index = Integer.parseInt(request.getData());
                 Object status = new Source(index, 0, null).invoke(null, continuation);
-                if (((Integer) status).intValue() != 200 + index) {
+                if (((Integer)status).intValue() != 200 + index) {
                     throw new IllegalStateException("Incorrect section reply " + index);
                 }
             } else {
                 lookup(continuation, "fixture", homePageRequests++, null);
             }
             ArrayList<com.lagradost.cloudstream3.HomePageList> sections = new ArrayList<>();
-            sections.add(new com.lagradost.cloudstream3.HomePageList(request.getName(), new ArrayList<>(), false));
+            sections.add(new com.lagradost.cloudstream3.HomePageList(request.getName(),
+                                                                     new ArrayList<>(), false));
             return new com.lagradost.cloudstream3.HomePageResponse(sections, false);
         }
-        public Object loadLinks(String data, boolean casting, Function1 subtitles, Function1 links, Continuation continuation) {
+        public Object loadLinks(String data, boolean casting, Function1 subtitles, Function1 links,
+                                Continuation continuation) {
             if (data.equals("fanout") || data.equals("fanout-retained")) {
                 fanout(continuation, data.equals("fanout-retained"));
                 return Boolean.TRUE;
@@ -85,7 +89,8 @@ public final class ConcurrentLookupFixture extends Plugin {
                     throw new IllegalStateException("Incomplete fan-out source " + source);
                 }
             }
-            if (retained != null) verifyRetained(retained, replyCount);
+            if (retained != null)
+                verifyRetained(retained, replyCount);
         }
         private void lookup(Continuation continuation, String mode, int wave, byte[][] retained) {
             ArrayList<Deferred> jobs = new ArrayList<>();
@@ -94,8 +99,9 @@ public final class ConcurrentLookupFixture extends Plugin {
             }
             for (int source = 0; source < jobs.size(); source++) {
                 Object status = jobs.get(source).await(continuation);
-                boolean rejected = mode.equals("oversized") || (mode.equals("mixed") && source % 2 == 1);
-                if (((Integer) status).intValue() != (rejected ? 599 : 200 + source)) {
+                boolean rejected =
+                    mode.equals("oversized") || (mode.equals("mixed") && source % 2 == 1);
+                if (((Integer)status).intValue() != (rejected ? 599 : 200 + source)) {
                     throw new IllegalStateException("Incorrect reply for source " + source);
                 }
             }
@@ -118,7 +124,8 @@ public final class ConcurrentLookupFixture extends Plugin {
                 }
                 buffers.add(bytes);
             }
-            if (buffers.size() != 8) throw new IllegalStateException("Lost allocation");
+            if (buffers.size() != 8)
+                throw new IllegalStateException("Lost allocation");
         }
     }
 
@@ -136,12 +143,14 @@ public final class ConcurrentLookupFixture extends Plugin {
                 // Force one retry and two full replies from every source.
                 HttpURLConnection first = connect(0);
                 try {
-                    if (first.getResponseCode() != 503) return Boolean.FALSE;
+                    if (first.getResponseCode() != 503)
+                        return Boolean.FALSE;
                 } finally {
                     first.disconnect();
                 }
                 for (int stage = 1; stage <= FANOUT_REPLIES_PER_SOURCE; stage++) {
-                    if (!readReply(stage)) return Boolean.FALSE;
+                    if (!readReply(stage))
+                        return Boolean.FALSE;
                 }
                 return Boolean.TRUE;
             } catch (java.io.IOException error) {
@@ -150,20 +159,25 @@ public final class ConcurrentLookupFixture extends Plugin {
         }
 
         private HttpURLConnection connect(int stage) throws java.io.IOException {
-            return (HttpURLConnection) new URL("https://fixture.example/fanout/" + index + "/" + stage).openConnection();
+            return (HttpURLConnection) new URL("https://fixture.example/fanout/" + index + "/" +
+                                               stage)
+                .openConnection();
         }
 
         private boolean readReply(int stage) throws java.io.IOException {
             HttpURLConnection connection = connect(stage);
             int replyIndex = index * FANOUT_REPLIES_PER_SOURCE + stage - 1;
             try (java.io.InputStream body = connection.getInputStream()) {
-                if (connection.getResponseCode() != 200) return false;
+                if (connection.getResponseCode() != 200)
+                    return false;
                 byte[] bytes = new byte[BODY_BYTES];
                 int count = body.read(bytes);
-                if (count != bytes.length || bytes[0] != replyIndex + 1 || bytes[count - 1] != replyIndex + 1) {
+                if (count != bytes.length || bytes[0] != replyIndex + 1 ||
+                    bytes[count - 1] != replyIndex + 1) {
                     return false;
                 }
-                if (retained != null) retained[replyIndex] = bytes;
+                if (retained != null)
+                    retained[replyIndex] = bytes;
                 return true;
             } finally {
                 connection.disconnect();
@@ -182,11 +196,14 @@ public final class ConcurrentLookupFixture extends Plugin {
         }
         public Object invoke(Object scope, Object continuation) {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL("https://fixture.example/source/" + wave + "/" + index).openConnection();
+                HttpURLConnection c = (HttpURLConnection) new URL(
+                                          "https://fixture.example/source/" + wave + "/" + index)
+                                          .openConnection();
                 int status = c.getResponseCode();
                 try (java.io.InputStream body = c.getInputStream()) {
                     int expected = wave * 8 + index + 1;
-                    if (body.read() != expected) throw new IllegalStateException("Incorrect response body");
+                    if (body.read() != expected)
+                        throw new IllegalStateException("Incorrect response body");
                     if (retained != null) {
                         byte[] bytes = new byte[BODY_BYTES - 1];
                         int read = body.read(bytes);

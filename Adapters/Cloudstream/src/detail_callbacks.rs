@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 const COLLECTOR: &str = "Lapp/cloudstream/DetailsPreviewCollector;";
 pub const METHOD: &str = "loadWithDetailsPreview";
 pub const SCOPED_METHOD: &str = "loadSeasonDetails";
-pub const SCOPED_SIGNATURE: &str = "(Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;";
+pub const SCOPED_SIGNATURE: &str =
+    "(Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;";
 const SIGNATURE: &str = "(Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;";
 
 const SEASON_SIGNATURE: &str = "(Ljava/lang/String;ILkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;";
@@ -20,13 +21,14 @@ pub fn invocation(
     if vm.event_sink.is_none() {
         return Ok(None);
     }
-    let signature = if preferred_season.is_some() && supports(vm, provider, METHOD, SEASON_SIGNATURE) {
-        SEASON_SIGNATURE
-    } else if supports(vm, provider, METHOD, SIGNATURE) {
-        SIGNATURE
-    } else {
-        return Ok(None);
-    };
+    let signature =
+        if preferred_season.is_some() && supports(vm, provider, METHOD, SEASON_SIGNATURE) {
+            SEASON_SIGNATURE
+        } else if supports(vm, provider, METHOD, SIGNATURE) {
+            SIGNATURE
+        } else {
+            return Ok(None);
+        };
     let interface = vm
         .ensure_class_by_desc("Lkotlin/jvm/functions/Function1;")
         .map_err(NatErr::Fatal)?;

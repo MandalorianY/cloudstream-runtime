@@ -56,7 +56,8 @@ fn load(vm: &mut Vm, provider: u32, page: i32, request: JValue) -> Result<Vec<u8
     )?;
     // The scheduler collects completed tasks. Only pay for a second, earlier
     // pass when the helper is constrained or this row produced many objects.
-    if vm.execution.memory_pressure.is_some() || vm.arena.live_count().saturating_sub(before) > 8192 {
+    if vm.execution.memory_pressure.is_some() || vm.arena.live_count().saturating_sub(before) > 8192
+    {
         match result {
             JValue::Obj(id) => vm.gc(&[id]),
             _ => vm.gc(&[]),
@@ -65,6 +66,28 @@ fn load(vm: &mut Vm, provider: u32, page: i32, request: JValue) -> Result<Vec<u8
     jsoncodec::encode_bytes(vm, result, 0)
         .map_err(|error| JvmError::Fatal(format!("home serialization: {error:?}")))
 }
+// Bound outstanding guest tasks independently of the size of the catalog.
+const MAX_HOME_ROWS: usize = 256;
+const HOME_BATCH_SIZE: usize = 48;
+
+fn batches(rows: &[Value]) -> impl Iterator<Item = (usize, &[Value])> {
+    rows.chunks(HOME_BATCH_SIZE)
+        .enumerate()
+        .map(|(batch, chunk)| (batch * HOME_BATCH_SIZE, chunk))
+}
+
+#[test]
+fn home_batches_preserve_global_row_indices_and_limit_fanout() {
+    let rows: Vec<_> = (0..MAX_HOME_ROWS).map(Value::from).collect();
+    let mut count = 0;
+    for (offset, batch) in batches(&rows) {
+        assert_eq!(offset, count);
+        assert!(batch.len() <= HOME_BATCH_SIZE);
+        count += batch.len();
+    }
+    assert_eq!(count, MAX_HOME_ROWS);
+}
+
 impl Runtime {
     pub fn home(&mut self, index: usize, page: i32) -> Result<Value, String> {
         self.home_with_transport(index, page, None, false, || {})
@@ -85,7 +108,7 @@ impl Runtime {
             .map_err(|e| self.execution_error(e))?;
         let rows = jsoncodec::encode(self.context.vm(), rows, 0).map_err(|e| format!("{e:?}"))?;
         let rows = rows.as_array().ok_or("main page metadata missing")?;
-        if rows.len() > 48 {
+        if rows.len() > MAX_HOME_ROWS {
             return Err("main page row limit".into());
         }
         let sequential = self
@@ -96,25 +119,32 @@ impl Runtime {
         let mut responses = Vec::new();
         if let Some(transport) = transport.as_ref().filter(|_| !sequential && rows.len() > 1) {
             self.collect_idle();
-            let results = Rc::new(RefCell::new((0..rows.len()).map(|_| HomeRow::Encoded(Vec::new())).collect::<Vec<_>>()));
-            let mut entries = Vec::new();
-            for (position, row) in rows.iter().enumerate() {
-                let request =
-                    request(self.context.vm(), row).map_err(|e| self.execution_error(e))?;
-                let results = results.clone();
-                let update = report.then(|| row.clone());
-                entries.push(EntryPoint {
-                    roots: vec![object, request.as_obj()],
-                    body: Box::new(move |vm| {
-                        let bytes = load(vm, object, page, request)?;
-                        let response = publish(vm, position, update.as_ref(), bytes);
-                        results.borrow_mut()[position] = response;
-                        Ok(JValue::Null)
-                    }),
-                });
+            let results = Rc::new(RefCell::new(
+                (0..rows.len())
+                    .map(|_| HomeRow::Encoded(Vec::new()))
+                    .collect::<Vec<_>>(),
+            ));
+            for (offset, chunk) in batches(rows) {
+                let mut entries = Vec::new();
+                for (index, row) in chunk.iter().enumerate() {
+                    let position = offset + index;
+                    let request =
+                        request(self.context.vm(), row).map_err(|e| self.execution_error(e))?;
+                    let results = results.clone();
+                    let update = report.then(|| row.clone());
+                    entries.push(EntryPoint {
+                        roots: vec![object, request.as_obj()],
+                        body: Box::new(move |vm| {
+                            let bytes = load(vm, object, page, request)?;
+                            let response = publish(vm, position, update.as_ref(), bytes);
+                            results.borrow_mut()[position] = response;
+                            Ok(JValue::Null)
+                        }),
+                    });
+                }
+                scheduler::run_all(self.context.vm(), transport.clone(), &cancel, entries)
+                    .map_err(|e| self.execution_error(e))?;
             }
-            scheduler::run_all(self.context.vm(), transport.clone(), &cancel, entries)
-                .map_err(|e| self.execution_error(e))?;
             responses = std::mem::take(&mut *results.borrow_mut());
         } else {
             let delay = if sequential {
@@ -147,7 +177,12 @@ impl Runtime {
                         .map_err(|e| self.execution_error(e))?;
                 }
                 let bytes = std::mem::take(&mut *result.borrow_mut());
-                responses.push(publish(self.context.vm(), position, report.then_some(row), bytes));
+                responses.push(publish(
+                    self.context.vm(),
+                    position,
+                    report.then_some(row),
+                    bytes,
+                ));
             }
         }
         // Pages now belong to host JSON. Release the last guest response before
@@ -194,7 +229,10 @@ fn publish(vm: &Vm, position: usize, row: Option<&Value>, bytes: Vec<u8>) -> Hom
     // then reclaim them for ordered assembly instead of cloning and reparsing.
     let mut event = json!({"runtimeEvent": {"position": position, "page": {}}});
     event["runtimeEvent"]["page"]["shelves"] = Value::Array(shelves);
-    crate::canonical::normalize(crate::operations::Operation::Home, &mut event["runtimeEvent"]["page"]);
+    crate::canonical::normalize(
+        crate::operations::Operation::Home,
+        &mut event["runtimeEvent"]["page"],
+    );
     if serde_json::to_vec(&event).is_ok_and(|data| data.len() < 512 * 1024) {
         emit(&event);
     }
@@ -207,9 +245,13 @@ fn publish(vm: &Vm, position: usize, row: Option<&Value>, bytes: Vec<u8>) -> Hom
     HomeRow::Encoded(bytes)
 }
 
-fn append_row(shelves: &mut Vec<Value>, position: usize, row: &Value, bytes: &[u8]) -> Result<(), String> {
-    let mut response: Value =
-        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+fn append_row(
+    shelves: &mut Vec<Value>,
+    position: usize,
+    row: &Value,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let mut response: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     // Android permits a null HomePageResponse for an individual row.
     // Keep the original positions so later pages merge into the right shelf.
     if response.is_null() {
@@ -291,7 +333,11 @@ mod tests {
         padded.resize(33 * 1024, b' ');
         let first = publish(vm, 0, Some(&rows[0]), padded);
         assert!(matches!(first, HomeRow::Encoded(_)));
-        let expected = assemble(&rows, vec![HomeRow::Encoded(bytes.clone()), HomeRow::Encoded(bytes)]).unwrap();
+        let expected = assemble(
+            &rows,
+            vec![HomeRow::Encoded(bytes.clone()), HomeRow::Encoded(bytes)],
+        )
+        .unwrap();
         assert_eq!(assemble(&rows, vec![first, second]).unwrap(), expected);
         let invalid = publish(vm, 0, Some(&rows[0]), b"{}".to_vec());
         assert!(assemble(&rows[..1], vec![invalid]).is_err());

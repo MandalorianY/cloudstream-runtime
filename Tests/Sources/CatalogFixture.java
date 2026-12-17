@@ -29,16 +29,21 @@ public final class CatalogFixture extends Plugin {
     public static final class Provider extends MainAPI {
         public java.util.List<MainPageData> getMainPage() {
             ArrayList<MainPageData> pages = new ArrayList<>();
-            for (int i = 0; i < 20; i++) pages.add(new MainPageData("Shelf " + i, "" + i, false));
+            for (int i = 0; i < 20; i++)
+                pages.add(new MainPageData("Shelf " + i, "" + i, false));
             return pages;
         }
 
-        public Object getMainPage(int page, MainPageRequest request, Continuation continuation) throws Exception {
+        public Object getMainPage(int page, MainPageRequest request, Continuation continuation)
+            throws Exception {
             String key = request.getData();
-            HttpURLConnection connection = (HttpURLConnection) new URL("https://catalog.example/" + key).openConnection();
-            if (connection.getResponseCode() != 200) throw new IllegalStateException(key);
+            HttpURLConnection connection =
+                (HttpURLConnection) new URL("https://catalog.example/" + key).openConnection();
+            if (connection.getResponseCode() != 200)
+                throw new IllegalStateException(key);
             ArrayList<Card> cards = new ArrayList<>();
-            for (int i = 0; i < 20; i++) cards.add(new Card(key + "/" + i));
+            for (int i = 0; i < 20; i++)
+                cards.add(new Card(key + "/" + i));
             ArrayList<HomePageList> sections = new ArrayList<>();
             sections.add(new HomePageList(request.getName(), cards, false));
             return new HomePageResponse(sections, false);

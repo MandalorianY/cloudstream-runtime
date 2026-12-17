@@ -108,4 +108,3 @@ bind!("Lorg/schabi/newpipe/extractor/stream/StreamInfoItem;","getThumbnails","()
 bind!("Lorg/schabi/newpipe/extractor/stream/StreamInfoItem;","getUrl","()Ljava/lang/String;",true,|vm,a| Ok(slot(vm,a[0],3))),
 bind!("Lorg/schabi/newpipe/extractor/stream/StreamInfoItem;","isShortFormContent","()Z",true,|vm,a| Ok(slot(vm,a[0],5))),
 ];
-
