@@ -10,7 +10,10 @@ pub(crate) enum Mode {
     Finite,
     Probe,
     Plan,
-    Serve { token: [u8; 16], count: usize },
+    Serve {
+        token: [u8; 16],
+        count: usize,
+    },
 }
 
 use dexvm::vm::Vm;

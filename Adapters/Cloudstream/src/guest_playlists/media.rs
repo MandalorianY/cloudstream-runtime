@@ -18,9 +18,15 @@ pub(super) fn plan(
     mode: super::Mode,
 ) -> Option<(String, Value)> {
     let (playlist, token, routes) = prepare(link, base, body, |url| vm.owns_guest_endpoint(url))?;
-    if let super::Mode::Serve { token: expected, count } = mode {
+    if let super::Mode::Serve {
+        token: expected,
+        count,
+    } = mode
+    {
         // A renewed lookup may change URLs, never the player's timeline.
-        if token.as_bytes() != expected || routes.len() != count { return None; }
+        if token.as_bytes() != expected || routes.len() != count {
+            return None;
+        }
         pump(vm, &token, &routes);
     }
     Some((playlist, json!({"token":token, "count":routes.len()})))
@@ -85,10 +91,14 @@ fn pump(vm: &mut Vm, token: &str, routes: &[String]) -> Option<()> {
         let url = routes.get(usize::from(index))?;
         let bytes = vm.request_guest_media(url).ok()??;
         let payload = media_body(&bytes)?;
-        if payload.is_empty() || payload.len() > 2 * 1024 * 1024 { return None; }
+        if payload.is_empty() || payload.len() > 2 * 1024 * 1024 {
+            return None;
+        }
         frame.extend_from_slice(&index.to_be_bytes());
         frame.extend_from_slice(payload);
-        if exchange(&frame)? != index { return None; }
+        if exchange(&frame)? != index {
+            return None;
+        }
     }
     Some(())
 }
