@@ -15,7 +15,11 @@ fn new_set_from_map(vm: &mut Vm, args: &[JValue]) -> R {
     if inv_virt(vm, map, "isEmpty", "()Z", &[])?.is_zero() {
         return Err(iae(vm, "backing map must be empty"));
     }
-    alloc(vm, "Ljava/util/Collections$SetFromMap;", Native::MapBackedSet(map))
+    alloc(
+        vm,
+        "Ljava/util/Collections$SetFromMap;",
+        Native::MapBackedSet(map),
+    )
 }
 
 fn set_backing_map(vm: &mut Vm, set: JValue) -> Result<JValue, NatErr> {
@@ -26,13 +30,25 @@ fn set_backing_map(vm: &mut Vm, set: JValue) -> Result<JValue, NatErr> {
 fn map_set_add(vm: &mut Vm, args: &[JValue]) -> R {
     let map = set_backing_map(vm, args[0])?;
     let value = box_value(vm, true)?;
-    let previous = inv_virt(vm, map, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &[args[1], value])?;
+    let previous = inv_virt(
+        vm,
+        map,
+        "put",
+        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+        &[args[1], value],
+    )?;
     Ok(JValue::Int(i32::from(previous.is_null_ref())))
 }
 
 fn map_set_remove(vm: &mut Vm, args: &[JValue]) -> R {
     let map = set_backing_map(vm, args[0])?;
-    let previous = inv_virt(vm, map, "remove", "(Ljava/lang/Object;)Ljava/lang/Object;", &[args[1]])?;
+    let previous = inv_virt(
+        vm,
+        map,
+        "remove",
+        "(Ljava/lang/Object;)Ljava/lang/Object;",
+        &[args[1]],
+    )?;
     Ok(JValue::Int(i32::from(!previous.is_null_ref())))
 }
 
@@ -68,7 +84,9 @@ pub(crate) fn sort_snapshot(
     vm.retain_native_values(values);
     let mut error = None;
     values.sort_by(|a, b| {
-        if error.is_some() { return Ordering::Equal; }
+        if error.is_some() {
+            return Ordering::Equal;
+        }
         compare(vm, *a, *b).unwrap_or_else(|err| {
             error = Some(err);
             Ordering::Equal
@@ -105,7 +123,8 @@ fn shuffle(vm: &mut Vm, args: &[JValue]) -> R {
         }
     };
     for end in (2..=len).rev() {
-        let index = inv_virt(vm, random, "nextInt", "(I)I", &[JValue::Int(end as i32)])?.as_int() as usize;
+        let index =
+            inv_virt(vm, random, "nextInt", "(I)I", &[JValue::Int(end as i32)])?.as_int() as usize;
         // nextInt may be overridden by guest code and may suspend.
         require_payload!(mut vm, list => Native::List(values));
         if index >= end || values.len() < end {
@@ -122,13 +141,28 @@ fn shuffle_uses_the_supplied_java_random_in_place() {
     let list = list_alloc(&mut vm, (0..5).map(JValue::Int).collect()).unwrap();
     let random = alloc(&mut vm, "Ljava/util/Random;", Native::Random(0)).unwrap();
     super::random::random_init_seed(&mut vm, &[random, JValue::Long(42)]).unwrap();
-    vm.invoke_static("Ljava/util/Collections;", "shuffle", "(Ljava/util/List;Ljava/util/Random;)V", vec![list, random]).unwrap();
-    assert_eq!(coll_elems(&mut vm, list).unwrap(), [1, 2, 3, 4, 0].map(JValue::Int));
+    vm.invoke_static(
+        "Ljava/util/Collections;",
+        "shuffle",
+        "(Ljava/util/List;Ljava/util/Random;)V",
+        vec![list, random],
+    )
+    .unwrap();
+    assert_eq!(
+        coll_elems(&mut vm, list).unwrap(),
+        [1, 2, 3, 4, 0].map(JValue::Int)
+    );
 }
 
 /// Do not install a default payload on an uninitialized receiver.
-pub(crate) fn reverse_list(vm: &mut Vm, receiver: JValue, invalid: impl FnOnce(&mut Vm) -> NatErr) -> R {
-    let JValue::Obj(id) = receiver else { return Err(invalid(vm)); };
+pub(crate) fn reverse_list(
+    vm: &mut Vm,
+    receiver: JValue,
+    invalid: impl FnOnce(&mut Vm) -> NatErr,
+) -> R {
+    let JValue::Obj(id) = receiver else {
+        return Err(invalid(vm));
+    };
     let Some(Native::List(items)) = vm.arena.get_mut(id).and_then(|obj| obj.native.as_mut()) else {
         return Err(invalid(vm));
     };
@@ -147,21 +181,41 @@ pub(crate) fn collections_add_all(vm: &mut Vm, args: &[JValue]) -> R {
 
 /// Native methods for Ljava/util/Collections;
 fn enumeration(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[0].is_null_ref() { return Err(npe(vm)); }
+    if args[0].is_null_ref() {
+        return Err(npe(vm));
+    }
     let items = coll_elems(vm, args[0])?;
     let list = alloc(vm, "Ljava/util/ArrayList;", Native::List(items))?;
-    alloc(vm, "Ljava/util/Enumeration;", Native::Iter(IterKind::List { list: list.as_obj(), idx: 0 }))
+    alloc(
+        vm,
+        "Ljava/util/Enumeration;",
+        Native::Iter(IterKind::List {
+            list: list.as_obj(),
+            idx: 0,
+        }),
+    )
 }
 
 fn consume_enumeration(vm: &mut Vm, args: &[JValue]) -> R {
     let object = args[0];
-    if object.is_null_ref() { return Err(npe(vm)); }
+    if object.is_null_ref() {
+        return Err(npe(vm));
+    }
     let list = collections_empty_list(vm, &[])?;
     vm.retain_native_values(&[list]);
-    while vm.invoke_virtual_args(object, "hasMoreElements", "()Z", vec![]).map_err(nat_fatal)?.as_int() != 0 {
-        let value = vm.invoke_virtual_args(object, "nextElement", "()Ljava/lang/Object;", vec![]).map_err(nat_fatal)?;
+    while vm
+        .invoke_virtual_args(object, "hasMoreElements", "()Z", vec![])
+        .map_err(nat_fatal)?
+        .as_int()
+        != 0
+    {
+        let value = vm
+            .invoke_virtual_args(object, "nextElement", "()Ljava/lang/Object;", vec![])
+            .map_err(nat_fatal)?;
         if let Some(Native::List(values)) = payload_mut(vm, list) {
-            if values.len() >= 65536 { return Err(iae(vm, "enumeration limit")); }
+            if values.len() >= 65536 {
+                return Err(iae(vm, "enumeration limit"));
+            }
             values.push(value);
         }
     }
@@ -172,9 +226,17 @@ fn consume_enumeration(vm: &mut Vm, args: &[JValue]) -> R {
 fn collections_list_consumes_only_remaining_elements() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let name = vm.alloc_string("value");
-    let data = alloc(&mut vm, "Ljava/util/ArrayList;", Native::List(vec![name, JValue::Null, name])).unwrap();
+    let data = alloc(
+        &mut vm,
+        "Ljava/util/ArrayList;",
+        Native::List(vec![name, JValue::Null, name]),
+    )
+    .unwrap();
     let values = enumeration(&mut vm, &[data]).unwrap();
-    assert_eq!(super::iterator::iter_next(&mut vm, &[values]).unwrap(), name);
+    assert_eq!(
+        super::iterator::iter_next(&mut vm, &[values]).unwrap(),
+        name
+    );
     let list = consume_enumeration(&mut vm, &[values]).unwrap();
     assert_eq!(coll_elems(&mut vm, list).unwrap(), vec![JValue::Null, name]);
     let empty = consume_enumeration(&mut vm, &[values]).unwrap();
@@ -182,7 +244,9 @@ fn collections_list_consumes_only_remaining_elements() {
 }
 
 fn disjoint(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[0].is_null_ref() || args[1].is_null_ref() { return Err(npe(vm)); }
+    if args[0].is_null_ref() || args[1].is_null_ref() {
+        return Err(npe(vm));
+    }
     let (haystack, needle) = if matches!(payload(vm, args[0]), Some(Native::Set(_))) {
         (args[0], args[1])
     } else {
@@ -205,11 +269,21 @@ fn sets_compare_by_membership_not_reference_or_order() {
     let other_x = new_str(&mut vm, "x");
     let y = new_str(&mut vm, "y");
     let set = alloc(&mut vm, "Ljava/util/HashSet;", Native::Set(vec![x])).unwrap();
-    for (values, all, none) in [(vec![], 1, 1), (vec![other_x, x], 1, 0), (vec![y], 0, 1), (vec![y, x], 0, 0)] {
+    for (values, all, none) in [
+        (vec![], 1, 1),
+        (vec![other_x, x], 1, 0),
+        (vec![y], 0, 1),
+        (vec![y, x], 0, 0),
+    ] {
         let list = alloc(&mut vm, "Ljava/util/ArrayList;", Native::List(values)).unwrap();
-        let actual = vm.invoke_virtual_args(set, "containsAll", "(Ljava/util/Collection;)Z", vec![list]).unwrap();
+        let actual = vm
+            .invoke_virtual_args(set, "containsAll", "(Ljava/util/Collection;)Z", vec![list])
+            .unwrap();
         assert_eq!(actual, JValue::Int(all));
-        assert_eq!(vm.with_native_roots(&[list, set], disjoint).unwrap(), JValue::Int(none));
+        assert_eq!(
+            vm.with_native_roots(&[list, set], disjoint).unwrap(),
+            JValue::Int(none)
+        );
     }
 }
 

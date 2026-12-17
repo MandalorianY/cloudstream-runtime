@@ -6,7 +6,11 @@ fn arrays_stream(vm: &mut Vm, args: &[JValue]) -> R {
     if !matches!(payload(vm, args[0]), Some(Native::Array(ArrayData::Obj(_)))) {
         return Err(npe(vm));
     }
-    alloc(vm, "Ljava/util/stream/Stream;", Native::ArrayStream(Some(args[0])))
+    alloc(
+        vm,
+        "Ljava/util/stream/Stream;",
+        Native::ArrayStream(Some(args[0])),
+    )
 }
 
 fn stream_any_match(vm: &mut Vm, args: &[JValue]) -> R {
@@ -15,7 +19,11 @@ fn stream_any_match(vm: &mut Vm, args: &[JValue]) -> R {
     }
     require_payload!(mut vm, args[0] => Native::ArrayStream(array));
     let Some(array) = array.take() else {
-        return Err(guest_exception(vm, "Ljava/lang/IllegalStateException;", "stream has already been consumed"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IllegalStateException;",
+            "stream has already been consumed",
+        ));
     };
     vm.retain_native_values(&[array]);
     require_payload!(vm, array => Native::Array(ArrayData::Obj(items)));
@@ -47,7 +55,10 @@ fn copy_array(
     require_payload!(vm, source => Native::Array(data));
     let src_len = data.len();
     let cid = vm.object_class(source).ok_or_else(|| npe(vm))?;
-    let Some(elem) = vm.str_of(vm.classes[cid as usize].descriptor).strip_prefix('[') else {
+    let Some(elem) = vm
+        .str_of(vm.classes[cid as usize].descriptor)
+        .strip_prefix('[')
+    else {
         return Err(npe(vm));
     };
     let elem = elem.to_owned();
@@ -87,10 +98,19 @@ fn arrays_fill_range<const OBJECT: bool>(vm: &mut Vm, args: &[JValue]) -> R {
     let to = int_of(vm, args[2]);
     let value = args[3];
     require_payload!(mut vm, args[0] => Native::Array(values));
-    if OBJECT && !matches!(values, ArrayData::Obj(_)) { return Err(npe(vm)); }
+    if OBJECT && !matches!(values, ArrayData::Obj(_)) {
+        return Err(npe(vm));
+    }
     let len = values.len();
     if from > to {
-        return Err(iae(vm, if OBJECT { "reversed array range" } else { "fromIndex > toIndex" }));
+        return Err(iae(
+            vm,
+            if OBJECT {
+                "reversed array range"
+            } else {
+                "fromIndex > toIndex"
+            },
+        ));
     }
     if from < 0 || to as usize > len {
         return Err(aioobe(vm, if from < 0 { from } else { to }, len as i32));
@@ -104,11 +124,18 @@ fn arrays_fill_range<const OBJECT: bool>(vm: &mut Vm, args: &[JValue]) -> R {
 fn byte_fill_only_mutates_the_requested_range() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let bytes = alloc_arr(&mut vm, "B", 4, || ArrayData::Byte(vec![5; 4])).unwrap();
-    let fill = |vm: &mut Vm, start, end| vm.invoke_static(
-        "Ljava/util/Arrays;", "fill", "([BIIB)V", vec![bytes, JValue::Int(start), JValue::Int(end), JValue::Int(-1)],
-    );
+    let fill = |vm: &mut Vm, start, end| {
+        vm.invoke_static(
+            "Ljava/util/Arrays;",
+            "fill",
+            "([BIIB)V",
+            vec![bytes, JValue::Int(start), JValue::Int(end), JValue::Int(-1)],
+        )
+    };
     fill(&mut vm, 1, 3).unwrap();
-    assert!(matches!(payload(&vm, bytes), Some(Native::Array(ArrayData::Byte(data))) if data == &[5, -1, -1, 5]));
+    assert!(
+        matches!(payload(&vm, bytes), Some(Native::Array(ArrayData::Byte(data))) if data == &[5, -1, -1, 5])
+    );
     assert!(fill(&mut vm, 3, 1).is_err());
     assert!(fill(&mut vm, 0, 5).is_err());
 }
@@ -206,7 +233,9 @@ pub(crate) fn arrays_fill(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) fn arrays_equals(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::Array(a));
     require_payload!(vm, args[1] => Native::Array(b));
-    if a.len() != b.len() { return Ok(JValue::Int(0)); }
+    if a.len() != b.len() {
+        return Ok(JValue::Int(0));
+    }
     let (av, bv) = (a.snapshot(), b.snapshot());
     for i in 0..av.len() {
         if !java_equals(vm, av[i], bv[i])? {

@@ -37,7 +37,11 @@ pub(crate) fn deque_peek<const LAST: bool, const STRICT: bool>(vm: &mut Vm, args
 
 pub(crate) fn deque_end<const LAST: bool, const STRICT: bool>(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(mut vm, args[0] => Native::ArrayDeque(items));
-    let item = if LAST { items.pop() } else { (!items.is_empty()).then(|| items.remove(0)) };
+    let item = if LAST {
+        items.pop()
+    } else {
+        (!items.is_empty()).then(|| items.remove(0))
+    };
     endpoint::<STRICT>(vm, item)
 }
 
@@ -45,13 +49,17 @@ fn deque_contains(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::ArrayDeque(items));
     let items = items.clone();
     vm.retain_native_values(&items);
-    Ok(JValue::Int(i32::from(find_equal(vm, items, args[1], false)?.is_some())))
+    Ok(JValue::Int(i32::from(
+        find_equal(vm, items, args[1], false)?.is_some(),
+    )))
 }
 
 fn deque_iterator<const REVERSE: bool>(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::ArrayDeque(items));
     let mut snapshot = items.clone();
-    if REVERSE { snapshot.reverse(); }
+    if REVERSE {
+        snapshot.reverse();
+    }
     let list = list_alloc(vm, snapshot)?;
     super::arraylist::list_iterator(vm, &[list])
 }

@@ -95,15 +95,21 @@ fn list_position(vm: &mut Vm, args: &[JValue], reverse: bool) -> Result<Option<u
 }
 
 pub(crate) fn list_contains(vm: &mut Vm, args: &[JValue]) -> R {
-    Ok(JValue::Int(i32::from(list_position(vm, args, false)?.is_some())))
+    Ok(JValue::Int(i32::from(
+        list_position(vm, args, false)?.is_some(),
+    )))
 }
 
 pub(crate) fn list_index_of(vm: &mut Vm, args: &[JValue]) -> R {
-    Ok(JValue::Int(list_position(vm, args, false)?.map_or(-1, |i| i as i32)))
+    Ok(JValue::Int(
+        list_position(vm, args, false)?.map_or(-1, |i| i as i32),
+    ))
 }
 
 pub(crate) fn list_last_index_of(vm: &mut Vm, args: &[JValue]) -> R {
-    Ok(JValue::Int(list_position(vm, args, true)?.map_or(-1, |i| i as i32)))
+    Ok(JValue::Int(
+        list_position(vm, args, true)?.map_or(-1, |i| i as i32),
+    ))
 }
 
 pub(crate) fn list_iterator(vm: &mut Vm, args: &[JValue]) -> R {
@@ -257,7 +263,11 @@ pub(super) fn list_hash(vm: &mut Vm, args: &[JValue]) -> R {
 
 // Evaluate guest code without holding a borrow into the VM. Do not remove
 // anything if a predicate throws. A boolean per element avoids copying the list.
-fn filter_collection(vm: &mut Vm, receiver: JValue, mut test: impl FnMut(&mut Vm, JValue) -> R) -> R {
+fn filter_collection(
+    vm: &mut Vm,
+    receiver: JValue,
+    mut test: impl FnMut(&mut Vm, JValue) -> R,
+) -> R {
     let len = match payload(vm, receiver) {
         Some(Native::List(values) | Native::Set(values)) => values.len(),
         _ => return Err(uoe(vm, "removeIf on a collection view")),
@@ -265,7 +275,9 @@ fn filter_collection(vm: &mut Vm, receiver: JValue, mut test: impl FnMut(&mut Vm
     let mut remove = Vec::with_capacity(len);
     for index in 0..len {
         let value = match payload(vm, receiver) {
-            Some(Native::List(values) | Native::Set(values)) if values.len() == len => values[index],
+            Some(Native::List(values) | Native::Set(values)) if values.len() == len => {
+                values[index]
+            }
             _ => return Err(concurrent_change(vm)),
         };
         remove.push(!test(vm, value)?.is_zero());
@@ -285,11 +297,17 @@ fn filter_collection(vm: &mut Vm, receiver: JValue, mut test: impl FnMut(&mut Vm
 }
 
 fn concurrent_change(vm: &mut Vm) -> NatErr {
-    guest_exception(vm, "Ljava/util/ConcurrentModificationException;", "collection changed during removeIf")
+    guest_exception(
+        vm,
+        "Ljava/util/ConcurrentModificationException;",
+        "collection changed during removeIf",
+    )
 }
 
 fn remove_if(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[1].is_null_ref() { return Err(npe(vm)); }
+    if args[1].is_null_ref() {
+        return Err(npe(vm));
+    }
     filter_collection(vm, args[0], |vm, value| {
         inv_virt(vm, args[1], "test", "(Ljava/lang/Object;)Z", &[value])
     })
@@ -300,17 +318,38 @@ fn remove_if_preserves_order_and_does_not_commit_a_throwing_predicate() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let a = vm.alloc_string("a");
     let b = vm.alloc_string("b");
-    let list = alloc(&mut vm, "Ljava/util/ArrayList;", Native::List(vec![a, b, a])).unwrap();
+    let list = alloc(
+        &mut vm,
+        "Ljava/util/ArrayList;",
+        Native::List(vec![a, b, a]),
+    )
+    .unwrap();
     assert!(filter_collection(&mut vm, list, |vm, v| {
-        if v == b { Err(npe(vm)) } else { Ok(JValue::Int(1)) }
-    }).is_err());
+        if v == b {
+            Err(npe(vm))
+        } else {
+            Ok(JValue::Int(1))
+        }
+    })
+    .is_err());
     assert!(matches!(payload(&vm, list), Some(Native::List(v)) if v == &[a,b,a]));
-    let changed = filter_collection(&mut vm, list, |_, v| Ok(JValue::Int((v == a).into()))).unwrap();
+    let changed =
+        filter_collection(&mut vm, list, |_, v| Ok(JValue::Int((v == a).into()))).unwrap();
     assert_eq!(changed, JValue::Int(1));
     assert!(matches!(payload(&vm, list), Some(Native::List(v)) if v == &[b]));
     let set = alloc(&mut vm, "Ljava/util/HashSet;", Native::Set(vec![a, b])).unwrap();
-    assert_eq!(filter_collection(&mut vm, set, |_, _| Ok(JValue::Int(0))).unwrap(), JValue::Int(0));
-    assert!(vm.invoke_virtual_args(set, "removeIf", "(Ljava/util/function/Predicate;)Z", vec![JValue::Null]).is_err());
+    assert_eq!(
+        filter_collection(&mut vm, set, |_, _| Ok(JValue::Int(0))).unwrap(),
+        JValue::Int(0)
+    );
+    assert!(vm
+        .invoke_virtual_args(
+            set,
+            "removeIf",
+            "(Ljava/util/function/Predicate;)Z",
+            vec![JValue::Null]
+        )
+        .is_err());
 }
 
 // Constructors differ in null handling. Only indexed lists expose the bulk
@@ -357,7 +396,7 @@ macro_rules! list_bulk {
         }
     };
 }
-pub(super) use {list_core, list_bulk};
+pub(super) use {list_bulk, list_core};
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     ["Ljava/util/AbstractCollection;"] instance "removeIf" "(Ljava/util/function/Predicate;)Z" => rooted_native!(remove_if);

@@ -15,26 +15,27 @@ macro_rules! collection_storage {
 
 mod arraydeque;
 pub(crate) use arraydeque::{
-    deque_init, deque_add, deque_add_first, deque_add_last, deque_end, deque_peek, DEQUE_SIZE, DEQUE_IS_EMPTY,
+    deque_add, deque_add_first, deque_add_last, deque_end, deque_init, deque_peek, DEQUE_IS_EMPTY,
+    DEQUE_SIZE,
 };
 mod arraylist;
-mod linkedlist;
 mod arrays;
 mod atomic;
 mod atomic_array;
 mod base64;
-mod queues;
 mod calendar;
 mod collections;
+mod linkedlist;
+mod queues;
 pub(crate) use collections::{reverse_list, sort_snapshot};
 mod completable_future;
 mod condition;
 mod count_down_latch;
 mod currency;
 mod date;
-mod hashmap;
-mod enumset;
 mod enummap;
+mod enumset;
+mod hashmap;
 mod hashset;
 mod inflater;
 mod iterator;
@@ -47,10 +48,10 @@ mod optional;
 mod random;
 mod reentrant_lock;
 mod regex;
-#[cfg(test)]
-pub(crate) use regex::pattern::compile_java_pattern;
 pub(crate) use regex::matcher::java_replacement;
 pub(crate) use regex::pattern::cached_java_pattern;
+#[cfg(test)]
+pub(crate) use regex::pattern::compile_java_pattern;
 mod resourcebundle;
 mod thread_pool;
 pub(crate) mod timer;
@@ -78,7 +79,9 @@ pub(super) fn format_elements(vm: &mut Vm, items: Vec<JValue>) -> R {
     vm.retain_native_values(&items);
     let mut text = String::from("[");
     for (index, item) in items.into_iter().enumerate() {
-        if index != 0 { text.push_str(", "); }
+        if index != 0 {
+            text.push_str(", ");
+        }
         text.push_str(&to_string_of(vm, item)?);
     }
     text.push(']');
@@ -98,8 +101,12 @@ pub(crate) fn add_via_guest(vm: &mut Vm, dst: JValue, items: Vec<JValue>) -> R {
 }
 
 pub(crate) fn append_elements(vm: &mut Vm, dst: JValue, items: Vec<JValue>) -> R {
-    if dst.is_null_ref() { return Err(npe(vm)); }
-    if items.is_empty() { return Ok(JValue::Int(0)); }
+    if dst.is_null_ref() {
+        return Err(npe(vm));
+    }
+    if items.is_empty() {
+        return Ok(JValue::Int(0));
+    }
     match payload_mut(vm, dst) {
         Some(Native::List(values)) => {
             values.extend(items);
@@ -112,8 +119,11 @@ pub(crate) fn append_elements(vm: &mut Vm, dst: JValue, items: Vec<JValue>) -> R
 
 fn stored_elements(vm: &Vm, v: JValue) -> Option<&[JValue]> {
     match payload(vm, v)? {
-        Native::List(items) | Native::Set(items) | Native::ArrayDeque(items)
-        | Native::PriorityQueue { items, .. } | Native::Array(ArrayData::Obj(items)) => Some(items),
+        Native::List(items)
+        | Native::Set(items)
+        | Native::ArrayDeque(items)
+        | Native::PriorityQueue { items, .. }
+        | Native::Array(ArrayData::Obj(items)) => Some(items),
         _ => None,
     }
 }
@@ -121,7 +131,9 @@ fn stored_elements(vm: &Vm, v: JValue) -> Option<&[JValue]> {
 /// Read native storage in place. Guest callbacks require a snapshot (coll_elems)
 /// because they can mutate the source or trigger collection during traversal.
 pub(crate) fn with_elements<T>(
-    vm: &mut Vm, source: JValue, read: impl FnOnce(&Vm, &[JValue]) -> T,
+    vm: &mut Vm,
+    source: JValue,
+    read: impl FnOnce(&Vm, &[JValue]) -> T,
 ) -> Result<T, NatErr> {
     if let Some(items) = stored_elements(vm, source) {
         return Ok(read(vm, items));
@@ -155,11 +167,7 @@ fn materialize_iterable(vm: &mut Vm, v: JValue) -> Result<Vec<JValue>, NatErr> {
             }
             Some(Native::CharRange(first, last)) => {
                 let (first, last) = (*first, *last);
-                (first..=last)
-                    .map(|c| {
-                        box_value(vm, c as u16)
-                    })
-                    .collect()
+                (first..=last).map(|c| box_value(vm, c as u16)).collect()
             }
             Some(Native::LongRange(first, last)) => {
                 Ok((*first..=*last).map(JValue::Long).collect())
@@ -238,7 +246,8 @@ pub(crate) fn iterator_elems(vm: &mut Vm, iterator: JValue) -> Result<Vec<JValue
 
 /// Run callbacks against a snapshot. Commit only after every callback succeeds.
 pub(crate) fn filter_snapshot(
-    vm: &mut Vm, mut items: Vec<JValue>,
+    vm: &mut Vm,
+    mut items: Vec<JValue>,
     mut keep: impl FnMut(&mut Vm, JValue) -> Result<bool, NatErr>,
 ) -> Result<(Vec<JValue>, bool), NatErr> {
     let len = items.len();
@@ -254,7 +263,11 @@ pub(crate) fn filter_snapshot(
 }
 
 /// Equality can dispatch guest code; the search key must remain the receiver.
-pub(crate) fn contains_key_value(vm: &mut Vm, items: &[JValue], key: JValue) -> Result<bool, NatErr> {
+pub(crate) fn contains_key_value(
+    vm: &mut Vm,
+    items: &[JValue],
+    key: JValue,
+) -> Result<bool, NatErr> {
     for &candidate in items {
         if java_equals(vm, key, candidate)? {
             return Ok(true);
@@ -271,7 +284,11 @@ pub(crate) fn find_equal(
     reverse: bool,
 ) -> Result<Option<usize>, NatErr> {
     let mut iter = items.as_ref().iter().copied().enumerate();
-    while let Some((index, item)) = if reverse { iter.next_back() } else { iter.next() } {
+    while let Some((index, item)) = if reverse {
+        iter.next_back()
+    } else {
+        iter.next()
+    } {
         if java_equals(vm, item, target)? {
             return Ok(Some(index));
         }
@@ -280,7 +297,9 @@ pub(crate) fn find_equal(
 }
 
 pub(crate) fn extend_unique(
-    vm: &mut Vm, dst: &mut Vec<JValue>, values: impl IntoIterator<Item = JValue>,
+    vm: &mut Vm,
+    dst: &mut Vec<JValue>,
+    values: impl IntoIterator<Item = JValue>,
 ) -> Result<(), NatErr> {
     for value in values {
         if find_equal(vm, &*dst, value, false)?.is_none() {
@@ -319,7 +338,12 @@ pub(crate) fn set_alloc(vm: &mut Vm, items: Vec<JValue>) -> Result<JValue, NatEr
 // superclass still resolves to the right concrete implementation.
 // ---------------------------------------------------------------------------
 
-pub(super) fn collection_dispatch(vm: &mut Vm, args: &[JValue], list: NativeFn, set: NativeFn) -> R {
+pub(super) fn collection_dispatch(
+    vm: &mut Vm,
+    args: &[JValue],
+    list: NativeFn,
+    set: NativeFn,
+) -> R {
     match payload(vm, args[0]) {
         Some(Native::Set(_)) => set(vm, args),
         _ => list(vm, args),

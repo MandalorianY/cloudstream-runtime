@@ -28,7 +28,11 @@ fn end<const LAST: bool, const REMOVE: bool, const STRICT: bool>(
     require_payload!(mut vm, args[0] => Native::List(values));
     if values.is_empty() {
         return if STRICT {
-            Err(guest_exception(vm, "Ljava/util/NoSuchElementException;", ""))
+            Err(guest_exception(
+                vm,
+                "Ljava/util/NoSuchElementException;",
+                "",
+            ))
         } else {
             Ok(JValue::Null)
         };
