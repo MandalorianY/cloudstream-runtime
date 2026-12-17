@@ -1,10 +1,16 @@
 name: Public extension compatibility
 on:
   workflow_dispatch:
+    inputs:
+      reset_baseline:
+        description: Explicitly replace a missing or obsolete compatibility baseline
+        type: boolean
+        default: false
   schedule:
-    - cron: '17 4 * * 1'
+    - cron: "17 4 * * 1"
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: public-compatibility-${{ github.ref }}
   cancel-in-progress: false
@@ -17,42 +23,81 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        catalog: [eclipsia, phisher]
+        catalog: [cs-karma, phisher98]
+    env:
+      CATALOG: ${{ matrix.catalog }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.14'
+          python-version: "3.14"
       - name: Build locked probe before downloading any packages
         run: |
           sudo apt-get update
           sudo apt-get install -y clang libclang-dev pkg-config
           cargo +stable build --locked -p cloudstream-runtime --bin runtime-probe
-      - name: Verify published sizes and SHA-256 digests
+      - name: Restore last successful main baseline
+        if: ${{ !inputs.reset_baseline }}
         env:
-          CATALOG: ${{ matrix.catalog }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          previous=$(gh run list --workflow public-compatibility.yml --branch main --status success \
+            --limit 2 --json databaseId --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)][0].databaseId // empty")
+          if [[ -n "$previous" ]]; then
+            [[ "$previous" =~ ^[0-9]+$ ]]
+            gh run download "$previous" --name "compatibility-$CATALOG" --dir "$RUNNER_TEMP/previous"
+            test -s "$RUNNER_TEMP/previous/report.json"
+            echo "Baseline: run $previous" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify published sizes and SHA-256 digests
         run: python Tools/Compatibility/public_ci.py "$RUNNER_TEMP/snapshot" --fetch "$CATALOG"
-      - name: Probe offline and report counts only
+      - name: Probe offline without access to the baseline or runner credentials
         shell: bash
         run: |
           set -euo pipefail
           # The scanner copies its executable into its temporary directory.
-          result=$(docker run --rm --network none --read-only --cap-drop ALL \
+          docker run --rm --network none --read-only --cap-drop ALL \
             --security-opt no-new-privileges --pids-limit 128 --memory 4g --cpus 2 \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g \
             -v "$RUNNER_TEMP/snapshot:/snapshot:ro" \
             -v "$PWD/Tools/Compatibility:/opt/runtime/Tools/Compatibility:ro" \
             -v "$PWD/target/debug/runtime-probe:/probe:ro" \
+            -v "$PWD/Resources/Cloudstream:/sdk:ro" -e CLOUDSTREAM_SDK_DIR=/sdk \
             python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e \
-            python -B /opt/runtime/Tools/Compatibility/public_ci.py /snapshot --probe /probe 2>/dev/null) \
+            python -B /opt/runtime/Tools/Compatibility/public_ci.py /snapshot --probe /probe \
+              > "$RUNNER_TEMP/observations.json" 2>/dev/null \
             || { echo "Offline scanner or container failed"; exit 1; }
-          [[ "$result" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]]
-          read -r packages providers ready errors <<< "$result"
-          {
-            echo "### ${{ matrix.catalog }} — offline compatibility"
-            echo "Packages: $packages · Registered providers: $providers · Ready for live tests: $ready · Probe errors: $errors"
-            echo "No live playback, network or browser access during probing."
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$errors" = 0
+      - name: Compare extension results and gate regressions
+        id: compare
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -f "$RUNNER_TEMP/previous/report.json" ]]; then
+            args+=(--baseline "$RUNNER_TEMP/previous/report.json")
+          fi
+          status=0
+          python Tools/Compatibility/public_report.py "$CATALOG" "$RUNNER_TEMP" "${args[@]}" || status=$?
+          report="$RUNNER_TEMP/public/report.md"
+          if [[ -f "$report" ]]; then
+            if (( $(wc -c < "$report") < 950000 )); then
+              cat "$report" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Full report in compatibility-$CATALOG artifact." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          exit "$status"
+      - name: Publish sanitized reports even on regressions
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compatibility-${{ matrix.catalog }}
+          path: |
+            ${{ runner.temp }}/public/report.json
+            ${{ runner.temp }}/public/report.md
+          retention-days: 90
+          if-no-files-found: error
+          overwrite: true
