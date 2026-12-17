@@ -1,14 +1,18 @@
 //! Submission borrows inputs. Only the channel completion crosses the call boundary.
 use super::{buffer, unavailable, RuntimeBuffer, MAX_HTTP_CALLBACK_BYTES};
 use dexvm::vm::scheduler::{Completion, Reply, Submission, Submit};
-use std::{ffi::c_void, ptr, sync::Arc};
+use std::{
+    ffi::c_void,
+    ptr,
+    sync::{Arc, Weak},
+};
 
 include!("http_request.rs");
 
 pub type Start =
     unsafe extern "C" fn(*const HttpRequest, *const RuntimeBuffer, *mut c_void, *mut c_void);
 enum Ticket {
-    Http(Completion),
+    Http(Completion, Weak<()>),
     Command(Completion),
     Media(Box<dyn FnOnce(Option<u16>) + Send>),
 }
@@ -159,6 +163,9 @@ pub(super) fn transport(start: Option<Start>, user: usize, services: u32) -> Sub
     transport_enabled(start, user, services)
 }
 fn transport_enabled(start: Start, user: usize, services: u32) -> Submit {
+    // Each invocation owns its submitter. Outstanding C tickets must not
+    // extend that lifetime or inherit a replacement invocation's owner.
+    let owner = Arc::new(());
     Arc::new(move |input, finish| match input {
         Submission::Http(request) => {
             if services & HTTP == 0 {
@@ -197,7 +204,7 @@ fn transport_enabled(start: Start, user: usize, services: u32) -> Submit {
                 follow_redirects: request.follow_redirects.unwrap_or(true).into(),
                 use_caches: request.use_caches.unwrap_or(true).into(),
             };
-            let ticket = Box::into_raw(Box::new(Ticket::Http(finish)));
+            let ticket = Box::into_raw(Box::new(Ticket::Http(finish, Arc::downgrade(&owner))));
             unsafe { start(&input, ptr::null(), ticket.cast(), user as *mut _) };
         }
         Submission::Command(command) => {
@@ -240,7 +247,12 @@ pub unsafe extern "C" fn er_runtime_complete_v1(
                 .and_then(|b| b.try_into().ok())
                 .map(u16::from_be_bytes));
         }
-        Ticket::Http(finish) => {
+        Ticket::Http(finish, owner) => {
+            if owner.strong_count() == 0 {
+                // Consume the C ticket and settle the Rust completion without
+                // reading either borrowed span after its transport has retired.
+                return finish(Reply::Http(unavailable()));
+            }
             let reply = buffer(bytes, len, crate::status::HTTP_METADATA_BYTES)
                 .ok()
                 .and_then(|fields| {
@@ -350,7 +362,8 @@ mod tests {
             use_caches: None,
         };
         let (send, receive) = mpsc::channel();
-        transport(Some(submit), ptr::addr_of_mut!(state) as usize, 63)(
+        let transport = transport(Some(submit), ptr::addr_of_mut!(state) as usize, 63);
+        transport(
             Submission::Http(&request),
             Box::new(move |reply| {
                 let _ = send.send(reply);
@@ -375,6 +388,62 @@ mod tests {
             panic!("wrong reply")
         };
         assert_eq!(reply.body.unwrap(), [0, 255, 0]);
+        drop(transport);
+    }
+
+    #[test]
+    fn retired_transport_settles_http_ticket_without_materializing_the_body() {
+        unsafe extern "C" fn remember(
+            _: *const HttpRequest,
+            _: *const RuntimeBuffer,
+            ticket: *mut c_void,
+            user: *mut c_void,
+        ) {
+            *user.cast::<*mut c_void>() = ticket;
+        }
+        let mut ticket = ptr::null_mut::<c_void>();
+        let submit = transport(Some(remember), ptr::addr_of_mut!(ticket) as usize, HTTP);
+        let (send, receive) = mpsc::channel();
+        let request = HttpData {
+            url: "https://fixture.invalid".into(),
+            method: "GET".into(),
+            headers: Vec::new(),
+            body: None,
+            connect_timeout_ms: None,
+            read_timeout_ms: None,
+            proxy: None,
+            follow_redirects: None,
+            use_caches: None,
+        };
+        submit(
+            Submission::Http(&request),
+            Box::new(move |reply| {
+                let _ = send.send(reply);
+            }),
+        );
+        assert!(!ticket.is_null());
+        drop(submit);
+        let metadata = [0, 200, 0, 0, 0, 0, 0, 0];
+        let body = b"valid late response";
+        unsafe {
+            er_runtime_complete_v1(
+                ticket,
+                metadata.as_ptr(),
+                metadata.len(),
+                body.as_ptr(),
+                body.len(),
+                1,
+            );
+        }
+        let Reply::Http(reply) = receive.recv().unwrap() else {
+            panic!("wrong reply")
+        };
+        assert_eq!(reply.code, 599);
+        assert!(reply.body.is_none());
+        assert!(matches!(
+            receive.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
     }
 
     #[test]

@@ -208,6 +208,9 @@ struct CloudstreamRuntimeExecution: RuntimeHelperExecuting {
 		guard archive.manifest == expected.manifest, archive.fingerprint == expected.fingerprint else {
 			throw RuntimeHelperReply.Failure.invalidManifest
 		}
+		// Rust shares the verified main DEX only when it matches the supplied SDK.
+		// A missing bundle still permits the original explicit-SDK inspection.
+		_ = CS3MappedSDK.shared
 		let descriptor = archive.descriptor
 		let output = request.package.withUnsafeBytes { package in
 			sdk.withUnsafeBytes { sdk in
