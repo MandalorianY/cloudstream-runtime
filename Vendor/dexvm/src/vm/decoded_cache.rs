@@ -14,7 +14,10 @@ pub(super) struct DecodedCache {
 impl DecodedCache {
     pub(super) fn trim(&mut self, maximum: usize) {
         while self.bytes > maximum {
-            let (key, size) = self.insertion_order.pop_front().expect("cache accounts for every entry");
+            let (key, size) = self
+                .insertion_order
+                .pop_front()
+                .expect("cache accounts for every entry");
             self.entries.remove(&key);
             self.bytes -= size;
         }

@@ -208,29 +208,59 @@ mod tests {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         let mut missing = Vec::new();
         for (contract, receiver) in [
-            ("kotlinx/coroutines/flow/MutableSharedFlow", "kotlinx/coroutines/flow/SharedFlowImpl"),
-            ("kotlinx/coroutines/flow/MutableSharedFlow", "kotlinx/coroutines/flow/StateFlowImpl"),
+            (
+                "kotlinx/coroutines/flow/MutableSharedFlow",
+                "kotlinx/coroutines/flow/SharedFlowImpl",
+            ),
+            (
+                "kotlinx/coroutines/flow/MutableSharedFlow",
+                "kotlinx/coroutines/flow/StateFlowImpl",
+            ),
             ("java/lang/Comparable", "java/lang/String"),
             ("java/lang/Comparable", "java/lang/Integer"),
             ("java/lang/Comparable", "java/lang/Long"),
-            ("java/util/Comparator", "java/lang/String$CaseInsensitiveComparator"),
+            (
+                "java/util/Comparator",
+                "java/lang/String$CaseInsensitiveComparator",
+            ),
             ("java/lang/Runnable", "dexvm/internal/ExecutorWorker"),
-            ("java/util/concurrent/Future", "dexvm/internal/ExecutorFuture"),
+            (
+                "java/util/concurrent/Future",
+                "dexvm/internal/ExecutorFuture",
+            ),
             ("java/lang/CharSequence", "java/lang/String"),
             ("java/lang/Appendable", "java/lang/StringBuilder"),
             ("java/lang/Iterable", "java/util/ArrayList"),
             ("java/util/Collection", "java/util/ArrayList"),
             ("java/util/List", "java/util/ArrayList"),
             ("java/util/List", "java/util/LinkedList"),
-            ("java/util/concurrent/ExecutorService", "java/util/concurrent/ThreadPoolExecutor"),
-            ("java/lang/reflect/TypeVariable", "libcore/reflect/TypeVariableImpl"),
-            ("java/lang/reflect/ParameterizedType", "libcore/reflect/ParameterizedTypeImpl"),
-            ("java/lang/reflect/GenericArrayType", "libcore/reflect/GenericArrayTypeImpl"),
-            ("java/lang/reflect/WildcardType", "libcore/reflect/WildcardTypeImpl"),
+            (
+                "java/util/concurrent/ExecutorService",
+                "java/util/concurrent/ThreadPoolExecutor",
+            ),
+            (
+                "java/lang/reflect/TypeVariable",
+                "libcore/reflect/TypeVariableImpl",
+            ),
+            (
+                "java/lang/reflect/ParameterizedType",
+                "libcore/reflect/ParameterizedTypeImpl",
+            ),
+            (
+                "java/lang/reflect/GenericArrayType",
+                "libcore/reflect/GenericArrayTypeImpl",
+            ),
+            (
+                "java/lang/reflect/WildcardType",
+                "libcore/reflect/WildcardTypeImpl",
+            ),
             ("java/util/Map", "java/util/HashMap"),
             ("java/util/Set", "java/util/HashSet"),
             ("java/util/Set", "java/util/LinkedHashSet"),
-            ("java/util/concurrent/ConcurrentMap", "java/util/concurrent/ConcurrentHashMap"),
+            (
+                "java/util/concurrent/ConcurrentMap",
+                "java/util/concurrent/ConcurrentHashMap",
+            ),
             ("java/util/ListIterator", "java/util/ListIterator"),
             ("kotlin/text/MatchResult", "kotlin/text/MatcherMatchResult"),
             (

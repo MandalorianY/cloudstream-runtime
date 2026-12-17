@@ -3,7 +3,9 @@
 //! to the dispatcher. Native call frames never share a mutable VM reference.
 use super::error::JvmError;
 use super::native::http::{HttpData, HttpResp};
-use super::native::kotlinx::coroutines::{context_job_or_null, invoke_job_completion, publish_job_completion};
+use super::native::kotlinx::coroutines::{
+    context_job_or_null, invoke_job_completion, publish_job_completion,
+};
 use super::object::Native;
 use super::value::JValue;
 use super::{NatErr, Vm};
@@ -12,9 +14,9 @@ pub use corosensei::{stack::DefaultStack, Coroutine, CoroutineResult, Yielder};
 use std::collections::{HashSet, VecDeque};
 use std::ptr::NonNull;
 use std::sync::Arc;
-use std::time::Instant;
 #[cfg(test)]
 use std::time::Duration;
+use std::time::Instant;
 
 enum Operation {
     Http(HttpData),
@@ -36,7 +38,11 @@ use native_transport::with_transport;
 /// An invocation-local stack-suspension hook. Drive the borrowed readiness
 /// future until completion or timeout, then resume on the same thread.
 /// Never retain the future or re-enter this VM while suspended.
-pub type Suspend = Arc<dyn Fn(std::pin::Pin<&mut dyn std::future::Future<Output=()>>, Option<std::time::Duration>) + Send + Sync>;
+pub type Suspend = Arc<
+    dyn Fn(std::pin::Pin<&mut dyn std::future::Future<Output = ()>>, Option<std::time::Duration>)
+        + Send
+        + Sync,
+>;
 
 /// Borrowed only for submission; a completion may outlive the invocation.
 pub enum Submission<'a> {
@@ -165,14 +171,18 @@ fn suspend(vm: &mut Vm, event: Event) -> Result<Option<Reply>, NatErr> {
     if resume.stopping {
         return Err(failure("guest task cancelled"));
     }
-    if !quantum { vm.check_coroutine_deadlines()?; }
+    if !quantum {
+        vm.check_coroutine_deadlines()?;
+    }
     Ok(resume.response)
 }
 // A checkpoint occurs every 1024 instructions. Return to the host without
 // scheduling another guest: the current interpreter still owns native roots.
 pub(super) fn checkpoint(vm: &mut Vm) -> Result<(), JvmError> {
     vm.execution.checkpoints += 1;
-    if vm.execution.checkpoints < 64 { return Ok(()) }
+    if vm.execution.checkpoints < 64 {
+        return Ok(());
+    }
     vm.execution.checkpoints = 0;
     if active(vm) {
         if let Err(failure) = suspend(vm, Event::Quantum) {
@@ -254,9 +264,12 @@ pub(crate) fn wait(vm: &mut Vm) -> Result<(), NatErr> {
     suspend(vm, Event::Wait(None)).map(|_| ())
 }
 pub(crate) fn wait_on(vm: &mut Vm, id: u32) -> Result<(), NatErr> {
-    let event = vm.execution.coroutine_deadline.map_or(Event::Wait(Some(id)), |deadline| {
-        Event::WaitUntil(id, deadline)
-    });
+    let event = vm
+        .execution
+        .coroutine_deadline
+        .map_or(Event::Wait(Some(id)), |deadline| {
+            Event::WaitUntil(id, deadline)
+        });
     suspend(vm, event).map(|_| ())
 }
 pub(crate) fn join_scope(vm: &mut Vm, id: u32) -> Result<(), NatErr> {
@@ -304,16 +317,22 @@ impl Job {
         self.stack.is_some()
     }
     fn resume(&mut self, resume: Resume) -> CoroutineResult<Suspended, (Box<Vm>, ResultValue)> {
-        let stack = self.stack.get_or_insert_with(|| {
-            self.make_stack.take().expect("each task starts once")()
-        });
+        let stack = self
+            .stack
+            .get_or_insert_with(|| self.make_stack.take().expect("each task starts once")());
         let mut input = resume;
         loop {
             let stopping = input.stopping;
             match stack.resume(input) {
                 CoroutineResult::Yield(s) if matches!(s.event, Event::Quantum) => {
-                    if !stopping { yield_quantum(&s.vm); }
-                    input = Resume { vm: s.vm, response: None, stopping };
+                    if !stopping {
+                        yield_quantum(&s.vm);
+                    }
+                    input = Resume {
+                        vm: s.vm,
+                        response: None,
+                        stopping,
+                    };
                 }
                 other => return other,
             }
@@ -329,18 +348,20 @@ fn job(
     deadline: Option<Instant>,
     body: impl FnOnce(&mut Vm) -> ResultValue + 'static,
 ) -> Job {
-    let make_stack = move || Coroutine::new(move |pause, resume: Resume| {
-        let mut vm = resume.vm;
-        vm.fiber = Some(FiberHandle(NonNull::from(pause)));
-        vm.execution.coroutine_context = context;
-        vm.execution.coroutine_deadline = deadline;
-        let result = body(&mut vm);
-        vm.gc_stack.permit = None;
-        vm.fiber = None;
-        vm.execution.coroutine_context = None;
-        vm.execution.coroutine_deadline = None;
-        (vm, result)
-    });
+    let make_stack = move || {
+        Coroutine::new(move |pause, resume: Resume| {
+            let mut vm = resume.vm;
+            vm.fiber = Some(FiberHandle(NonNull::from(pause)));
+            vm.execution.coroutine_context = context;
+            vm.execution.coroutine_deadline = deadline;
+            let result = body(&mut vm);
+            vm.gc_stack.permit = None;
+            vm.fiber = None;
+            vm.execution.coroutine_context = None;
+            vm.execution.coroutine_deadline = None;
+            (vm, result)
+        })
+    };
     Job {
         stack: None,
         make_stack: Some(Box::new(make_stack)),
@@ -369,15 +390,19 @@ struct Jobs {
 }
 impl Jobs {
     fn children(&self, owner: u32) -> Vec<u32> {
-        self.iter().filter(|child| child.owner == Some(owner)).filter_map(|child| child.deferred).collect()
+        self.iter()
+            .filter(|child| child.owner == Some(owner))
+            .filter_map(|child| child.deferred)
+            .collect()
     }
 
     fn wake_joined_scopes(&mut self) {
         let mut index = 0;
         while index < self.waiting.len() {
-            if self.waiting[index].joining_scope.is_some_and(|scope| {
-                !self.iter().any(|child| child.owner == Some(scope))
-            }) {
+            if self.waiting[index]
+                .joining_scope
+                .is_some_and(|scope| !self.iter().any(|child| child.owner == Some(scope)))
+            {
                 let mut task = self.waiting.swap_remove(index);
                 task.joining_scope = None;
                 self.ready.push_back((task, None));
@@ -388,18 +413,25 @@ impl Jobs {
     }
 
     fn fail_scope(&mut self, vm: &mut Vm, owner: u32, error: JValue) -> Result<(), JvmError> {
-        let Some(scope) = vm.arena.get(owner) else { return Ok(()) };
+        let Some(scope) = vm.arena.get(owner) else {
+            return Ok(());
+        };
         if vm.class_desc_str(scope.class) != "kotlinx.coroutines.CompletableJob"
             || !matches!(&scope.native, Some(Native::Deferred { error, completed: false, .. }) if error.is_null_ref())
         {
             return Ok(());
         }
-        let Some(error_class) = vm.object_class(error) else { return Ok(()) };
-        let cancellation = vm.ensure_class_by_desc("Ljava/util/concurrent/CancellationException;")?;
+        let Some(error_class) = vm.object_class(error) else {
+            return Ok(());
+        };
+        let cancellation =
+            vm.ensure_class_by_desc("Ljava/util/concurrent/CancellationException;")?;
         if vm.is_assignable(error_class, cancellation)? {
             return Ok(());
         }
-        if let Some(Native::Deferred { error: failure, .. }) = &mut vm.arena.objects[owner as usize].native {
+        if let Some(Native::Deferred { error: failure, .. }) =
+            &mut vm.arena.objects[owner as usize].native
+        {
             *failure = error;
         }
         for child in self.children(owner) {
@@ -410,7 +442,10 @@ impl Jobs {
     }
 
     fn cancel(&mut self, vm: &mut Vm, id: u32, cause: JValue) {
-        for job in self.ready.iter_mut().map(|(job, _)| job)
+        for job in self
+            .ready
+            .iter_mut()
+            .map(|(job, _)| job)
             .chain(&mut self.cold)
             .chain(&mut self.entries)
             .chain(&mut self.waiting)
@@ -476,8 +511,15 @@ impl Jobs {
         if self.cold.is_empty() || self.waiting.is_empty() {
             return None;
         }
-        let awaited: HashSet<_> = self.waiting.iter().filter_map(|task| task.waiting_on).collect();
-        let index = self.cold.iter().position(|task| task.deferred.is_some_and(|id| awaited.contains(&id)))?;
+        let awaited: HashSet<_> = self
+            .waiting
+            .iter()
+            .filter_map(|task| task.waiting_on)
+            .collect();
+        let index = self
+            .cold
+            .iter()
+            .position(|task| task.deferred.is_some_and(|id| awaited.contains(&id)))?;
         self.cold.remove(index)
     }
     fn iter(&self) -> impl Iterator<Item = &Job> {
@@ -492,10 +534,22 @@ impl Jobs {
             .chain(self.in_flight.values())
     }
 
-    fn publish_roots(&self, vm: &mut Vm, host_floor: usize, running: Option<&Job>, result: Option<JValue>) {
-        vm.parked_generation = self.iter().map(|job| job.protected).max().unwrap_or(0).max(host_floor);
+    fn publish_roots(
+        &self,
+        vm: &mut Vm,
+        host_floor: usize,
+        running: Option<&Job>,
+        result: Option<JValue>,
+    ) {
+        vm.parked_generation = self
+            .iter()
+            .map(|job| job.protected)
+            .max()
+            .unwrap_or(0)
+            .max(host_floor);
         let word_bits = u64::BITS as usize;
-        vm.job_roots.resize(vm.arena.objects.len().div_ceil(word_bits), 0);
+        vm.job_roots
+            .resize(vm.arena.objects.len().div_ceil(word_bits), 0);
         vm.job_roots.fill(0);
         let mut mark = |id: u32| {
             let slot = id as usize;
@@ -504,8 +558,16 @@ impl Jobs {
             }
         };
         for job in self.iter().chain(running) {
-            job.saved_roots.iter().chain(&job.captures).chain(&job.ancestors).copied()
-                .chain(job.waiting_on).chain(job.joining_scope).chain(job.deferred).chain(job.owner).for_each(&mut mark);
+            job.saved_roots
+                .iter()
+                .chain(&job.captures)
+                .chain(&job.ancestors)
+                .copied()
+                .chain(job.waiting_on)
+                .chain(job.joining_scope)
+                .chain(job.deferred)
+                .chain(job.owner)
+                .for_each(&mut mark);
         }
         if let Some(JValue::Obj(id)) = result {
             mark(id);
@@ -532,7 +594,9 @@ impl Jobs {
                 && completed.is_some_and(|id| {
                     self.waiting[i].deferred == Some(id) || self.waiting[i].ancestors.contains(&id)
                 });
-            if cancelled || (self.waiting[i].joining_scope.is_none() && (key.is_none() || key == completed)) {
+            if cancelled
+                || (self.waiting[i].joining_scope.is_none() && (key.is_none() || key == completed))
+            {
                 let mut task = self.waiting.swap_remove(i);
                 task.waiting_on = None;
                 task.joining_scope = None;
@@ -638,14 +702,21 @@ fn run_jobs(
     let result = with_transport(suspend, |dispatch| {
         let outcome = (|| loop {
             // Timer callbacks are operation-scoped cooperative jobs, not host threads.
-            if !registration && root_result.is_none()
+            if !registration
+                && root_result.is_none()
                 && state.as_ref().is_some_and(|vm| !vm.alarms.is_empty())
                 && jobs.running_count() < RUNNING_TASK_LIMIT
             {
-                if let Some(alarm) = super::native::timer::ready(state.as_mut().expect("dispatcher owns VM")) {
-                    let mut child = job(None, None, None, move |vm| super::native::timer::fire(vm, alarm));
+                if let Some(alarm) =
+                    super::native::timer::ready(state.as_mut().expect("dispatcher owns VM"))
+                {
+                    let mut child = job(None, None, None, move |vm| {
+                        super::native::timer::fire(vm, alarm)
+                    });
                     child.is_java_thread = true;
-                    child.captures.extend([alarm.timer.as_obj(), alarm.task.as_obj()]);
+                    child
+                        .captures
+                        .extend([alarm.timer.as_obj(), alarm.task.as_obj()]);
                     jobs.ready.push_back((child, None));
                 }
             }
@@ -654,7 +725,10 @@ fn run_jobs(
             // Reserve room for a response before increasing overlap. While
             // pressure is high, let active jobs advance and release their
             // state while keeping independent request progress possible.
-            let constrained = current.execution.check_allocation(RESPONSE_HEADROOM).is_err();
+            let constrained = current
+                .execution
+                .check_allocation(RESPONSE_HEADROOM)
+                .is_err();
             let available_requests = if constrained {
                 CONSTRAINED_HTTP_CONCURRENCY
             } else {
@@ -667,9 +741,10 @@ fn run_jobs(
             }
             // Defer detached initializer I/O until load actually suspends. Otherwise
             // cancelling it at registration exit can close the next operation's broker.
-            let load_ready = registration && jobs.ready.iter().any(|(job, _)| {
-                job.deferred.is_none() && !job.is_java_thread && !job.is_completion_handler
-            });
+            let load_ready = registration
+                && jobs.ready.iter().any(|(job, _)| {
+                    job.deferred.is_none() && !job.is_java_thread && !job.is_completion_handler
+                });
             while !load_ready && jobs.in_flight.len() < available_requests {
                 let Some((task, request)) = jobs.pending_requests.pop_front() else {
                     break;
@@ -692,14 +767,19 @@ fn run_jobs(
             }
             jobs.wake_joined_scopes();
             let idle_transport = jobs.in_flight.is_empty() && jobs.pending_requests.is_empty();
-            if jobs.ready.is_empty() && jobs.in_flight.len() + jobs.pending_requests.len() < available_requests {
+            if jobs.ready.is_empty()
+                && jobs.in_flight.len() + jobs.pending_requests.len() < available_requests
+            {
                 let running = jobs.running_count();
                 let next = if running < RUNNING_TASK_LIMIT {
-                    jobs.take_awaited_job().or_else(|| jobs.cold.pop_front()).or_else(|| jobs.entries.pop_front())
+                    jobs.take_awaited_job()
+                        .or_else(|| jobs.cold.pop_front())
+                        .or_else(|| jobs.entries.pop_front())
                 } else if current.execution.check_allocation(STACK_HEADROOM).is_ok() {
                     // Awaited children can release wave after wave of parked parents.
                     // If the broker has no work, allow a queued producer to wake them too.
-                    jobs.take_awaited_job().or_else(|| idle_transport.then(|| jobs.cold.pop_front()).flatten())
+                    jobs.take_awaited_job()
+                        .or_else(|| idle_transport.then(|| jobs.cold.pop_front()).flatten())
                 } else {
                     None
                 };
@@ -718,22 +798,38 @@ fn run_jobs(
                     // Once all entry points have returned, passive hot-flow
                     // observers cannot receive further emissions on this VM.
                     // Unwind them through the ordinary cancellation path below.
-                    if root_result.is_some() && jobs.iter().all(|job| {
-                        job.is_java_thread || (job.deferred.is_some() && job.waiting_on
-                            .and_then(|id| current.arena.get(id))
-                            .is_some_and(|o| matches!(o.native, Some(Native::SharedFlow(_)))))
-                    }) {
+                    if root_result.is_some()
+                        && jobs.iter().all(|job| {
+                            job.is_java_thread
+                                || (job.deferred.is_some()
+                                    && job
+                                        .waiting_on
+                                        .and_then(|id| current.arena.get(id))
+                                        .is_some_and(|o| {
+                                            matches!(o.native, Some(Native::SharedFlow(_)))
+                                        }))
+                        })
+                    {
                         return root_result.take().expect("root has returned");
                     }
                     return Err(JvmError::Fatal(format!(
                         "guest coroutines cannot make progress ({} waiting, {} queued)",
-                        jobs.waiting.len(), jobs.queued_count(),
+                        jobs.waiting.len(),
+                        jobs.queued_count(),
                     )));
                 }
                 if constrained && (!was_constrained || completed_task || delivered_http_bytes > 0) {
                     // This VM may sit on its caches throughout slow HTTP while a sibling needs the pages.
                     let owned = state.as_mut().expect("dispatcher owns VM");
-                    jobs.publish_roots(owned, host_floor, None, root_result.as_ref().and_then(|result| result.as_ref().ok()).copied());
+                    jobs.publish_roots(
+                        owned,
+                        host_floor,
+                        None,
+                        root_result
+                            .as_ref()
+                            .and_then(|result| result.as_ref().ok())
+                            .copied(),
+                    );
                     owned.decoded_cache.trim(192 * 1024);
                     #[cfg(feature = "jsoup")]
                     owned.document_cache.evict();
@@ -744,19 +840,41 @@ fn run_jobs(
                 }
                 let vm = state.as_ref().expect("dispatcher owns VM");
                 let now = Instant::now();
-                let deadline = jobs.sleeping.iter().map(|(at, _)| *at).chain(vm.execution.deadline)
-                    .min().map(|at| at.saturating_duration_since(now));
-                let alarm = if !registration && root_result.is_none() && jobs.running_count() < RUNNING_TASK_LIMIT {
+                let deadline = jobs
+                    .sleeping
+                    .iter()
+                    .map(|(at, _)| *at)
+                    .chain(vm.execution.deadline)
+                    .min()
+                    .map(|at| at.saturating_duration_since(now));
+                let alarm = if !registration
+                    && root_result.is_none()
+                    && jobs.running_count() < RUNNING_TASK_LIMIT
+                {
                     super::native::timer::next_delay(vm)
-                } else { None };
+                } else {
+                    None
+                };
                 // Completion (including transport cancellation) wakes recv immediately.
                 // A poll-only host can cancel an idle guest without sending a reply.
-                let poll = vm.execution.cancelled.as_ref().map(|_| std::time::Duration::from_millis(50));
+                let poll = vm
+                    .execution
+                    .cancelled
+                    .as_ref()
+                    .map(|_| std::time::Duration::from_millis(50));
                 dispatch.wait(deadline.into_iter().chain(alarm).chain(poll).min());
                 continue;
             };
             let owned = state.as_mut().expect("dispatcher owns VM");
-            jobs.publish_roots(owned, host_floor, Some(&task), root_result.as_ref().and_then(|result| result.as_ref().ok()).copied());
+            jobs.publish_roots(
+                owned,
+                host_floor,
+                Some(&task),
+                root_result
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok())
+                    .copied(),
+            );
             if !task.started() {
                 // Guest jobs expose captures. Host entries also retain the
                 // handles that existed when this batch began.
@@ -775,16 +893,21 @@ fn run_jobs(
             let memory_pressure = owned.execution.check_allocation(0).is_err();
             let entered_pressure = constrained && !was_constrained;
             was_constrained = constrained;
-            if completed_task || memory_pressure || entered_pressure
-                || delivered_http_bytes.saturating_add(incoming_bytes) >= response_collection_interval
+            if completed_task
+                || memory_pressure
+                || entered_pressure
+                || delivered_http_bytes.saturating_add(incoming_bytes)
+                    >= response_collection_interval
             {
                 if constrained {
                     // Executing frames own their decoded instructions independently.
                     owned.decoded_cache.trim(192 * 1024);
                 }
                 #[cfg(feature = "jsoup")]
-                if memory_pressure || entered_pressure
-                    || (incoming_bytes >= response_collection_interval && owned.execution.memory_pressure.is_some())
+                if memory_pressure
+                    || entered_pressure
+                    || (incoming_bytes >= response_collection_interval
+                        && owned.execution.memory_pressure.is_some())
                 {
                     owned.document_cache.evict();
                 }
@@ -847,7 +970,9 @@ fn run_jobs(
                     } else if task.is_java_thread {
                         if let Err(error) = &result {
                             match error {
-                                JvmError::Uncaught(_) => record_child_failure(state.as_mut().unwrap(), error),
+                                JvmError::Uncaught(_) => {
+                                    record_child_failure(state.as_mut().unwrap(), error)
+                                }
                                 _ if !stopping => return result,
                                 _ => {}
                             }
@@ -922,9 +1047,11 @@ fn run_jobs(
                                 return Err(JvmError::Fatal("guest task limit".into()));
                             }
                             let mut child = job(None, None, None, move |vm| {
-                                super::native::run_started_thread(vm, thread).map_err(|error| match error {
-                                    NatErr::Throw(id) => JvmError::Uncaught(id),
-                                    NatErr::Fatal(error) => error,
+                                super::native::run_started_thread(vm, thread).map_err(|error| {
+                                    match error {
+                                        NatErr::Throw(id) => JvmError::Uncaught(id),
+                                        NatErr::Fatal(error) => error,
+                                    }
                                 })
                             });
                             child.is_java_thread = true;
@@ -977,8 +1104,10 @@ fn run_jobs(
                             // Registration ends when load returns. Give each direct initializer
                             // a turn before the parent resumes, but never drain detached
                             // jobs or wait for their HTTP, timers or descendants.
-                            if registration && task.deferred.is_none()
-                                && !task.is_java_thread && !task.is_completion_handler
+                            if registration
+                                && task.deferred.is_none()
+                                && !task.is_java_thread
+                                && !task.is_completion_handler
                                 && jobs.running_count() + 2 <= RUNNING_TASK_LIMIT
                             {
                                 jobs.ready.push_back((child, None));
@@ -1038,7 +1167,11 @@ pub(crate) fn cancellation_cause(vm: &mut Vm) -> JValue {
 }
 
 fn record_child_failure(vm: &mut Vm, error: &JvmError) {
-    if vm.child_failures.as_ref().is_none_or(|failures| failures.len() >= 16) {
+    if vm
+        .child_failures
+        .as_ref()
+        .is_none_or(|failures| failures.len() >= 16)
+    {
         return;
     }
     let detail = match error {
@@ -1077,10 +1210,18 @@ mod tests {
             assert_eq!(delay, Some(Duration::ZERO));
             seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }));
-        let value = run(&mut vm, Arc::new(|_| panic!()), || {}, |vm| {
-            for _ in 0..129 { checkpoint(vm)?; }
-            Ok(JValue::Int(7))
-        }).unwrap();
+        let value = run(
+            &mut vm,
+            Arc::new(|_| panic!()),
+            || {},
+            |vm| {
+                for _ in 0..129 {
+                    checkpoint(vm)?;
+                }
+                Ok(JValue::Int(7))
+            },
+        )
+        .unwrap();
         assert!(matches!(value, JValue::Int(7)));
         assert_eq!(count.load(std::sync::atomic::Ordering::Relaxed), 2);
     }
@@ -1088,16 +1229,26 @@ mod tests {
     #[test]
     fn parked_job_join_is_resumed_at_its_coroutine_deadline() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        let result = run(&mut vm, Arc::new(|_| panic!("unexpected request")), || {}, |vm| {
-            let awaited = vm.alloc_string("unfinished job").as_obj();
-            vm.execution.coroutine_deadline = Some(Instant::now() + std::time::Duration::from_millis(20));
-            let Err(NatErr::Throw(timeout)) = wait_on(vm, awaited) else {
-                panic!("a parked timed join must wake with a guest timeout");
-            };
-            let class = vm.object_class(JValue::Obj(timeout)).unwrap();
-            assert_eq!(vm.class_desc_str(class), "kotlinx.coroutines.TimeoutCancellationException");
-            Ok(JValue::Null)
-        }).unwrap();
+        let result = run(
+            &mut vm,
+            Arc::new(|_| panic!("unexpected request")),
+            || {},
+            |vm| {
+                let awaited = vm.alloc_string("unfinished job").as_obj();
+                vm.execution.coroutine_deadline =
+                    Some(Instant::now() + std::time::Duration::from_millis(20));
+                let Err(NatErr::Throw(timeout)) = wait_on(vm, awaited) else {
+                    panic!("a parked timed join must wake with a guest timeout");
+                };
+                let class = vm.object_class(JValue::Obj(timeout)).unwrap();
+                assert_eq!(
+                    vm.class_desc_str(class),
+                    "kotlinx.coroutines.TimeoutCancellationException"
+                );
+                Ok(JValue::Null)
+            },
+        )
+        .unwrap();
         assert_eq!(result, JValue::Null);
     }
 
@@ -1108,7 +1259,9 @@ mod tests {
         let pending = std::sync::Mutex::new(Vec::new());
         vm.submit = Some(Arc::new(move |input, finish| {
             assert_eq!(std::thread::current().id(), caller);
-            let Submission::Http(http) = input else { panic!("unexpected command") };
+            let Submission::Http(http) = input else {
+                panic!("unexpected command")
+            };
             let mut queue = pending.lock().unwrap();
             queue.push((http.url.clone(), finish));
             if queue.len() == 2 {
@@ -1117,20 +1270,37 @@ mod tests {
                 }
             }
         }));
-        let entries = (0..2).map(|id| EntryPoint {
-            roots: vec![],
-            body: Box::new(move |vm| {
-                let url = format!("https://fixture.invalid/{id}");
-                let reply = http(vm, HttpData {
-                    url: url.clone(), method: "GET".into(), headers: vec![], body: None,
-                    connect_timeout_ms: None, read_timeout_ms: None, proxy: None,
-                    follow_redirects: None, use_caches: None,
-                })?;
-                assert_eq!(reply.body.as_deref(), Some(url.as_bytes()));
-                Ok(JValue::Null)
-            }),
-        }).collect();
-        run_all(&mut vm, Arc::new(|_| panic!("synchronous fallback")), || {}, entries).unwrap();
+        let entries = (0..2)
+            .map(|id| EntryPoint {
+                roots: vec![],
+                body: Box::new(move |vm| {
+                    let url = format!("https://fixture.invalid/{id}");
+                    let reply = http(
+                        vm,
+                        HttpData {
+                            url: url.clone(),
+                            method: "GET".into(),
+                            headers: vec![],
+                            body: None,
+                            connect_timeout_ms: None,
+                            read_timeout_ms: None,
+                            proxy: None,
+                            follow_redirects: None,
+                            use_caches: None,
+                        },
+                    )?;
+                    assert_eq!(reply.body.as_deref(), Some(url.as_bytes()));
+                    Ok(JValue::Null)
+                }),
+            })
+            .collect();
+        run_all(
+            &mut vm,
+            Arc::new(|_| panic!("synchronous fallback")),
+            || {},
+            entries,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1138,17 +1308,25 @@ mod tests {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         let count = RUNNING_TASK_LIMIT + 32;
         let completed = std::rc::Rc::new(std::cell::Cell::new(0));
-        let entries = (0..count).map(|_| {
-            let completed = completed.clone();
-            EntryPoint {
-                roots: vec![],
-                body: Box::new(move |_| {
-                    completed.set(completed.get() + 1);
-                    Ok(JValue::Null)
-                }),
-            }
-        }).collect();
-        run_all(&mut vm, Arc::new(|_| panic!("unexpected request")), || {}, entries).unwrap();
+        let entries = (0..count)
+            .map(|_| {
+                let completed = completed.clone();
+                EntryPoint {
+                    roots: vec![],
+                    body: Box::new(move |_| {
+                        completed.set(completed.get() + 1);
+                        Ok(JValue::Null)
+                    }),
+                }
+            })
+            .collect();
+        run_all(
+            &mut vm,
+            Arc::new(|_| panic!("unexpected request")),
+            || {},
+            entries,
+        )
+        .unwrap();
         assert_eq!(completed.get(), count);
     }
 
@@ -1292,8 +1470,11 @@ mod tests {
             EntryPoint {
                 roots: vec![],
                 body: Box::new(move |vm| {
-                    vm.arena
-                        .alloc(class, vec![], Some(Native::ByteArrayInputStream { bytes, pos: 0 }));
+                    vm.arena.alloc(
+                        class,
+                        vec![],
+                        Some(Native::ByteArrayInputStream { bytes, pos: 0 }),
+                    );
                     allocated.set(true);
                     Ok(JValue::Null)
                 }),
@@ -1306,7 +1487,13 @@ mod tests {
                 }),
             },
         ];
-        run_all(&mut vm, Arc::new(|_| panic!("no HTTP expected")), || {}, entries).unwrap();
+        run_all(
+            &mut vm,
+            Arc::new(|_| panic!("no HTTP expected")),
+            || {},
+            entries,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1315,7 +1502,9 @@ mod tests {
         use std::{cell::Cell, rc::Rc};
 
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        let class = vm.ensure_class_by_desc("Landroid/webkit/CookieManager;").unwrap();
+        let class = vm
+            .ensure_class_by_desc("Landroid/webkit/CookieManager;")
+            .unwrap();
         let manager = vm.alloc_instance(class).unwrap();
         let garbage = Rc::new(Cell::new(None));
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
@@ -1324,7 +1513,9 @@ mod tests {
         vm.shared_browser = Some(Arc::new(move |_| {
             let (lock, signal) = &*browser_gate;
             let (released, _) = signal
-                .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(3), |ready| !*ready)
+                .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(3), |ready| {
+                    !*ready
+                })
                 .unwrap();
             if !*released {
                 return Err("browser did not overlap another guest job".into());
@@ -1336,17 +1527,24 @@ mod tests {
             EntryPoint {
                 roots: vec![manager],
                 body: Box::new(move |vm| {
-                    garbage.set(Some(vm.alloc_owned_string("temporary".repeat(1024)).as_obj()));
+                    garbage.set(Some(
+                        vm.alloc_owned_string("temporary".repeat(1024)).as_obj(),
+                    ));
                     let url = vm.alloc_string("https://fixture.invalid");
                     let result = vm.invoke_virtual_args(
-                        JValue::Obj(manager), "getCookie",
-                        "(Ljava/lang/String;)Ljava/lang/String;", vec![url],
+                        JValue::Obj(manager),
+                        "getCookie",
+                        "(Ljava/lang/String;)Ljava/lang/String;",
+                        vec![url],
                     )?;
                     assert_eq!(vm.str_of_jvalue(result).as_deref(), Some("fixture"));
                     Ok(JValue::Null)
                 }),
             },
-            EntryPoint { roots: vec![], body: Box::new(|_| Ok(JValue::Null)) },
+            EntryPoint {
+                roots: vec![],
+                body: Box::new(|_| Ok(JValue::Null)),
+            },
             EntryPoint {
                 roots: vec![],
                 body: Box::new(move |vm| {
@@ -1358,7 +1556,13 @@ mod tests {
                 }),
             },
         ];
-        run_all(&mut vm, Arc::new(|_| panic!("no HTTP expected")), || {}, entries).unwrap();
+        run_all(
+            &mut vm,
+            Arc::new(|_| panic!("no HTTP expected")),
+            || {},
+            entries,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1462,11 +1666,9 @@ mod tests {
         let job_class = vm
             .ensure_class_by_desc("Lkotlinx/coroutines/Deferred;")
             .unwrap();
-        let job = vm.arena.alloc(
-            job_class,
-            vec![],
-            Some(Native::pending_job(None)),
-        );
+        let job = vm
+            .arena
+            .alloc(job_class, vec![], Some(Native::pending_job(None)));
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
         let browser_gate = gate.clone();
         vm.browser = Some(std::rc::Rc::new(|_| {
@@ -1510,7 +1712,10 @@ mod tests {
 
     #[test]
     fn constrained_jobs_keep_two_requests_in_flight() {
-        assert_parallel_guest_requests(CONSTRAINED_HTTP_CONCURRENCY, Some(|size| size == RESPONSE_HEADROOM));
+        assert_parallel_guest_requests(
+            CONSTRAINED_HTTP_CONCURRENCY,
+            Some(|size| size == RESPONSE_HEADROOM),
+        );
     }
 
     #[test]
@@ -1523,9 +1728,14 @@ mod tests {
             sig: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
             instance: true,
             f: |_, args| Ok(args[0]),
-        }).unwrap();
-        let result = run(&mut vm, Arc::new(|_| panic!("unexpected HTTP request")), || {}, |vm| {
-          vm.with_native_roots(&[], |vm, _| {
+        })
+        .unwrap();
+        let result = run(
+            &mut vm,
+            Arc::new(|_| panic!("unexpected HTTP request")),
+            || {},
+            |vm| {
+                vm.with_native_roots(&[], |vm, _| {
             let block = alloc(vm, "Lfixture/Child;", Native::Opaque)?;
             let deferred = "Lkotlinx/coroutines/Deferred;";
             let mut scopes = Vec::new();
@@ -1554,7 +1764,8 @@ mod tests {
             }
             Ok(JValue::Null)
           }).map_err(JvmError::from)
-        });
+            },
+        );
         result.unwrap();
     }
 
@@ -1579,11 +1790,8 @@ mod tests {
         for _ in 0..count {
             tasks.push((
                 vm.alloc_instance(source).unwrap(),
-                vm.arena.alloc(
-                    deferred,
-                    vec![],
-                    Some(Native::pending_job(None)),
-                ),
+                vm.arena
+                    .alloc(deferred, vec![], Some(Native::pending_job(None))),
             ));
         }
         let arrivals = Arc::new((Mutex::new(0), Condvar::new()));
