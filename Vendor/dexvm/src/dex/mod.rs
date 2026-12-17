@@ -47,7 +47,7 @@ pub struct Annotation {
 #[derive(Default)]
 pub(crate) struct ClassNesting {
     pub enclosing_class: Option<u32>,
-    pub has_enclosing_method: bool,
+    pub enclosing_method: Option<u32>,
     pub has_name: Option<bool>,
 }
 
@@ -216,7 +216,8 @@ pub struct CodeItem {
 
 impl std::fmt::Debug for CodeItem {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("CodeItem")
+        formatter
+            .debug_struct("CodeItem")
             .field("registers_size", &self.registers_size)
             .field("ins_size", &self.ins_size)
             .field("outs_size", &self.outs_size)
@@ -233,8 +234,12 @@ fn debug_line(data: &[u8], pc: u32) -> Option<i32> {
     let mut cursor = Cursor::new(data);
     let mut line = i32::try_from(cursor.uleb128().ok()?).ok()?;
     let count = cursor.uleb128().ok()?;
-    if count > 65535 { return None; }
-    for _ in 0..count { cursor.uleb128().ok()?; }
+    if count > 65535 {
+        return None;
+    }
+    for _ in 0..count {
+        cursor.uleb128().ok()?;
+    }
     let mut position = None;
     let mut address = 0u32;
     for _ in 0..65536 {
@@ -243,18 +248,26 @@ fn debug_line(data: &[u8], pc: u32) -> Option<i32> {
             1 => address = address.checked_add(cursor.uleb128().ok()?)?,
             2 => line = line.checked_add(cursor.sleb128().ok()?)?,
             op @ (3 | 4) => {
-                for _ in 0..op { cursor.uleb128().ok()?; }
+                for _ in 0..op {
+                    cursor.uleb128().ok()?;
+                }
             }
-            5 | 6 | 9 => { cursor.uleb128().ok()?; }
+            5 | 6 | 9 => {
+                cursor.uleb128().ok()?;
+            }
             7 | 8 => {}
             op => {
                 let delta = op - 10;
                 address = address.checked_add(u32::from(delta / 15))?;
                 line = line.checked_add(i32::from(delta % 15) - 4)?;
-                if address <= pc { position = Some(line); }
+                if address <= pc {
+                    position = Some(line);
+                }
             }
         }
-        if address > pc { return position; }
+        if address > pc {
+            return position;
+        }
     }
     None
 }
@@ -271,8 +284,11 @@ fn debug_positions_skip_locals_and_handle_signed_deltas() {
 impl CodeItem {
     pub(crate) fn source_line(&self, pc: u32) -> Option<i32> {
         let start = (self.insns_offset as usize).checked_sub(8)?;
-        let offset = u32::from_le_bytes(self.source.get(start..start+4)?.try_into().ok()?) as usize;
-        if offset == 0 { return None; }
+        let offset =
+            u32::from_le_bytes(self.source.get(start..start + 4)?.try_into().ok()?) as usize;
+        if offset == 0 {
+            return None;
+        }
         debug_line(self.source.get(offset..)?, pc)
     }
 
@@ -286,7 +302,8 @@ impl CodeItem {
     }
 
     pub fn instructions(&self) -> impl ExactSizeIterator<Item = u16> + '_ {
-        self.instruction_bytes().chunks_exact(2)
+        self.instruction_bytes()
+            .chunks_exact(2)
             .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
     }
 
@@ -491,13 +508,7 @@ impl DexFile {
             // Validate the entire file up front, but retain only the offsets of class bodies.
             // Most SDK classes are never used during a provider invocation.
             if class_data_off != 0 {
-                parse_class_data(
-                    data,
-                    class_data_off,
-                    &mut code_units,
-                    &mut members,
-                    None,
-                )?;
+                parse_class_data(data, class_data_off, &mut code_units, &mut members, None)?;
             }
 
             class_static_values(data, static_values_off)?;
@@ -550,7 +561,14 @@ impl DexFile {
         if class.class_data_offset == 0 {
             return Ok(None);
         }
-        parse_class_data(&self.data, class.class_data_offset as usize, &mut 0, &mut 0, Some(&self.data)).map(Some)
+        parse_class_data(
+            &self.data,
+            class.class_data_offset as usize,
+            &mut 0,
+            &mut 0,
+            Some(&self.data),
+        )
+        .map(Some)
     }
 
     pub fn loaded_class_data(&self, index: usize) -> Result<Option<Arc<ClassData>>, DexError> {
@@ -578,19 +596,92 @@ impl DexFile {
         if class.annotations_off == 0 {
             return Ok(None);
         }
-        parse_runtime_signature(&self.data, class.annotations_off, &self.strings, self.signature_type_idx)
+        parse_runtime_signature(
+            &self.data,
+            class.annotations_off,
+            &self.strings,
+            self.signature_type_idx,
+        )
     }
 
     pub(crate) fn class_annotation(
-        &self, class: &ClassDef, descriptor: &str, visibility: u8,
+        &self,
+        class: &ClassDef,
+        descriptor: &str,
+        visibility: u8,
     ) -> Result<Option<Annotation>, DexError> {
-        if class.annotations_off == 0 { return Ok(None); }
+        if class.annotations_off == 0 {
+            return Ok(None);
+        }
         let directory = Cursor::new(&self.data);
-        self.annotation_in_set(directory.u32_at(class.annotations_off)?, descriptor, visibility)
+        self.annotation_in_set(
+            directory.u32_at(class.annotations_off)?,
+            descriptor,
+            visibility,
+        )
     }
 
-    pub(crate) fn field_annotation(&self, class: &ClassDef, field: u32, descriptor: &str, visibility: u8) -> Result<Option<Annotation>, DexError> {
-        if class.annotations_off == 0 { return Ok(None); }
+    pub(crate) fn declared_runtime_annotations(
+        &self,
+        class: &ClassDef,
+    ) -> Result<Vec<Annotation>, DexError> {
+        if class.annotations_off == 0 {
+            return Ok(Vec::new());
+        }
+        let offset = Cursor::new(&self.data).u32_at(class.annotations_off)?;
+        self.annotations_in_set(offset, None, 1)
+    }
+
+    pub(crate) fn field_annotation(
+        &self,
+        class: &ClassDef,
+        field: u32,
+        descriptor: &str,
+        visibility: u8,
+    ) -> Result<Option<Annotation>, DexError> {
+        let offset = self.field_annotation_offset(class, field)?;
+        self.annotation_in_set(offset, descriptor, visibility)
+    }
+
+    pub(crate) fn field_runtime_annotations(
+        &self,
+        class: &ClassDef,
+        field: u32,
+    ) -> Result<Vec<Annotation>, DexError> {
+        let offset = self.field_annotation_offset(class, field)?;
+        self.annotations_in_set(offset, None, 1)
+    }
+
+    pub(crate) fn method_runtime_annotations(
+        &self,
+        class: &ClassDef,
+        method: u32,
+    ) -> Result<Vec<Annotation>, DexError> {
+        if class.annotations_off == 0 {
+            return Ok(Vec::new());
+        }
+        let mut directory = Cursor::new(&self.data);
+        directory.seek(class.annotations_off + 4)?;
+        let fields = directory.u32()? as usize;
+        let methods = directory.u32()? as usize;
+        directory.seek(class.annotations_off + 16)?;
+        directory.check_count(fields, 8)?;
+        directory.seek(directory.pos + fields * 8)?;
+        directory.check_count(methods, 8)?;
+        for _ in 0..methods {
+            let index = directory.u32()?;
+            let offset = directory.u32()?;
+            if index == method {
+                return self.annotations_in_set(offset, None, 1);
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    fn field_annotation_offset(&self, class: &ClassDef, field: u32) -> Result<u32, DexError> {
+        if class.annotations_off == 0 {
+            return Ok(0);
+        }
         let mut directory = Cursor::new(&self.data);
         directory.seek(class.annotations_off + 4)?;
         let count = directory.u32()? as usize;
@@ -600,33 +691,71 @@ impl DexFile {
             let index = directory.u32()?;
             let offset = directory.u32()?;
             if index == field {
-                return self.annotation_in_set(offset, descriptor, visibility);
+                return Ok(offset);
             }
         }
-        Ok(None)
+        Ok(0)
     }
 
-    fn annotation_in_set(&self, offset: u32, descriptor: &str, visibility: u8) -> Result<Option<Annotation>, DexError> {
-        let Some(annotation_type) = self.type_id_of(descriptor) else { return Ok(None) };
+    fn annotation_in_set(
+        &self,
+        offset: u32,
+        descriptor: &str,
+        visibility: u8,
+    ) -> Result<Option<Annotation>, DexError> {
+        let Some(annotation_type) = self.type_id_of(descriptor) else {
+            return Ok(None);
+        };
+        Ok(self
+            .annotations_in_set(offset, Some(annotation_type), visibility)?
+            .pop())
+    }
+
+    fn annotations_in_set(
+        &self,
+        offset: u32,
+        target: Option<u32>,
+        visibility: u8,
+    ) -> Result<Vec<Annotation>, DexError> {
+        if offset == 0 {
+            return Ok(Vec::new());
+        }
         let mut set = Cursor::new(&self.data);
-        if offset == 0 { return Ok(None); }
         set.seek(offset as usize)?;
         let count = set.u32()? as usize;
         set.check_count(count, 4)?;
+        let mut annotations = Vec::new();
         for _ in 0..count {
             let mut item = Cursor::new(&self.data);
             item.seek(set.u32()? as usize)?;
-            if item.u8()? != visibility || item.uleb128()? != annotation_type { continue; }
+            if item.u8()? != visibility {
+                continue;
+            }
+            let annotation_type = item.uleb128()?;
+            if target.is_some_and(|target| target != annotation_type) {
+                continue;
+            }
+            if annotations.len() >= 256 {
+                return Err(DexError::new(item.pos, "annotation set limit"));
+            }
             let count = item.uleb128()? as usize;
             item.check_count(count, 2)?;
-            if count > 256 { return Err(DexError::new(item.pos, "annotation member limit")); }
+            if count > 256 {
+                return Err(DexError::new(item.pos, "annotation member limit"));
+            }
             let mut elements = Vec::with_capacity(count);
             for _ in 0..count {
                 elements.push((item.uleb128()?, EncodedValue::decode(&mut item)?));
             }
-            return Ok(Some(Annotation { type_idx: annotation_type, elements }));
+            annotations.push(Annotation {
+                type_idx: annotation_type,
+                elements,
+            });
+            if target.is_some() {
+                break;
+            }
         }
-        Ok(None)
+        Ok(annotations)
     }
 
     pub(crate) fn class_nesting(&self, class: &ClassDef) -> Result<ClassNesting, DexError> {
@@ -649,16 +778,17 @@ impl DexFile {
                 continue;
             }
             let annotation = item.uleb128()?;
-            let Some(name) = self.types.get(annotation as usize).and_then(|i| self.strings.get(*i as usize)) else {
+            let Some(name) = self
+                .types
+                .get(annotation as usize)
+                .and_then(|i| self.strings.get(*i as usize))
+            else {
                 return Err(DexError::new(item.pos, "class annotation type index"));
             };
             let property = match name {
                 "Ldalvik/annotation/EnclosingClass;" => "value",
                 "Ldalvik/annotation/InnerClass;" => "name",
-                "Ldalvik/annotation/EnclosingMethod;" => {
-                    nesting.has_enclosing_method = true;
-                    continue;
-                }
+                "Ldalvik/annotation/EnclosingMethod;" => "value",
                 _ => continue,
             };
             let elements = item.uleb128()? as usize;
@@ -670,7 +800,12 @@ impl DexFile {
                     continue;
                 }
                 match (property, value) {
-                    ("value", EncodedValue::Type(class)) if (class as usize) < self.types.len() => nesting.enclosing_class = Some(class),
+                    ("value", EncodedValue::Type(class)) if (class as usize) < self.types.len() => {
+                        nesting.enclosing_class = Some(class)
+                    }
+                    ("value", EncodedValue::Method(method)) if self.method_key(method).is_some() => {
+                        nesting.enclosing_method = Some(method)
+                    }
                     ("name", EncodedValue::String(_)) => nesting.has_name = Some(true),
                     ("name", EncodedValue::Null) => nesting.has_name = Some(false),
                     _ => {}
@@ -687,9 +822,10 @@ impl DexFile {
 
     /// Find the type id whose descriptor equals `desc`.
     pub fn type_id_of(&self, desc: &str) -> Option<u32> {
-        self.types.iter().position(|&index| {
-            self.strings.get(index as usize).is_some_and(|s| s == desc)
-        }).map(|index| index as u32)
+        self.types
+            .iter()
+            .position(|&index| self.strings.get(index as usize).is_some_and(|s| s == desc))
+            .map(|index| index as u32)
     }
 
     /// Look up a class without decoding a descriptor at every binary search step.
@@ -708,14 +844,24 @@ impl DexFile {
         let index = self.classes_by_name.get_or_init(|| {
             // DEX class counts are u32. Keep the index at eight bytes per class
             // and preserve the first definition for duplicate descriptors.
-            let mut entries: Vec<_> = self.classes.iter().enumerate().map(|(i, class)| {
-                (Self::descriptor_key(self.type_descriptor(class.class_idx)), i as u32)
-            }).collect();
+            let mut entries: Vec<_> = self
+                .classes
+                .iter()
+                .enumerate()
+                .map(|(i, class)| {
+                    (
+                        Self::descriptor_key(self.type_descriptor(class.class_idx)),
+                        i as u32,
+                    )
+                })
+                .collect();
             entries.sort_unstable();
             entries
         });
         let start = index.partition_point(|&(hash, _)| hash < key);
-        index[start..].iter().take_while(|&&(hash, _)| hash == key)
+        index[start..]
+            .iter()
+            .take_while(|&&(hash, _)| hash == key)
             .map(|&(_, i)| i as usize)
             .find(|&i| self.type_descriptor(self.classes[i].class_idx) == desc)
     }
@@ -732,7 +878,9 @@ fn type_list(data: &[u8], offset: usize) -> Result<impl Iterator<Item = u32> + '
         c.check_count(count, 2)?;
         c.bytes(count * 2)?
     };
-    Ok(list.chunks_exact(2).map(|pair| u32::from(u16::from_le_bytes([pair[0], pair[1]]))))
+    Ok(list
+        .chunks_exact(2)
+        .map(|pair| u32::from(u16::from_le_bytes([pair[0], pair[1]]))))
 }
 
 fn class_static_values(data: &[u8], offset: usize) -> Result<Vec<EncodedValue>, DexError> {
@@ -743,7 +891,9 @@ fn class_static_values(data: &[u8], offset: usize) -> Result<Vec<EncodedValue>, 
     cursor.seek(offset)?;
     let count = cursor.uleb128()? as usize;
     cursor.check_count(count, 1)?;
-    (0..count).map(|_| EncodedValue::decode(&mut cursor)).collect()
+    (0..count)
+        .map(|_| EncodedValue::decode(&mut cursor))
+        .collect()
 }
 
 /// Parses the class annotations of the class whose `annotations_off`
@@ -829,7 +979,10 @@ fn parse_class_data(
         idx += c.uleb128()?;
         let access_flags = c.uleb128()?;
         if source.is_some() {
-            static_fields.push(EncodedField { field_idx: idx, access_flags });
+            static_fields.push(EncodedField {
+                field_idx: idx,
+                access_flags,
+            });
         }
     }
     c.check_count(instance_fields_size, 2)?;
@@ -839,7 +992,10 @@ fn parse_class_data(
         idx += c.uleb128()?;
         let access_flags = c.uleb128()?;
         if source.is_some() {
-            instance_fields.push(EncodedField { field_idx: idx, access_flags });
+            instance_fields.push(EncodedField {
+                field_idx: idx,
+                access_flags,
+            });
         }
     }
     c.check_count(direct_methods_size, 3)?;
@@ -855,7 +1011,11 @@ fn parse_class_data(
             parse_code_item(data, code_off as usize, code_units, source)?.map(Arc::new)
         };
         if source.is_some() {
-            direct_methods.push(EncodedMethod { method_idx: idx, access_flags, code });
+            direct_methods.push(EncodedMethod {
+                method_idx: idx,
+                access_flags,
+                code,
+            });
         }
     }
     c.check_count(virtual_methods_size, 3)?;
@@ -871,7 +1031,11 @@ fn parse_class_data(
             parse_code_item(data, code_off as usize, code_units, source)?.map(Arc::new)
         };
         if source.is_some() {
-            virtual_methods.push(EncodedMethod { method_idx: idx, access_flags, code });
+            virtual_methods.push(EncodedMethod {
+                method_idx: idx,
+                access_flags,
+                code,
+            });
         }
     }
     Ok(ClassData {
@@ -1045,7 +1209,10 @@ mod tests {
         dex.classes.extend([class.clone(), class]);
         assert_eq!(dex.class_by_descriptor("hi"), Some(0));
         // Simulate a key collision: the hash alone never grants a match.
-        assert_eq!(dex.lookup_class("other", DexFile::descriptor_key("hi")), None);
+        assert_eq!(
+            dex.lookup_class("other", DexFile::descriptor_key("hi")),
+            None
+        );
     }
 
     #[test]
@@ -1056,11 +1223,15 @@ mod tests {
             raw.extend_from_slice(&0x000eu16.to_le_bytes());
             let source = DexBytes::Owned(Arc::new(raw));
             let code = parse_code_item(&source, offset, &mut 0, Some(&source))
-                .unwrap().unwrap();
+                .unwrap()
+                .unwrap();
             drop(source);
 
             assert_eq!(code.instructions().collect::<Vec<_>>(), vec![0x000e]);
-            assert!(matches!(code.decoded().unwrap().insns[0], insn::Insn::ReturnVoid));
+            assert!(matches!(
+                code.decoded().unwrap().insns[0],
+                insn::Insn::ReturnVoid
+            ));
             assert!(code.tries.is_none());
         }
     }
@@ -1146,9 +1317,11 @@ impl DexFile {
         signature: &str,
         annotation: &str,
     ) -> Result<bool, DexError> {
-        let Some(class) = self.classes.iter().find(|c| {
-            &self.strings[self.types[c.class_idx as usize] as usize] == descriptor
-        }) else {
+        let Some(class) = self
+            .classes
+            .iter()
+            .find(|c| &self.strings[self.types[c.class_idx as usize] as usize] == descriptor)
+        else {
             return Ok(false);
         };
         if class.annotations_off == 0 {

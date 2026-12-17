@@ -187,8 +187,7 @@ pub(crate) fn class_is_array(vm: &mut Vm, args: &[JValue]) -> R {
     let Some(cop) = class_cop(vm, args[0]) else {
         return Err(npe(vm));
     };
-    let is_arr =
-        matches!(cop, ClassOrPrim::Class(c) if vm.str_of(vm.classes[*c as usize].descriptor).starts_with('['));
+    let is_arr = matches!(cop, ClassOrPrim::Class(c) if vm.str_of(vm.classes[*c as usize].descriptor).starts_with('['));
     Ok(JValue::Int(i32::from(is_arr)))
 }
 
@@ -216,12 +215,17 @@ pub(crate) fn class_get_component_type(vm: &mut Vm, args: &[JValue]) -> R {
     };
     match cop {
         ClassOrPrim::Class(c) => {
-            let Some(e_desc) = vm.str_of(vm.classes[*c as usize].descriptor).strip_prefix('[') else {
+            let Some(e_desc) = vm
+                .str_of(vm.classes[*c as usize].descriptor)
+                .strip_prefix('[')
+            else {
                 return Ok(JValue::Null);
             };
             let e_desc = e_desc.to_owned();
             if e_desc.len() == 1 {
-                return vm.primitive_class_obj(e_desc.as_bytes()[0]).map_err(nat_fatal);
+                return vm
+                    .primitive_class_obj(e_desc.as_bytes()[0])
+                    .map_err(nat_fatal);
             }
             let ec = vm.ensure_class_by_desc(&e_desc).map_err(nat_fatal)?;
             vm.class_obj(ec).map_err(nat_fatal)
@@ -240,7 +244,10 @@ pub(crate) fn class_get_superclass(vm: &mut Vm, args: &[JValue]) -> R {
     }
 }
 
-pub(crate) fn class_nesting(vm: &Vm, value: JValue) -> Result<Option<(u32, crate::dex::ClassNesting)>, NatErr> {
+pub(crate) fn class_nesting(
+    vm: &Vm,
+    value: JValue,
+) -> Result<Option<(u32, crate::dex::ClassNesting)>, NatErr> {
     let Some(ClassOrPrim::Class(class)) = class_cop(vm, value) else {
         return Ok(None);
     };
@@ -249,23 +256,48 @@ pub(crate) fn class_nesting(vm: &Vm, value: JValue) -> Result<Option<(u32, crate
         return Ok(None);
     };
     let dex = vm.dex_at(dex_idx);
-    let nesting = dex.class_nesting(&dex.classes[def_idx]).map_err(|error| {
-        nat_fatal(JvmError::Resolution(error.to_string()))
-    })?;
+    let nesting = dex
+        .class_nesting(&dex.classes[def_idx])
+        .map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))?;
     Ok(Some((dex_idx, nesting)))
 }
 
 fn class_get_declaring_class(vm: &mut Vm, args: &[JValue]) -> R {
-    let Some((dex_idx, crate::dex::ClassNesting { enclosing_class: Some(declaring), has_name: Some(true), .. })) = class_nesting(vm, args[0])? else {
+    let Some((
+        dex_idx,
+        crate::dex::ClassNesting {
+            enclosing_class: Some(declaring),
+            has_name: Some(true),
+            ..
+        },
+    )) = class_nesting(vm, args[0])?
+    else {
         return Ok(JValue::Null);
     };
-    let class = vm.ensure_class_by_type(dex_idx, declaring).map_err(nat_fatal)?;
+    let class = vm
+        .ensure_class_by_type(dex_idx, declaring)
+        .map_err(nat_fatal)?;
+    vm.class_obj(class).map_err(nat_fatal)
+}
+
+fn class_get_enclosing_class(vm: &mut Vm, args: &[JValue]) -> R {
+    let Some((dex_idx, nesting)) = class_nesting(vm, args[0])? else {
+        return Ok(JValue::Null);
+    };
+    let owner = nesting.enclosing_class.or_else(|| {
+        let (owner, _, _) = vm.dex_at(dex_idx).method_key(nesting.enclosing_method?)?;
+        Some(owner)
+    });
+    let Some(owner) = owner else {
+        return Ok(JValue::Null);
+    };
+    let class = vm.ensure_class_by_type(dex_idx, owner).map_err(nat_fatal)?;
     vm.class_obj(class).map_err(nat_fatal)
 }
 
 fn class_is_local(vm: &mut Vm, args: &[JValue]) -> R {
     let result = class_nesting(vm, args[0])?.is_some_and(|(_, nesting)| {
-        nesting.has_enclosing_method && nesting.has_name == Some(true)
+        nesting.enclosing_method.is_some() && nesting.has_name == Some(true)
     });
     Ok(JValue::Int(i32::from(result)))
 }
@@ -302,7 +334,9 @@ pub(crate) fn class_for_name(vm: &mut Vm, args: &[JValue]) -> R {
         name.as_str(),
         "byte" | "char" | "double" | "float" | "int" | "long" | "short" | "boolean" | "void"
     ) {
-        return vm.primitive_class_obj(prim_code(&name).as_bytes()[0]).map_err(nat_fatal);
+        return vm
+            .primitive_class_obj(prim_code(&name).as_bytes()[0])
+            .map_err(nat_fatal);
     }
     let desc = if name.starts_with('[') {
         name
@@ -324,7 +358,11 @@ pub(crate) fn class_for_name(vm: &mut Vm, args: &[JValue]) -> R {
     let class = match vm.ensure_class_by_desc(&desc) {
         Ok(class) => class,
         Err(JvmError::MissingClass(_)) => {
-            return Err(guest_exception(vm, "Ljava/lang/ClassNotFoundException;", desc))
+            return Err(guest_exception(
+                vm,
+                "Ljava/lang/ClassNotFoundException;",
+                desc,
+            ))
         }
         Err(error) => return Err(nat_fatal(error)),
     };
@@ -390,8 +428,10 @@ pub(super) fn direct_interfaces(vm: &mut Vm, receiver: JValue) -> Result<Vec<JVa
             let class = &vm.classes[*id as usize];
             if vm.str_of(class.descriptor).starts_with('[') {
                 vec![
-                    vm.ensure_class_by_desc("Ljava/lang/Cloneable;").map_err(nat_fatal)?,
-                    vm.ensure_class_by_desc("Ljava/io/Serializable;").map_err(nat_fatal)?,
+                    vm.ensure_class_by_desc("Ljava/lang/Cloneable;")
+                        .map_err(nat_fatal)?,
+                    vm.ensure_class_by_desc("Ljava/io/Serializable;")
+                        .map_err(nat_fatal)?,
                 ]
             } else {
                 class.interfaces.clone()
@@ -399,7 +439,9 @@ pub(super) fn direct_interfaces(vm: &mut Vm, receiver: JValue) -> Result<Vec<JVa
         }
         None => return Err(npe(vm)),
     };
-    ids.into_iter().map(|id| vm.class_obj(id).map_err(nat_fatal)).collect()
+    ids.into_iter()
+        .map(|id| vm.class_obj(id).map_err(nat_fatal))
+        .collect()
 }
 
 pub(crate) fn class_get_interfaces(vm: &mut Vm, args: &[JValue]) -> R {
@@ -448,6 +490,7 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "getComponentType" "()Ljava/lang/Class;" => class_get_component_type;
         instance "getSuperclass" "()Ljava/lang/Class;" => class_get_superclass;
         instance "getDeclaringClass" "()Ljava/lang/Class;" => class_get_declaring_class;
+        instance "getEnclosingClass" "()Ljava/lang/Class;" => class_get_enclosing_class;
         instance "isAnonymousClass" "()Z" => |vm, args| {
             let result = class_nesting(vm, args[0])?.is_some_and(|(_, nesting)| nesting.has_name == Some(false));
             Ok(JValue::Int(i32::from(result)))

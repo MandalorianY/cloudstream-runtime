@@ -10,15 +10,30 @@ fn class_get_declared_fields(vm: &mut Vm, args: &[JValue]) -> R {
     let mut fields = Vec::new();
     if let Some(Native::ClassObj(ClassOrPrim::Class(class))) = payload(vm, args[0]) {
         let class = *class;
-        if let Some((dex_idx, def_idx)) = vm.class_location(vm.str_of(vm.classes[class as usize].descriptor)) {
+        if let Some((dex_idx, def_idx)) =
+            vm.class_location(vm.str_of(vm.classes[class as usize].descriptor))
+        {
             let dex = vm.dex_at(dex_idx);
-            let data = dex.loaded_class_data(def_idx).map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))?;
+            let data = dex
+                .loaded_class_data(def_idx)
+                .map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))?;
             if let Some(data) = data {
-                let names: Vec<_> = data.instance_fields.iter().chain(&data.static_fields)
-                    .map(|field| dex.strings[dex.fields.at(field.field_idx as usize).name as usize].to_owned()).collect();
+                let names: Vec<_> = data
+                    .instance_fields
+                    .iter()
+                    .chain(&data.static_fields)
+                    .map(|field| {
+                        dex.strings[dex.fields.at(field.field_idx as usize).name as usize]
+                            .to_owned()
+                    })
+                    .collect();
                 for name in names {
                     let name = vm.intern(&name);
-                    fields.push(alloc(vm, "Ljava/lang/reflect/Field;", Native::Field { class, name })?);
+                    fields.push(alloc(
+                        vm,
+                        "Ljava/lang/reflect/Field;",
+                        Native::Field { class, name },
+                    )?);
                 }
             }
         }
@@ -35,22 +50,36 @@ struct FieldMetadata {
 }
 
 fn field_metadata(vm: &mut Vm, field: JValue) -> Result<FieldMetadata, NatErr> {
-    let Some((class, name)) = field_targets(vm, field) else { return Err(npe(vm)); };
+    let Some((class, name)) = field_targets(vm, field) else {
+        return Err(npe(vm));
+    };
     let desc = vm.str_of(vm.classes[class as usize].descriptor);
     let name = vm.str_of(name);
     if let Some((dex_idx, def_idx)) = vm.class_location(desc) {
         let dex = vm.dex_at(dex_idx);
-        let data = dex.loaded_class_data(def_idx).map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))?;
+        let data = dex
+            .loaded_class_data(def_idx)
+            .map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))?;
         if let Some(data) = data {
             for field in data.instance_fields.iter().chain(&data.static_fields) {
                 let identity = dex.fields.at(field.field_idx as usize);
                 if dex.strings.get(identity.name as usize) == Some(name) {
-                    return Ok(FieldMetadata { dex: dex_idx, class_def: def_idx, field: field.field_idx, field_type: identity.ty, modifiers: field.access_flags });
+                    return Ok(FieldMetadata {
+                        dex: dex_idx,
+                        class_def: def_idx,
+                        field: field.field_idx,
+                        field_type: identity.ty,
+                        modifiers: field.access_flags,
+                    });
                 }
             }
         }
     }
-    Err(guest_exception(vm, "Ljava/lang/NoSuchFieldException;", "field metadata unavailable"))
+    Err(guest_exception(
+        vm,
+        "Ljava/lang/NoSuchFieldException;",
+        "field metadata unavailable",
+    ))
 }
 
 fn raw_field_type(vm: &mut Vm, field: &FieldMetadata) -> R {
@@ -58,7 +87,9 @@ fn raw_field_type(vm: &mut Vm, field: &FieldMetadata) -> R {
     if desc.len() == 1 {
         return Ok(super::class::prim_class_obj(vm, desc.as_bytes()[0]));
     }
-    let class = vm.ensure_class_by_type(field.dex, field.field_type).map_err(nat_fatal)?;
+    let class = vm
+        .ensure_class_by_type(field.dex, field.field_type)
+        .map_err(nat_fatal)?;
     vm.class_obj(class).map_err(nat_fatal)
 }
 
@@ -70,15 +101,24 @@ fn field_type(vm: &mut Vm, args: &[JValue]) -> R {
 fn field_generic_type(vm: &mut Vm, args: &[JValue]) -> R {
     let field = field_metadata(vm, args[0])?;
     let dex = vm.dex_at(field.dex);
-    let signature = dex.field_annotation(&dex.classes[field.class_def], field.field, "Ldalvik/annotation/Signature;", 2)
+    let signature = dex
+        .field_annotation(
+            &dex.classes[field.class_def],
+            field.field,
+            "Ldalvik/annotation/Signature;",
+            2,
+        )
         .map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))?;
     if let Some(signature) = signature {
         for (_, value) in signature.elements {
             if let crate::dex::EncodedValue::Array(items) = value {
-                let signature: String = items.iter().filter_map(|item| match item {
-                    crate::dex::EncodedValue::String(index) => dex.strings.get(*index as usize),
-                    _ => None,
-                }).collect();
+                let signature: String = items
+                    .iter()
+                    .filter_map(|item| match item {
+                        crate::dex::EncodedValue::String(index) => dex.strings.get(*index as usize),
+                        _ => None,
+                    })
+                    .collect();
                 return super::generic_type::signature_type(vm, &signature);
             }
         }
@@ -88,15 +128,38 @@ fn field_generic_type(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn field_annotation(vm: &mut Vm, args: &[JValue]) -> R {
     let field = field_metadata(vm, args[0])?;
-    let Some(ClassOrPrim::Class(annotation)) = super::class::class_cop(vm, args[1]) else { return Err(npe(vm)) };
+    let Some(ClassOrPrim::Class(annotation)) = super::class::class_cop(vm, args[1]) else {
+        return Err(npe(vm));
+    };
     let annotation = *annotation;
     let descriptor = vm.str_of(vm.classes[annotation as usize].descriptor);
     let dex = vm.dex_at(field.dex);
-    match dex.field_annotation(&dex.classes[field.class_def], field.field, descriptor, 1)
-        .map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))? {
+    match dex
+        .field_annotation(&dex.classes[field.class_def], field.field, descriptor, 1)
+        .map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))?
+    {
         Some(elements) => super::annotations::make_annotation(vm, annotation, field.dex, elements),
         None => Ok(JValue::Null),
     }
+}
+
+fn field_declaring_class(vm: &mut Vm, args: &[JValue]) -> R {
+    let (class, _) = field_targets(vm, args[0]).ok_or_else(|| npe(vm))?;
+    vm.class_obj(class).map_err(nat_fatal)
+}
+
+fn field_declared_annotations(vm: &mut Vm, args: &[JValue]) -> R {
+    let (class, _) = field_targets(vm, args[0]).ok_or_else(|| npe(vm))?;
+    let desc = vm.str_of(vm.classes[class as usize].descriptor);
+    if vm.class_location(desc).is_none() {
+        return alloc_empty_arr(vm, "Ljava/lang/annotation/Annotation;");
+    }
+    let field = field_metadata(vm, args[0])?;
+    let dex = vm.dex_at(field.dex);
+    let annotations = dex
+        .field_runtime_annotations(&dex.classes[field.class_def], field.field)
+        .map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))?;
+    super::annotations::annotation_array(vm, field.dex, annotations)
 }
 
 fn class_get_field(vm: &mut Vm, args: &[JValue]) -> R {
@@ -105,11 +168,17 @@ fn class_get_field(vm: &mut Vm, args: &[JValue]) -> R {
     if let Some(Native::Array(ArrayData::Obj(values))) = payload(vm, fields) {
         for &field in values {
             if let Some(Native::Field { name: id, .. }) = payload(vm, field) {
-                if vm.str_of(*id) == name { return Ok(field); }
+                if vm.str_of(*id) == name {
+                    return Ok(field);
+                }
             }
         }
     }
-    Err(guest_exception(vm, "Ljava/lang/NoSuchFieldException;", name))
+    Err(guest_exception(
+        vm,
+        "Ljava/lang/NoSuchFieldException;",
+        name,
+    ))
 }
 
 fn class_get_fields(vm: &mut Vm, args: &[JValue]) -> R {
@@ -121,7 +190,9 @@ fn class_get_fields(vm: &mut Vm, args: &[JValue]) -> R {
     let mut fields = Vec::new();
     let mut visited = std::collections::HashSet::new();
     while let Some(class) = pending.pop() {
-        if !visited.insert(class) { continue; }
+        if !visited.insert(class) {
+            continue;
+        }
         let c = &vm.classes[class as usize];
         let begin = c
             .superclass
@@ -181,9 +252,19 @@ fn find_method(vm: &mut Vm, args: &[JValue], declared: bool) -> R {
     let mut descriptors = Vec::with_capacity(parameters.len());
     for parameter in parameters {
         let desc = match payload(vm, parameter) {
-            Some(Native::ClassObj(ClassOrPrim::Class(class))) => vm.classes[*class as usize].descriptor,
-            Some(Native::ClassObj(ClassOrPrim::Primitive(code))) => vm.intern(&char::from(*code).to_string()),
-            _ if parameter.is_null_ref() => return Err(guest_exception(vm, "Ljava/lang/NoSuchMethodException;", name)),
+            Some(Native::ClassObj(ClassOrPrim::Class(class))) => {
+                vm.classes[*class as usize].descriptor
+            }
+            Some(Native::ClassObj(ClassOrPrim::Primitive(code))) => {
+                vm.intern(&char::from(*code).to_string())
+            }
+            _ if parameter.is_null_ref() => {
+                return Err(guest_exception(
+                    vm,
+                    "Ljava/lang/NoSuchMethodException;",
+                    name,
+                ))
+            }
             _ => return Err(npe(vm)),
         };
         descriptors.push(desc);
@@ -192,31 +273,95 @@ fn find_method(vm: &mut Vm, args: &[JValue], declared: bool) -> R {
     let mut classes = vec![class];
     let mut visited = std::collections::HashSet::new();
     while let Some(owner) = classes.pop() {
-        if !visited.insert(owner) { continue; }
+        if !visited.insert(owner) {
+            continue;
+        }
         let candidate = &vm.classes[owner as usize];
         if let Some(method) = candidate.methods.iter().find(|method| {
-            method.name == method_name && !name.starts_with('<') && (declared || method.access_flags & 1 != 0)
-                && method.args == descriptors && (owner == class || !candidate.is_interface || !method.static_method)
+            method.name == method_name
+                && !name.starts_with('<')
+                && (declared || method.access_flags & 1 != 0)
+                && method.args == descriptors
+                && (owner == class || !candidate.is_interface || !method.static_method)
         }) {
-            return alloc(vm, "Ljava/lang/reflect/Method;", Native::ReflectMethod { class: owner, slot: method.slot });
+            return alloc(
+                vm,
+                "Ljava/lang/reflect/Method;",
+                Native::ReflectMethod {
+                    class: owner,
+                    slot: method.slot,
+                },
+            );
         }
-        if declared { break; }
+        if declared {
+            break;
+        }
         classes.extend(candidate.interfaces.iter().rev().copied());
-        if let Some(parent) = candidate.superclass { classes.push(parent); }
+        if let Some(parent) = candidate.superclass {
+            classes.push(parent);
+        }
     }
-    Err(guest_exception(vm, "Ljava/lang/NoSuchMethodException;", name))
+    Err(guest_exception(
+        vm,
+        "Ljava/lang/NoSuchMethodException;",
+        name,
+    ))
+}
+
+fn enclosing_executable(vm: &mut Vm, args: &[JValue], constructor: bool) -> R {
+    let Some((dex_idx, nesting)) = super::class::class_nesting(vm, args[0])? else {
+        return Ok(JValue::Null);
+    };
+    let Some(method) = nesting.enclosing_method else {
+        return Ok(JValue::Null);
+    };
+    let dex = vm.dex_at(dex_idx);
+    let Some((owner, proto, name)) = dex.method_key(method) else {
+        return Ok(JValue::Null);
+    };
+    let name = dex.strings[name as usize].to_owned();
+    if name == "<clinit>" || (name == "<init>") != constructor {
+        return Ok(JValue::Null);
+    }
+    let signature = vm.proto_sig(dex_idx, proto);
+    let class = vm.ensure_class_by_type(dex_idx, owner).map_err(nat_fatal)?;
+    let Some(slot) = vm.classes[class as usize]
+        .methods
+        .iter()
+        .find(|method| vm.str_of(method.name) == name && vm.str_of(method.sig) == signature)
+        .map(|method| method.slot)
+    else {
+        return Ok(JValue::Null);
+    };
+    if constructor {
+        alloc(
+            vm,
+            "Ljava/lang/reflect/Constructor;",
+            Native::ReflectConstructor { class, slot },
+        )
+    } else {
+        alloc(
+            vm,
+            "Ljava/lang/reflect/Method;",
+            Native::ReflectMethod { class, slot },
+        )
+    }
 }
 
 fn method_name(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::ReflectMethod { class, slot });
-    let name = vm.str_of(vm.classes[*class as usize].methods[*slot as usize].name).to_owned();
+    let name = vm
+        .str_of(vm.classes[*class as usize].methods[*slot as usize].name)
+        .to_owned();
     Ok(new_str(vm, &name))
 }
 
 fn public_methods(vm: &mut Vm, args: &[JValue]) -> R {
     let root = match payload(vm, args[0]) {
         Some(Native::ClassObj(ClassOrPrim::Class(cid))) => *cid,
-        Some(Native::ClassObj(ClassOrPrim::Primitive(_))) => return alloc_empty_arr(vm, "Ljava/lang/reflect/Method;"),
+        Some(Native::ClassObj(ClassOrPrim::Primitive(_))) => {
+            return alloc_empty_arr(vm, "Ljava/lang/reflect/Method;")
+        }
         _ => return Err(npe(vm)),
     };
     let mut pending = vec![root];
@@ -224,25 +369,34 @@ fn public_methods(vm: &mut Vm, args: &[JValue]) -> R {
     let mut signatures = std::collections::HashSet::new();
     let mut slots = Vec::new();
     while let Some(class) = pending.pop() {
-        if !visited.insert(class) { continue; }
+        if !visited.insert(class) {
+            continue;
+        }
         let info = &vm.classes[class as usize];
         for method in &info.methods {
-            if method.access_flags & 1 == 0 || vm.str_of(method.name).starts_with('<')
+            if method.access_flags & 1 == 0
+                || vm.str_of(method.name).starts_with('<')
                 || (info.is_interface && class != root && method.static_method)
-            { continue; }
+            {
+                continue;
+            }
             if signatures.insert((method.name, method.sig)) {
                 slots.push((class, method.slot));
             }
         }
         pending.extend(info.interfaces.iter().rev().copied());
-        if !info.is_interface { pending.extend(info.superclass); }
+        if !info.is_interface {
+            pending.extend(info.superclass);
+        }
     }
     method_array(vm, slots)
 }
 
 fn declared_methods(vm: &mut Vm, args: &[JValue]) -> R {
     let slots = match payload(vm, args[0]) {
-        Some(Native::ClassObj(ClassOrPrim::Class(class))) => vm.classes[*class as usize].methods.iter()
+        Some(Native::ClassObj(ClassOrPrim::Class(class))) => vm.classes[*class as usize]
+            .methods
+            .iter()
             .filter(|method| !vm.str_of(method.name).starts_with('<'))
             .map(|method| (*class, method.slot))
             .collect::<Vec<_>>(),
@@ -253,24 +407,40 @@ fn declared_methods(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn method_array(vm: &mut Vm, slots: Vec<(u32, u32)>) -> R {
-    let methods = slots.into_iter()
-        .map(|(class, slot)| alloc(vm, "Ljava/lang/reflect/Method;", Native::ReflectMethod { class, slot }))
+    let methods = slots
+        .into_iter()
+        .map(|(class, slot)| {
+            alloc(
+                vm,
+                "Ljava/lang/reflect/Method;",
+                Native::ReflectMethod { class, slot },
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     object_array(vm, "Ljava/lang/reflect/Method;", methods)
 }
 
 fn constructor_array(vm: &mut Vm, slots: Vec<(u32, u32)>) -> R {
-    let constructors = slots.into_iter()
-        .map(|(class, slot)| alloc(vm, "Ljava/lang/reflect/Constructor;", Native::ReflectConstructor { class, slot }))
+    let constructors = slots
+        .into_iter()
+        .map(|(class, slot)| {
+            alloc(
+                vm,
+                "Ljava/lang/reflect/Constructor;",
+                Native::ReflectConstructor { class, slot },
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     object_array(vm, "Ljava/lang/reflect/Constructor;", constructors)
 }
 
 fn constructor_slots(vm: &Vm, class: u32, declared_only: bool) -> Vec<(u32, u32)> {
     let info = &vm.classes[class as usize];
-    info.methods.iter()
-        .filter(|method| vm.str_of(method.name) == "<init>"
-            && (declared_only || method.access_flags & 1 != 0))
+    info.methods
+        .iter()
+        .filter(|method| {
+            vm.str_of(method.name) == "<init>" && (declared_only || method.access_flags & 1 != 0)
+        })
         .map(|method| (class, method.slot))
         .collect()
 }
@@ -291,12 +461,57 @@ fn declared_constructors(vm: &mut Vm, args: &[JValue]) -> R {
     constructor_array(vm, slots)
 }
 
+fn executable_declared_annotations(vm: &mut Vm, args: &[JValue]) -> R {
+    let Some(method) = executable(vm, args[0]) else {
+        return Err(npe(vm));
+    };
+    let desc = vm.str_of(vm.classes[method.class as usize].descriptor);
+    let Some((dex_idx, def_idx)) = vm.class_location(desc) else {
+        return alloc_empty_arr(vm, "Ljava/lang/annotation/Annotation;");
+    };
+    let dex = vm.dex_at(dex_idx);
+    let data = dex
+        .loaded_class_data(def_idx)
+        .map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))?;
+    let Some(index) = data
+        .as_ref()
+        .into_iter()
+        .flat_map(|data| data.direct_methods.iter().chain(&data.virtual_methods))
+        .map(|entry| entry.method_idx)
+        .find(|&index| {
+            dex.method_key(index).is_some_and(|(_, proto, name)| {
+                dex.strings.get(name as usize) == Some(vm.str_of(method.name))
+                    && vm.proto_sig(dex_idx, proto) == vm.str_of(method.sig)
+            })
+        })
+    else {
+        return alloc_empty_arr(vm, "Ljava/lang/annotation/Annotation;");
+    };
+    let annotations = dex
+        .method_runtime_annotations(&dex.classes[def_idx], index)
+        .map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))?;
+    super::annotations::annotation_array(vm, dex_idx, annotations)
+}
+
+fn executable_flag(vm: &mut Vm, args: &[JValue], flag: u32) -> R {
+    let Some(method) = executable(vm, args[0]) else {
+        return Err(npe(vm));
+    };
+    Ok(JValue::Int(i32::from(method.access_flags & flag != 0)))
+}
+
 fn executable_is_var_args(vm: &mut Vm, args: &[JValue]) -> R {
-    let Some(method) = executable(vm, args[0]) else { return Err(npe(vm)); };
+    let Some(method) = executable(vm, args[0]) else {
+        return Err(npe(vm));
+    };
     Ok(JValue::Int(i32::from(method.access_flags & 0x80 != 0)))
 }
 
-fn reflected_array<T>(vm: &mut Vm, value: JValue, read: impl FnOnce(&ArrayData) -> T) -> Result<T, NatErr> {
+fn reflected_array<T>(
+    vm: &mut Vm,
+    value: JValue,
+    read: impl FnOnce(&ArrayData) -> T,
+) -> Result<T, NatErr> {
     if value.is_null_ref() {
         return Err(npe(vm));
     }
@@ -323,13 +538,27 @@ fn array_get(vm: &mut Vm, args: &[JValue]) -> R {
 fn reflective_get_boxes_filled_chars_and_preserves_references() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let chars = alloc_arr(&mut vm, "C", 2, || ArrayData::Char(vec![0; 2])).unwrap();
-    vm.invoke_static("Ljava/util/Arrays;", "fill", "([CC)V", vec![chars, JValue::Int(0xd800)]).unwrap();
-    let get = |vm: &mut Vm, array, index| vm.invoke_static(
-        "Ljava/lang/reflect/Array;", "get", "(Ljava/lang/Object;I)Ljava/lang/Object;", vec![array, JValue::Int(index)],
-    );
+    vm.invoke_static(
+        "Ljava/util/Arrays;",
+        "fill",
+        "([CC)V",
+        vec![chars, JValue::Int(0xd800)],
+    )
+    .unwrap();
+    let get = |vm: &mut Vm, array, index| {
+        vm.invoke_static(
+            "Ljava/lang/reflect/Array;",
+            "get",
+            "(Ljava/lang/Object;I)Ljava/lang/Object;",
+            vec![array, JValue::Int(index)],
+        )
+    };
     let boxed = get(&mut vm, chars, 1).unwrap();
     assert!(matches!(payload(&vm, boxed), Some(Native::CharBox(0xd800))));
-    let refs = alloc_arr(&mut vm, "Ljava/lang/Object;", 2, || ArrayData::Obj(vec![boxed, JValue::Null])).unwrap();
+    let refs = alloc_arr(&mut vm, "Ljava/lang/Object;", 2, || {
+        ArrayData::Obj(vec![boxed, JValue::Null])
+    })
+    .unwrap();
     assert_eq!(get(&mut vm, refs, 0).unwrap().as_obj(), boxed.as_obj());
     assert!(get(&mut vm, refs, 1).unwrap().is_null_ref());
     for (array, index) in [(chars, -1), (chars, 2), (boxed, 0), (JValue::Null, 0)] {
@@ -339,7 +568,9 @@ fn reflective_get_boxes_filled_chars_and_preserves_references() {
 
 fn executable(vm: &Vm, object: JValue) -> Option<&crate::vm::class::Method> {
     let (class, slot) = match payload(vm, object)? {
-        Native::ReflectMethod { class, slot } | Native::ReflectConstructor { class, slot } => (*class, *slot),
+        Native::ReflectMethod { class, slot } | Native::ReflectConstructor { class, slot } => {
+            (*class, *slot)
+        }
         _ => return None,
     };
     vm.classes.get(class as usize)?.methods.get(slot as usize)
@@ -348,15 +579,22 @@ fn executable(vm: &Vm, object: JValue) -> Option<&crate::vm::class::Method> {
 fn reflected_type(vm: &mut Vm, ty: u32) -> R {
     let desc = vm.str_of(ty);
     if desc.len() == 1 {
-        return vm.primitive_class_obj(desc.as_bytes()[0]).map_err(nat_fatal);
+        return vm
+            .primitive_class_obj(desc.as_bytes()[0])
+            .map_err(nat_fatal);
     }
     let class = vm.ensure_class_by_desc_id(ty).map_err(nat_fatal)?;
     vm.class_obj(class).map_err(nat_fatal)
 }
 
 fn parameter_types(vm: &mut Vm, args: &[JValue]) -> R {
-    let Some(method) = executable(vm, args[0]) else { return Err(npe(vm)); };
-    let types = method.args.clone().into_iter()
+    let Some(method) = executable(vm, args[0]) else {
+        return Err(npe(vm));
+    };
+    let types = method
+        .args
+        .clone()
+        .into_iter()
         .map(|ty| reflected_type(vm, ty))
         .collect::<Result<Vec<_>, _>>()?;
     object_array(vm, "Ljava/lang/Class;", types)
@@ -375,7 +613,9 @@ fn method_invoke(vm: &mut Vm, args: &[JValue]) -> R {
         _ if args[2].is_null_ref() => Vec::new(),
         _ => return Err(iae(vm, "expected method argument array")),
     };
-    if expected.len() != parameters.len() { return Err(iae(vm, "method argument count mismatch")); }
+    if expected.len() != parameters.len() {
+        return Err(iae(vm, "method argument count mismatch"));
+    }
     for (argument, class) in parameters.iter_mut().zip(expected) {
         let desc = vm.str_of(class).to_owned();
         if !desc.starts_with(['[', 'L']) {
@@ -396,7 +636,9 @@ fn method_invoke(vm: &mut Vm, args: &[JValue]) -> R {
         vm.ensure_class_initialized(class).map_err(nat_fatal)?;
         vm.invoke_static(&desc, &name, &signature, parameters)
     } else {
-        let JValue::Obj(id) = args[1] else { return Err(npe(vm)) };
+        let JValue::Obj(id) = args[1] else {
+            return Err(npe(vm));
+        };
         let receiver = vm.arena.objects[id as usize].class;
         if !vm.is_assignable(receiver, class).map_err(nat_fatal)? {
             return Err(iae(vm, "method receiver type mismatch"));
@@ -429,24 +671,35 @@ fn invocation_target(vm: &mut Vm, cause: u32) -> NatErr {
         Ok(class) => class,
         Err(error) => return nat_fatal(error),
     };
-    NatErr::Throw(vm.arena.alloc(class, Vec::new(), Some(Native::Throwable {
-        trace: vm.guest_trace(),
-        message: None,
-        cause: JValue::Obj(cause),
-    })))
+    NatErr::Throw(vm.arena.alloc(
+        class,
+        Vec::new(),
+        Some(Native::Throwable {
+            trace: vm.guest_trace(),
+            message: None,
+            cause: JValue::Obj(cause),
+        }),
+    ))
 }
 
 fn allocate_serializable_guest(vm: &mut Vm, args: &[JValue]) -> R {
-    let Some(ClassOrPrim::Class(class)) = super::class::class_cop(vm, args[0]) else { return Err(iae(vm, "guest class required")) };
+    let Some(ClassOrPrim::Class(class)) = super::class::class_cop(vm, args[0]) else {
+        return Err(iae(vm, "guest class required"));
+    };
     let class = *class;
-    let Some(ClassOrPrim::Class(base)) = super::class::class_cop(vm, args[1]) else { return Err(iae(vm, "base class required")) };
+    let Some(ClassOrPrim::Class(base)) = super::class::class_cop(vm, args[1]) else {
+        return Err(iae(vm, "base class required"));
+    };
     let base = *base;
     let desc = |class: u32| vm.str_of(vm.classes[class as usize].descriptor);
     let mut current = class;
     let mut allowed = desc(base) == "Ljava/lang/Object;" && current != base;
     while allowed && current != base {
         let info = &vm.classes[current as usize];
-        if info.is_interface || desc(current).starts_with('[') || vm.class_location(desc(current)).is_none() {
+        if info.is_interface
+            || desc(current).starts_with('[')
+            || vm.class_location(desc(current)).is_none()
+        {
             allowed = false;
         } else if let Some(parent) = info.superclass {
             current = parent;
@@ -456,7 +709,11 @@ fn allocate_serializable_guest(vm: &mut Vm, args: &[JValue]) -> R {
     }
     let info = &vm.classes[class as usize];
     if !allowed || info.is_abstract || info.access_flags & crate::vm::class::ACC_ENUM != 0 {
-        return Err(guest_exception(vm, "Ljava/lang/InstantiationException;", "ordinary guest class required"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/InstantiationException;",
+            "ordinary guest class required",
+        ));
     }
     vm.ensure_class_initialized(class).map_err(nat_fatal)?;
     vm.alloc_instance(class).map(JValue::Obj).map_err(nat_fatal)
@@ -465,7 +722,11 @@ fn allocate_serializable_guest(vm: &mut Vm, args: &[JValue]) -> R {
 fn public_constructor(vm: &mut Vm, args: &[JValue]) -> R {
     let value = class_get_declared_constructor(vm, args)?;
     if constructor_modifiers(vm, &[value])?.as_int() & 1 == 0 {
-        return Err(guest_exception(vm, "Ljava/lang/NoSuchMethodException;", "no public constructor"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/NoSuchMethodException;",
+            "no public constructor",
+        ));
     }
     Ok(value)
 }
@@ -492,7 +753,11 @@ fn class_get_declared_constructor(vm: &mut Vm, args: &[JValue]) -> R {
     let name = vm.intern("<init>");
     let sig = vm.intern(&sig);
     let Some(slot) = vm.classes[cid as usize].dispatch.get(&(name, sig)).copied() else {
-        return Err(guest_exception(vm, "Ljava/lang/NoSuchMethodException;", "constructor unavailable"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/NoSuchMethodException;",
+            "constructor unavailable",
+        ));
     };
     alloc(
         vm,
@@ -641,8 +906,12 @@ pub(crate) fn field_set(vm: &mut Vm, args: &[JValue]) -> R {
     let value = if let Ok(meta) = field_metadata(vm, args[0]) {
         let desc = vm.dex_at(meta.dex).type_descriptor(meta.field_type);
         unbox_exact(vm, desc, args[2]).unwrap_or(args[2])
-    } else { args[2] };
-    let JValue::Obj(target) = args[1] else { return Err(npe(vm)) };
+    } else {
+        args[2]
+    };
+    let JValue::Obj(target) = args[1] else {
+        return Err(npe(vm));
+    };
     let ok = vm.instance_field_set(target, &name_str, value);
     if !ok {
         return Err(NatErr::Throw(vm.throwable_of(
@@ -661,11 +930,18 @@ pub(crate) fn field_get(vm: &mut Vm, args: &[JValue]) -> R {
     if !vm.class_has_instance_fields(class) {
         return Ok(JValue::Null);
     }
-    let JValue::Obj(target) = args[1] else { return Err(npe(vm)) };
+    let JValue::Obj(target) = args[1] else {
+        return Err(npe(vm));
+    };
     match vm.instance_field(target, &name_str) {
         Some(value) => {
-            let Ok(meta) = field_metadata(vm, args[0]) else { return Ok(value) };
-            let desc = vm.dex_at(meta.dex).type_descriptor(meta.field_type).to_owned();
+            let Ok(meta) = field_metadata(vm, args[0]) else {
+                return Ok(value);
+            };
+            let desc = vm
+                .dex_at(meta.dex)
+                .type_descriptor(meta.field_type)
+                .to_owned();
             box_reflection_value(vm, &desc, value)
         }
         None => Err(NatErr::Throw(vm.throwable_of(
@@ -709,13 +985,22 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
             Ok(JValue::Int(i32::from(modifiers & crate::vm::class::ACC_SYNTHETIC != 0)))
         };
         instance "getAnnotation" "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;" => rooted_native!(field_annotation);
+        instance "getDeclaredAnnotations" "()[Ljava/lang/annotation/Annotation;" => rooted_native!(field_declared_annotations);
+        instance "getAnnotations" "()[Ljava/lang/annotation/Annotation;" => rooted_native!(field_declared_annotations);
+        instance "getDeclaringClass" "()Ljava/lang/Class;" => field_declaring_class;
     ["Ljava/lang/Class;"]
         instance "getMethod" "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;" => |vm, args| find_method(vm, args, false);
         instance "getDeclaredMethod" "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;" =>
             |vm, args| find_method(vm, args, true);
         instance "getDeclaredMethods" "()[Ljava/lang/reflect/Method;" => rooted_native!(declared_methods);
+        instance "getEnclosingMethod" "()Ljava/lang/reflect/Method;" => |vm, args| enclosing_executable(vm, args, false);
+        instance "getEnclosingConstructor" "()Ljava/lang/reflect/Constructor;" => |vm, args| enclosing_executable(vm, args, true);
     ["Ljava/lang/reflect/Method;"]
         instance "getName" "()Ljava/lang/String;" => method_name;
+        instance "getDeclaredAnnotations" "()[Ljava/lang/annotation/Annotation;" => rooted_native!(executable_declared_annotations);
+        instance "getAnnotations" "()[Ljava/lang/annotation/Annotation;" => rooted_native!(executable_declared_annotations);
+        instance "isSynthetic" "()Z" => |vm, args| executable_flag(vm, args, crate::vm::class::ACC_SYNTHETIC);
+        instance "isBridge" "()Z" => |vm, args| executable_flag(vm, args, 0x40);
         instance "getDeclaringClass" "()Ljava/lang/Class;" => |vm, args| {
             let Some(method) = executable(vm, args[0]) else { return Err(npe(vm)); };
             vm.class_obj(method.class).map_err(nat_fatal)
@@ -755,6 +1040,8 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "getDeclaredConstructor" "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;" => class_get_declared_constructor;
     ["Ljava/lang/reflect/Constructor;"]
         instance "getModifiers" "()I" => constructor_modifiers;
+        instance "getDeclaredAnnotations" "()[Ljava/lang/annotation/Annotation;" => rooted_native!(executable_declared_annotations);
+        instance "getAnnotations" "()[Ljava/lang/annotation/Annotation;" => rooted_native!(executable_declared_annotations);
         instance "newInstance" "([Ljava/lang/Object;)Ljava/lang/Object;" => constructor_new_instance;
     ["Ljava/lang/reflect/Array;"] static "newInstance" "(Ljava/lang/Class;I)Ljava/lang/Object;" => array_new_instance;
     ["Ljava/lang/Class;"] instance "getDeclaredField" "(Ljava/lang/String;)Ljava/lang/reflect/Field;" => class_get_declared_field;
@@ -785,8 +1072,11 @@ fn public_lookup_filters_nonpublic_members_and_preserves_throwable_target() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let cid = vm.ensure_class_by_desc("Ljava/lang/Object;").unwrap();
     let object = vm.class_obj(cid).unwrap();
-    let constructor = vm.classes[cid as usize].methods.iter()
-        .position(|m| vm.str_of(m.name) == "<init>" && m.args.is_empty()).unwrap();
+    let constructor = vm.classes[cid as usize]
+        .methods
+        .iter()
+        .position(|m| vm.str_of(m.name) == "<init>" && m.args.is_empty())
+        .unwrap();
     vm.classes[cid as usize].methods[constructor].access_flags |= 1;
     public_constructor(&mut vm, &[object, JValue::Null]).unwrap();
     vm.classes[cid as usize].methods[constructor].access_flags &= !1;
@@ -796,15 +1086,35 @@ fn public_lookup_filters_nonpublic_members_and_preserves_throwable_target() {
     vm.classes[cid as usize].instance_fields.push((name, ty, 1));
     let key = vm.alloc_string("member");
     class_get_field(&mut vm, &[object, key]).unwrap();
-    vm.classes[cid as usize].instance_fields.last_mut().unwrap().2 = 2;
+    vm.classes[cid as usize]
+        .instance_fields
+        .last_mut()
+        .unwrap()
+        .2 = 2;
     assert!(class_get_field(&mut vm, &[object, key]).is_err());
-    let method = vm.classes[cid as usize].methods.iter()
-        .position(|m| vm.str_of(m.name) == "toString").unwrap();
+    let method = vm.classes[cid as usize]
+        .methods
+        .iter()
+        .position(|m| vm.str_of(m.name) == "toString")
+        .unwrap();
     vm.classes[cid as usize].methods[method].access_flags |= 1;
     let methods = public_methods(&mut vm, &[object]).unwrap();
-    let Some(Native::Array(ArrayData::Obj(values))) = payload(&vm, methods) else { panic!() };
+    let Some(Native::Array(ArrayData::Obj(values))) = payload(&vm, methods) else {
+        panic!()
+    };
     assert!(values.iter().any(|v| matches!(payload(&vm, *v), Some(Native::ReflectMethod { slot, .. }) if *slot as usize == method)));
     let cause = vm.err_iae("cause");
-    let NatErr::Throw(id) = invocation_target(&mut vm, cause) else { panic!() };
-    assert_eq!(vm.invoke_virtual_args(JValue::Obj(id), "getTargetException", "()Ljava/lang/Throwable;", vec![]).unwrap(), JValue::Obj(cause));
+    let NatErr::Throw(id) = invocation_target(&mut vm, cause) else {
+        panic!()
+    };
+    assert_eq!(
+        vm.invoke_virtual_args(
+            JValue::Obj(id),
+            "getTargetException",
+            "()Ljava/lang/Throwable;",
+            vec![]
+        )
+        .unwrap(),
+        JValue::Obj(cause)
+    );
 }

@@ -28,9 +28,54 @@ fn class_annotation(vm: &mut Vm, args: &[JValue]) -> R {
     make_annotation(vm, annotation, dex_idx, elements)
 }
 
+const ACC_ANNOTATION: u32 = 0x2000;
+const ANNOTATION: &str = "Ljava/lang/annotation/Annotation;";
+
+fn declared_annotations(vm: &mut Vm, args: &[JValue]) -> R {
+    let descriptor = match class_cop(vm, args[0]) {
+        Some(ClassOrPrim::Class(class)) => vm.str_of(vm.classes[*class as usize].descriptor),
+        _ => "",
+    };
+    let Some((dex_idx, def_idx)) = vm.class_location(descriptor) else {
+        return alloc_empty_arr(vm, ANNOTATION);
+    };
+    let dex = vm.dex_at(dex_idx);
+    let annotations = dex
+        .declared_runtime_annotations(&dex.classes[def_idx])
+        .map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))?;
+    annotation_array(vm, dex_idx, annotations)
+}
+
+pub(super) fn annotation_array(vm: &mut Vm, dex_idx: u32, annotations: Vec<Annotation>) -> R {
+    let mut result = Vec::with_capacity(annotations.len());
+    for elements in annotations {
+        let class = vm
+            .ensure_class_by_type(dex_idx, elements.type_idx)
+            .map_err(nat_fatal)?;
+        result.push(make_annotation(vm, class, dex_idx, elements)?);
+    }
+    alloc_arr(vm, ANNOTATION, result.len(), || ArrayData::Obj(result))
+}
+
+fn is_annotation(vm: &mut Vm, args: &[JValue]) -> R {
+    let matches = match class_cop(vm, args[0]) {
+        Some(ClassOrPrim::Class(class)) => {
+            vm.classes[*class as usize].access_flags & ACC_ANNOTATION != 0
+        }
+        _ => false,
+    };
+    Ok(JValue::Int(i32::from(matches)))
+}
+
+fn annotation_type(vm: &mut Vm, args: &[JValue]) -> R {
+    require_payload!(vm, args[0] => Native::ReflectAnnotation { .. });
+    let class = vm.object_class(args[0]).ok_or_else(|| npe(vm))?;
+    vm.class_obj(class).map_err(nat_fatal)
+}
+
 pub(super) fn make_annotation(vm: &mut Vm, class: u32, dex_idx: u32, elements: Annotation) -> R {
     let annotation = &vm.classes[class as usize];
-    if annotation.access_flags & 0x2000 == 0 || !annotation.is_interface {
+    if annotation.access_flags & ACC_ANNOTATION == 0 || !annotation.is_interface {
         return Err(iae(vm, "annotation interface required"));
     }
     let descriptor = vm.str_of(annotation.descriptor).to_owned();
@@ -177,5 +222,21 @@ fn convert_value(vm: &mut Vm, dex_idx: u32, descriptor: &str, value: &EncodedVal
 }
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
-    ["Ljava/lang/Class;"] instance "getAnnotation" "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;" => rooted_native!(class_annotation);
+    ["Ljava/lang/Class;"]
+        instance "getAnnotation" "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;" => rooted_native!(class_annotation);
+        instance "getDeclaredAnnotations" "()[Ljava/lang/annotation/Annotation;" => rooted_native!(declared_annotations);
+        instance "isAnnotation" "()Z" => is_annotation;
+    [ANNOTATION] instance "annotationType" "()Ljava/lang/Class;" => annotation_type;
 };
+
+#[test]
+fn declared_class_annotations_preserve_runtime_visibility_and_type() {
+    let dex = include_bytes!("../../../../../../../Tests/Fixtures/declared-annotation.dex");
+    let mut context = crate::Context::new_with(dex, crate::SandboxOptions::allow_all()).unwrap();
+    assert_eq!(
+        context
+            .call("Lapp/cloudstream/DeclaredAnnotationFixture;", "run", &[])
+            .unwrap(),
+        JValue::Int(1)
+    );
+}
