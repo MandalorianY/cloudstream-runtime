@@ -35,18 +35,22 @@ fn cloudstream_context_facades_use_the_same_android_application() {
     let sdk = include_bytes!("../../../../Resources/Cloudstream/cloudstream.dex");
     let mut runtime = Runtime::prepare(FIXTURE, &[sdk]).unwrap();
     let vm = runtime.context.vm();
-    let jvm = vm.invoke_static(
-        "Lcom/lagradost/api/ContextHelper_jvmKt;",
-        "getContext",
-        "()Ljava/lang/Object;",
-        vec![],
-    ).unwrap();
-    let android = vm.invoke_static(
-        "Lcom/lagradost/api/ContextHelper_androidKt;",
-        "getContext",
-        "()Ljava/lang/Object;",
-        vec![],
-    ).unwrap();
+    let jvm = vm
+        .invoke_static(
+            "Lcom/lagradost/api/ContextHelper_jvmKt;",
+            "getContext",
+            "()Ljava/lang/Object;",
+            vec![],
+        )
+        .unwrap();
+    let android = vm
+        .invoke_static(
+            "Lcom/lagradost/api/ContextHelper_androidKt;",
+            "getContext",
+            "()Ljava/lang/Object;",
+            vec![],
+        )
+        .unwrap();
     assert_eq!(android, jvm);
     assert_eq!(
         vm.class_desc_str(vm.arena.objects[android.as_obj() as usize].class),
@@ -79,14 +83,20 @@ fn combined_discovery_preserves_scheduled_source_metadata() {
     let combined =
         operations::execute(package, &[], &request, &HostCapabilities::default()).unwrap();
     let host = HostCapabilities {
-        http: Some(std::sync::Arc::new(|_| dexvm::vm::native::http::HttpResp::ok("{}"))),
+        http: Some(std::sync::Arc::new(|_| {
+            dexvm::vm::native::http::HttpResp::ok("{}")
+        })),
         browser: Some(std::sync::Arc::new(|_| Ok(json!({"available": false})))),
         ..Default::default()
     };
     let scheduled = operations::execute(package, &[], &request, &host).unwrap();
     let sources = &scheduled["value"][0]["sources"];
     assert_eq!(sources, &combined["value"][0]["sources"]);
-    assert!(sources.as_array().unwrap().iter().any(|source| source["supportsBackupURLs"] == true));
+    assert!(sources
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|source| source["supportsBackupURLs"] == true));
     assert_eq!(combined, legacy_discovery(package, &request));
 }
 

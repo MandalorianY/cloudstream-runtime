@@ -222,12 +222,16 @@ impl Scan<'_> {
             let previous = result.take();
             match *instruction {
                 Insn::Invoke(kind, index, args) => {
-                    if dex_index < self.package_dexes && args.count > 0
+                    if dex_index < self.package_dexes
+                        && args.count > 0
                         && matches!(kind, InvokeKind::Virtual | InvokeKind::Interface)
                     {
                         if let Some(Fact::New(ty)) = fact(&facts, args.reg_at(0)) {
-                            self.bytecode.receivers.entry((dex_index, ty, index))
-                                .or_default().add(site_at(offset));
+                            self.bytecode
+                                .receivers
+                                .entry((dex_index, ty, index))
+                                .or_default()
+                                .add(site_at(offset));
                         } else {
                             self.bytecode.unknown_receivers += 1;
                         }
@@ -238,7 +242,9 @@ impl Scan<'_> {
                             .and_then(|(_, _, n)| dex.strings.get(n as usize))
                             == Some("setOpenSettings")
                     {
-                        if let Some(Fact::New(ty) | Fact::Declared(ty)) = fact(&facts, args.reg_at(1)) {
+                        if let Some(Fact::New(ty) | Fact::Declared(ty)) =
+                            fact(&facts, args.reg_at(1))
+                        {
                             self.graph.settings.insert(dex.type_descriptor(ty).into());
                         }
                     }
@@ -247,13 +253,18 @@ impl Scan<'_> {
                 Insn::CheckCast(register, target) | Insn::InstanceOf(_, register, target) => {
                     // A field's declared type can hide a compatible subtype. Only a
                     // known allocation followed by a mandatory cast is actionable.
-                    if dex_index < self.package_dexes && matches!(instruction, Insn::CheckCast(..)) {
+                    if dex_index < self.package_dexes && matches!(instruction, Insn::CheckCast(..))
+                    {
                         if let Some(Fact::New(source)) = fact(&facts, u16::from(register)) {
                             let pair = (
                                 dex.type_descriptor(source).to_owned(),
                                 dex.type_descriptor(target).to_owned(),
                             );
-                            self.bytecode.object_casts.entry(pair).or_default().add(site_at(offset));
+                            self.bytecode
+                                .object_casts
+                                .entry(pair)
+                                .or_default()
+                                .add(site_at(offset));
                         }
                     }
                     if let Some(Fact::Array(source)) = fact(&facts, u16::from(register)) {

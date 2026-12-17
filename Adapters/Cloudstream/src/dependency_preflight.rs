@@ -1,7 +1,7 @@
 //! Offline symbolic linkage through the production VM and adapter registrations.
-use super::{operations::sdk_libraries, Runtime};
 #[cfg(test)]
 use super::operations::BUNDLED_SDK;
+use super::{operations::sdk_libraries, Runtime};
 use dexvm::vm::{error::JvmError, Vm};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -31,7 +31,11 @@ pub fn scan(package: &[u8]) -> Result<Value, String> {
     let mut report = scan_context(package, false)?;
     // Only the preferences operation installs the headless Android UI adapter.
     // Use a fresh VM, so registrations cannot mask playback or discovery gaps.
-    if report["reachable_methods"]["settings"].as_u64().unwrap_or(0) > 0 {
+    if report["reachable_methods"]["settings"]
+        .as_u64()
+        .unwrap_or(0)
+        > 0
+    {
         let settings = scan_context(package, true)?;
         if settings["package_decode_errors"] != 0 || settings["shared_decode_errors"] != 0 {
             return Err("incomplete settings instruction decoding".into());
@@ -46,7 +50,12 @@ fn scope_settings(report: &mut Value, mut settings: Value) {
     let key = |gap: &Value| (gap["kind"].to_string(), gap["symbol"].to_string());
     let mut remaining = BTreeMap::new();
     for mut gap in settings["gaps"].take().as_array_mut().unwrap().drain(..) {
-        if gap["possible_features"].as_array().unwrap().iter().any(|f| f == "settings") {
+        if gap["possible_features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f == "settings")
+        {
             gap["possible_features"] = json!(["settings"]);
             remaining.insert(key(&gap), gap);
         }
@@ -117,10 +126,14 @@ fn scan_context(package: &[u8], settings: bool) -> Result<Value, String> {
     // pairs too: they identify which packages need retesting after a VM change.
     let mut object_casts = Vec::new();
     for ((from, to), sites) in std::mem::take(&mut scan.bytecode.object_casts) {
-        let compatible = scan.vm.check_class_linkage(&from).and_then(|source| {
-            let target = scan.vm.check_class_linkage(&to)?;
-            scan.vm.is_assignable(source, target)
-        }).ok();
+        let compatible = scan
+            .vm
+            .check_class_linkage(&from)
+            .and_then(|source| {
+                let target = scan.vm.check_class_linkage(&to)?;
+                scan.vm.is_assignable(source, target)
+            })
+            .ok();
         let symbol = format!("{from} -> {to}");
         object_casts.push(json!({
             "symbol": symbol, "compatible": compatible, "count": sites.count,
@@ -128,9 +141,14 @@ fn scan_context(package: &[u8], settings: bool) -> Result<Value, String> {
         }));
         // Missing owners are already reported by the normal type checks.
         if compatible == Some(false) {
-            scan.gaps.insert(("object_assignability", symbol), Gap {
-                package: true, sites, ..Gap::default()
-            });
+            scan.gaps.insert(
+                ("object_assignability", symbol),
+                Gap {
+                    package: true,
+                    sites,
+                    ..Gap::default()
+                },
+            );
         }
     }
     let mut receivers = Vec::new();
@@ -138,8 +156,11 @@ fn scan_context(package: &[u8], settings: bool) -> Result<Value, String> {
         let receiver = scan.vm.dex_at(dex).type_descriptor(ty).to_owned();
         let method = scan.vm.method_ref(dex, index).map_err(|e| e.to_string())?;
         let owner = scan.vm.str_of(method.class_desc).to_owned();
-        let symbol = format!("{receiver}->{}{} via {owner}",
-            scan.vm.str_of(method.name), scan.vm.str_of(method.sig));
+        let symbol = format!(
+            "{receiver}->{}{} via {owner}",
+            scan.vm.str_of(method.name),
+            scan.vm.str_of(method.sig)
+        );
         let status = match scan.vm.check_class_linkage(&receiver) {
             Err(_) => "unresolved",
             Ok(id) => match scan.vm.inspect_receiver_target(id, &method) {
@@ -153,9 +174,14 @@ fn scan_context(package: &[u8], settings: bool) -> Result<Value, String> {
             "possible_features": sites.features(&labels),
         }));
         if status == "missing" {
-            scan.gaps.insert(("receiver_method", symbol), Gap {
-                package: true, sites, ..Gap::default()
-            });
+            scan.gaps.insert(
+                ("receiver_method", symbol),
+                Gap {
+                    package: true,
+                    sites,
+                    ..Gap::default()
+                },
+            );
         }
     }
     let mut reachable = BTreeMap::new();
@@ -385,14 +411,20 @@ mod tests {
             {"kind":"class","symbol":"B","possible_features":["settings"]},
             {"kind":"class","symbol":"C","possible_features":[]}
         ]});
-        scope_settings(&mut report, json!({"gaps":[
-            {"kind":"method","symbol":"B->open","possible_features":["settings","search"]}
-        ]}));
-        assert_eq!(report["gaps"], json!([
-            {"kind":"class","symbol":"A","possible_features":["playback"]},
-            {"kind":"class","symbol":"C","possible_features":[]},
-            {"kind":"method","symbol":"B->open","possible_features":["settings"]}
-        ]));
+        scope_settings(
+            &mut report,
+            json!({"gaps":[
+                {"kind":"method","symbol":"B->open","possible_features":["settings","search"]}
+            ]}),
+        );
+        assert_eq!(
+            report["gaps"],
+            json!([
+                {"kind":"class","symbol":"A","possible_features":["playback"]},
+                {"kind":"class","symbol":"C","possible_features":[]},
+                {"kind":"method","symbol":"B->open","possible_features":["settings"]}
+            ])
+        );
     }
 
     #[test]
@@ -403,8 +435,11 @@ mod tests {
         let concrete = vm.check_class_linkage("Ljava/util/ArrayList;").unwrap();
         let unrelated = vm.check_class_linkage("Ljava/lang/Object;").unwrap();
         let method = MethodRef {
-            class_desc: vm.intern("Ljava/util/List;"), name: vm.intern("get"),
-            sig: vm.intern("(I)Ljava/lang/Object;"), args: vec![], ret: 0,
+            class_desc: vm.intern("Ljava/util/List;"),
+            name: vm.intern("get"),
+            sig: vm.intern("(I)Ljava/lang/Object;"),
+            args: vec![],
+            ret: 0,
         };
         assert!(vm.inspect_method_linkage(list, &method).is_some());
         assert!(vm.inspect_receiver_target(concrete, &method).is_some());
@@ -455,18 +490,31 @@ fn sdk_extractor_linkage() {
     let mut roots = 0;
     for index in 0..scan.vm.dex_at(sdk).methods.len() as u32 {
         let reference = scan.vm.method_ref(sdk, index).unwrap();
-        if scan.vm.str_of(reference.class_desc).starts_with("Lcom/lagradost/cloudstream3/extractors/") {
+        if scan
+            .vm
+            .str_of(reference.class_desc)
+            .starts_with("Lcom/lagradost/cloudstream3/extractors/")
+        {
             scan.check(sdk, Reference::Method(index)).unwrap();
             roots += 1;
         }
     }
-    assert!(roots >= 4975, "unexpectedly reduced SDK extractor coverage: {roots}");
+    assert!(
+        roots >= 4975,
+        "unexpectedly reduced SDK extractor coverage: {roots}"
+    );
     while let Some((dex, reference)) = scan.pending.pop_front() {
         if scan.seen.insert((dex, reference)) {
             scan.check(dex, reference).unwrap();
         }
     }
     let candidates: Vec<_> = scan.gaps.keys().collect();
-    println!("SDK inventory: {}", json!({"root_methods":roots,"candidates":candidates}));
-    assert!(candidates.is_empty(), "unresolved extractor signatures: {candidates:?}");
+    println!(
+        "SDK inventory: {}",
+        json!({"root_methods":roots,"candidates":candidates})
+    );
+    assert!(
+        candidates.is_empty(),
+        "unresolved extractor signatures: {candidates:?}"
+    );
 }
