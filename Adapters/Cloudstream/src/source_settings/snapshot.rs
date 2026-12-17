@@ -300,4 +300,27 @@ mod tests {
         assert_eq!(configured["value"][0], edited);
         assert_eq!(configured["value"][1], discovered["value"][1]);
     }
+
+    #[test]
+    fn sources_rejects_an_acknowledged_but_ignored_override() {
+        use extension_runtime_core::{status::Status, ExtensionAdapter};
+
+        let package = include_bytes!("../../../../Tests/Fixtures/extension-settings-fixture.dex");
+        let host = HostCapabilities::default();
+        let mut request = json!({
+            "pluginClass": "Lapp/cloudstream/GenericSettingsFixture$SnapshotPlugin;",
+            "operation": "sources",
+            "sourceOverrides": [{"key":"one","name":"First Source","isEnabled":true,
+                "primaryURL":"https://ignored.example","backupURLs":["https://mirror.example"]}],
+            "useBundledSDK": true,
+        });
+        let failure = crate::operations::CloudstreamAdapter
+            .execute(package, &[], &request.to_string(), &host)
+            .unwrap_err();
+        assert_eq!(failure.code, Status::ProviderFailure);
+        assert_eq!(failure.message, "extension rejected source settings");
+
+        request["operation"] = json!("describe");
+        assert!(crate::operations::execute(package, &[], &request, &host).is_ok());
+    }
 }

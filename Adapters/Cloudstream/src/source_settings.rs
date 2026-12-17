@@ -14,7 +14,11 @@ pub trait SourceSettingsAdapter {
 pub type SourceAdapterFactory =
     fn(&mut Runtime, usize) -> Result<Vec<Box<dyn SourceSettingsAdapter>>, String>;
 pub fn default_factories() -> Vec<SourceAdapterFactory> {
-    vec![snapshot::discover, named_sources::discover, provider::registered_provider]
+    vec![
+        snapshot::discover,
+        named_sources::discover,
+        provider::registered_provider,
+    ]
 }
 
 // Discover initialized singletons by their methods without activating unused guest classes.
@@ -30,13 +34,16 @@ fn candidates(runtime: &mut Runtime, contract: &[(&str, &str)]) -> Vec<String> {
 
 fn matches_contract(vm: &dexvm::vm::Vm, index: usize, contract: &[(&str, &str)]) -> bool {
     let class = &vm.classes[index];
-    class.static_fields.keys().any(|(name, ty)| {
-        vm.str_of(*name) == "INSTANCE" && *ty == class.descriptor
-    }) && contract.iter().all(|(name, sig)| {
-        class.methods.iter().any(|m| {
-            !m.static_method && vm.str_of(m.name) == *name && vm.str_of(m.sig) == *sig
+    class
+        .static_fields
+        .keys()
+        .any(|(name, ty)| vm.str_of(*name) == "INSTANCE" && *ty == class.descriptor)
+        && contract.iter().all(|(name, sig)| {
+            class
+                .methods
+                .iter()
+                .any(|m| !m.static_method && vm.str_of(m.name) == *name && vm.str_of(m.sig) == *sig)
         })
-    })
 }
 
 impl Runtime {
@@ -128,6 +135,74 @@ fn source_key(settings: &Value) -> Result<&str, String> {
         .or_else(|| settings["name"].as_str())
         .ok_or_else(|| "missing source identity".into())
 }
+
+/// A guest can acknowledge a setter without making the requested edit.
+pub(super) fn confirm_overrides(sources: Value, overrides: &Value) -> Result<Value, String> {
+    let Some(overrides) = overrides.as_array().filter(|items| !items.is_empty()) else {
+        return Ok(sources);
+    };
+    let actual = sources.as_array().ok_or("invalid source schema")?;
+    for expected in overrides {
+        let key = source_key(expected)?;
+        let primary = &expected["primaryURL"];
+        let matches = actual
+            .iter()
+            .find(|source| source_key(source).ok() == Some(key))
+            .is_some_and(|source| {
+                source["isEnabled"] == expected["isEnabled"]
+                    && (primary.is_null()
+                        || primary.as_str() == Some("")
+                        || &source["primaryURL"] == primary)
+                    && expected
+                        .get("backupURLs")
+                        .is_none_or(|backups| &source["backupURLs"] == backups)
+            });
+        if !matches {
+            return Err("extension rejected source settings".into());
+        }
+    }
+    Ok(sources)
+}
+
 fn encoded(runtime: &mut Runtime, value: JValue) -> Result<Value, String> {
     jsoncodec::encode(runtime.context.vm(), value, 0).map_err(|e| format!("{e:?}"))
+}
+
+#[test]
+fn read_back_uses_identity_and_checks_only_requested_values() {
+    let sources = json!([
+        {"key":"one","name":"Renamed","isEnabled":true,"primaryURL":"https://one.example",
+         "backupURLs":["https://first.example","https://second.example"]},
+        {"name":"Legacy","isEnabled":false,"primaryURL":"https://legacy.example","backupURLs":[]}
+    ]);
+    let requested = json!([
+        {"key":"one","name":"Old name","isEnabled":true,"primaryURL":"",
+         "backupURLs":["https://first.example","https://second.example"]},
+        {"name":"Legacy","isEnabled":false}
+    ]);
+    assert_eq!(
+        confirm_overrides(sources.clone(), &requested).unwrap(),
+        sources
+    );
+    assert_eq!(
+        confirm_overrides(sources.clone(), &Value::Null).unwrap(),
+        sources
+    );
+
+    for (field, value) in [
+        ("key", json!("missing")),
+        ("isEnabled", json!(false)),
+        ("primaryURL", json!("https://ignored.example")),
+        (
+            "backupURLs",
+            json!(["https://second.example", "https://first.example"]),
+        ),
+    ] {
+        let mut changed = requested.clone();
+        changed[0][field] = value;
+        assert_eq!(
+            confirm_overrides(sources.clone(), &changed).unwrap_err(),
+            "extension rejected source settings",
+        );
+    }
 }
