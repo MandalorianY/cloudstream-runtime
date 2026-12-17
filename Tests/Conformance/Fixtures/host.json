@@ -1,0 +1,12 @@
+{
+  "package":{"archive":"Tests/Fixtures/concurrent-lookup.cs3","operation":"discover","useBundledSDK":true},
+  "catalog":{"operation":"search","value":{"items":[{"score":{"data":825000000}}]}},
+  "episodes":{"operation":"details","value":{"episodes":{"None":[{"data":"a"},{"data":"a"}],"Subbed":[{"data":"a","rating":90}]}}},
+  "cookies":{"url":"https://a.example/dir/a","nowMillis":1000,"set":"sid=test; Secure; Path=/dir; Max-Age=1","reads":[["https://a.example/dir/x",1000],["http://a.example/dir/x",1000],["https://a.example/directory",1000],["https://b.example/dir/x",1000],["https://a.example/dir/x",2000]]},
+  "browser":{"steps":["open","post:first","post:second","drain","post:late","destroy","drain"]},
+  "settings":{"before":{"file":{"deleted":1,"peer":2}},"current":{"file":{"deleted":1,"peer":3},"other":{"key":4}},"after":{"file":{"peer":2}}},
+  "streams":{"operation":"streams","value":{"links":[{"source":"A"},{"source":"A B"}],"subtitles":[{"lang":"A B en","url":"x"},{"lang":"A B en","url":"x"}]}},
+  "drm":{"operation":"streams","value":[{"isDash":true,"uuid":{"mostSigBits":0,"leastSigBits":-1}}]},
+  "cancellation":{"steps":["submit:1","cancel:1","complete:1"]},
+  "concurrency":{"steps":["submit:a","submit:b","complete:b:second","complete:a:first"]}
+}

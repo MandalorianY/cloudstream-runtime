@@ -1,0 +1,6 @@
+{
+  "redirects": [true,true,false,false,false,false],
+  "cookies": [false,true,false,false],
+  "text": ["A","A","€","é"],
+  "identity": [[["User-Agent","Device"],["Cookie","session=test"]],[["user-agent","guest"],["Cookie","explicit"]]]
+}

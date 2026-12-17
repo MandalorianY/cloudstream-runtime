@@ -1,0 +1,66 @@
+{
+  "capabilities": {
+    "dex": "DEX execution",
+    "http": "Live HTTP",
+    "javascript": "Headless JavaScript",
+    "webview": "Interactive WebView",
+    "challenges": "Browser challenge completion",
+    "in_process": "In-process execution",
+    "isolated": "Isolated helper execution"
+  },
+  "platforms": {
+    "ios": {
+      "label": "iOS",
+      "implemented": [
+        "dex",
+        "http",
+        "javascript",
+        "webview",
+        "challenges",
+        "in_process",
+        "isolated"
+      ],
+      "required": [
+        "in_process",
+        "isolated",
+        "challenges"
+      ]
+    },
+    "tvos": {
+      "label": "Apple TV (tvOS)",
+      "implemented": [
+        "dex",
+        "http",
+        "javascript",
+        "in_process"
+      ],
+      "limited": {
+        "webview": "No interactive browser for challenges. Headless JavaScript is separate.",
+        "challenges": "No interactive challenge presentation on this host."
+      },
+      "required": [
+        "in_process"
+      ],
+      "missing": {
+        "isolated": "This host only provides in-process execution."
+      }
+    },
+    "reference": {
+      "label": "Offline reference",
+      "implemented": [
+        "dex",
+        "javascript",
+        "in_process"
+      ],
+      "not_applicable": {
+        "http": "Fixture responses only; no sockets.",
+        "webview": "No UI or browser grant.",
+        "challenges": "No interactive browser.",
+        "isolated": "Single-process example."
+      },
+      "required": [
+        "in_process"
+      ]
+    }
+  }
+}
