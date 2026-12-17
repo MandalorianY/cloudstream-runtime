@@ -1,0 +1,86 @@
+"""Make entry points for the standalone extension scanner."""
+import argparse
+from datetime import datetime, timezone
+from http.client import HTTPException
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import mkdtemp
+from zipfile import BadZipFile
+
+from compatibility_scan import ROOT, archive_for, read_json, sanitize
+from catalog_snapshot import snapshot
+from extension_report import cases, compare, dashboard
+
+
+def build_probe():
+    command = ["cargo", "build", "--locked", "-p", "cloudstream-runtime", "--bin", "runtime-probe",
+               "--message-format=json-render-diagnostics"]
+    events = subprocess.check_output(command, cwd=ROOT, text=True)
+    return next(e["executable"] for line in events.splitlines()
+                if (e := json.loads(line)).get("executable") and e["target"]["name"] == "runtime-probe")
+
+
+def run(action, env):
+    jobs = int(env.get("JOBS") or 4)
+    if not 1 <= jobs <= 8:
+        raise ValueError("JOBS must be 1–8")
+    key = {"scan": "REPO", "diagnose": "PACKAGE", "regression-check": "CASES"}[action]
+    source = env.get(key)
+    if not source:
+        raise ValueError(f"{action} requires {key}")
+    repair = action == "regression-check"
+    previous = None
+    if repair:
+        previous = read_json(Path(source))
+        if previous.get("schema") != 1 or not previous.get("cases"):
+            raise ValueError("expected generated cases.json")
+    elif env.get("BASELINE"):
+        previous = cases(read_json(Path(env["BASELINE"])))
+    if previous is not None and not previous["cases"]:
+        raise ValueError("baseline contains no cases")
+    if env.get("OUT"):
+        folder = Path(env["OUT"]).resolve()
+        folder.mkdir(parents=True, exist_ok=False)
+    else:
+        root = ROOT / "build/compatibility"
+        root.mkdir(parents=True, exist_ok=True)
+        folder = Path(mkdtemp(prefix=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-"), dir=root))
+    print("Output:", folder, flush=True)
+    if repair:
+        data = Path(source).resolve().parent / "snapshot"
+        catalog = read_json(data / "catalog-index.json")
+        results = read_json(data / "download-index.json")
+        for entry in results:
+            if entry["status"] == "downloaded":
+                path = archive_for(entry, data, catalog)
+                if path.name != entry["file"]:
+                    raise ValueError("snapshot filename mismatch")
+    else:
+        data = folder / "snapshot"
+        results = snapshot(data, jobs, **{key.lower(): source})
+    failed = [f"Download {i}: {r.get('error', 'unavailable')}" for i, r in enumerate(results, 1)
+              if r["status"] != "downloaded"]
+    if len(failed) == len(results):
+        raise ValueError("no verified downloads; see snapshot/download-index.json")
+    subprocess.run([sys.executable, Path(__file__).with_name("compatibility_scan.py"),
+                    "--snapshot", data, "--probe", build_probe(), "--jobs", str(jobs),
+                    "--write-api-report", folder / "api.md", "--write-live-matrix", folder / "live.json",
+                    "--output", folder / "scan.json"], check=True, stdout=subprocess.DEVNULL)
+    report = read_json(folder / "scan.json")
+    issues = compare(previous, report, repair) if previous else []
+    dashboard(folder, report, issues, failed, generate_cases=not repair)
+    print(f"{len(report['packages'])} unique packages, {len(failed)} download failures, {len(issues)} regression failures")
+    print("Dashboard:", folder / "index.html")
+    return int(bool(failed or issues or any(p.get("probe_error") for p in report["packages"])))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["scan", "diagnose", "regression-check"])
+    try:
+        sys.exit(run(parser.parse_args().action, os.environ))
+    except (ValueError, KeyError, BadZipFile, HTTPException, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(sanitize(str(error)))
