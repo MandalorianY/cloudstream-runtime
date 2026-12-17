@@ -1,6 +1,8 @@
-# Cloudstream Runtime
+# Cloudstream DEX Runtime
 
 Run Cloudstream CS3 extensions without Android or a UI. This Rust runtime interprets DEX bytecode and exposes Rust, C and Swift interfaces.
+
+Alternative title: Yet Another Rust Rewrite
 
 Embed the DEX interpreter in an application or drive it from a command line.
 The host supplies network access, storage and browser interaction. The runtime
@@ -79,13 +81,13 @@ set to the last verified revision if conformance changes unexpectedly.
 
 ## Troubleshooting
 
-| Symptom | First check |
-| --- | --- |
-| Make cannot find Python | Set `PYTHON` to the Python 3.14 executable, not the system Python. |
-| Bindgen cannot locate Clang | Install libclang and point `LIBCLANG_PATH` at the directory containing its shared library. |
-| SDK rejected | Check `CLOUDSTREAM_SDK_DIR` and run `make repository-check`; restore exact bytes rather than editing digests. |
+| Symptom                         | First check                                                                                                     |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Make cannot find Python         | Set `PYTHON` to the Python 3.14 executable, not the system Python.                                              |
+| Bindgen cannot locate Clang     | Install libclang and point `LIBCLANG_PATH` at the directory containing its shared library.                      |
+| SDK rejected                    | Check `CLOUDSTREAM_SDK_DIR` and run `make repository-check`; restore exact bytes rather than editing digests.   |
 | Browser interaction unavailable | Check the host grants and [platform matrix](Tests/Conformance/README.md). Headless JavaScript is not a WebView. |
-| Changing the build directory | Set `CARGO_TARGET_DIR` for Cargo output. Reports still go under `build/conformance/`. |
+| Changing the build directory    | Set `CARGO_TARGET_DIR` for Cargo output. Reports still go under `build/conformance/`.                           |
 
 ## Loading the Cloudstream SDK
 
@@ -141,7 +143,7 @@ library is built separately. Check [distribution requirements](CONTRIBUTING.md#d
 before publishing a source snapshot or binary.
 
 - dexvm 0.2.1: https://github.com/tachibana-shin/dexvm , pinned commit `38d3438d7e36b5c2c17414029fd36b2d717eefcb`, Apache-2.0; vendored source and LICENSE under Vendor/dexvm. Transitive versions are locked in Cargo.lock. QuickJS uses the bindgen feature to generate missing Apple Simulator bindings.
-- Cloudstream SDK: [official classes.jar](https://github.com/recloudstream/cloudstream/releases/download/pre-release/classes.jar), released 2026-12-16 at [`744105c`](https://github.com/recloudstream/cloudstream/tree/744105c80e0cb7069ccffce52300fafaa33ddd3e). The pre-release URL is mutable; verify the [pinned metadata](Adapters/Cloudstream/SDK/cloudstream-release.json) before conversion. Input SHA-256 `f594708e11613dd541d74512640f3d9273217ddef949b64050e4307c2489f389`. Converted with Android Build Tools 37.0.0 (`d8 --release --min-api 26`); DEX SHA-256 `12bb627504de3191a340963266f254eb04012684151c602d3028125b295d0c12`. [GPL-3.0 license](Adapters/Cloudstream/SDK/LICENSE).
+- Cloudstream SDK and NiceHttp: see the [source records and conversion checks](Sources/README.md) and the [pinned artifact register](distribution.json). The Cloudstream SDK retains its [GPL-3.0 license](Adapters/Cloudstream/SDK/LICENSE).
 - `catalog.cs3` is built from [CatalogFixture.java](Tests/Sources/CatalogFixture.java) with `bash scripts/build-isolation-fixture.sh --catalog`. It exercises the Apple bridge and a synthetic offline Home workload (20 shelves × 20 cards). Timings are not comparable to live providers.
 - Keep published packages outside the checkout. Run `make diagnose PACKAGE=/absolute/path/to/extension.cs3` locally; do not commit the package or generated reports.
 - RuntimeFixture.java is original test code. Its compiled DEX covers field shadowing, default primitive values, wide shifts, and an endless loop. Regenerate it and the original multidex fixture with `scripts/build-core-fixtures.sh` (javac --release 8 and D8 --min-api 26).
@@ -225,7 +227,6 @@ Each interaction recreates a fresh VM from the screen's initial preferences and 
 
 The compatibility investigation included [Movix's programmatic settings](https://github.com/Kraptor123/Cs-Karma/blob/master/Movix/src/main/kotlin/com/byayzen/MovixSettings.kt), [SoraStream's plugin registration](https://github.com/hexated/cloudstream-extensions-hexated/blob/master/SoraStream/src/main/kotlin/com/hexated/SoraStreamPlugin.kt), and [Cloudstream's example settings callback](https://github.com/recloudstream/TestPlugins/blob/master/ExampleProvider/src/main/kotlin/com/example/ExamplePlugin.kt).
 
-
 ### Progressive provider details
 
 Cloudstream providers can optionally implement
@@ -245,7 +246,6 @@ Repository compatibility probes now accept `CLOUDSTREAM_PROBE_PLUGIN_CLASS`,
 Set `CLOUDSTREAM_PROBE_DESCRIBE=1` for registration only. Optional HTTP captures
 and resolved stream output are local diagnostics and can contain sensitive URLs;
 keep them outside published reports. Repository compatibility remains an adapter concern and must be established separately for each tested package.
-
 
 ### Iterator-backed Kotlin sequences
 
@@ -282,8 +282,10 @@ collection methods are shared by all packages.
 ### Published-package compatibility scan
 
 [Public extension compatibility](.github/workflows/public-compatibility.yml)
-runs Mondays at 04:17 UTC or manually on `main`. It checks the Eclipsia and
-Phisher catalogs independently of pull requests. See [what it measures](Tools/Compatibility/README.md#public-ci).
+runs Mondays at 04:17 UTC or manually on `main`. It checks the Cs-Karma and
+Phisher98 catalogs independently of pull requests. The [per-extension reports](Tools/Compatibility/README.md#public-ci)
+group missing APIs, identify new and updated packages and flag regressions
+against the last successful run.
 
 Run `make scan REPO=https://example.org/repo.json` or
 `make diagnose PACKAGE=Tests/Fixtures/concurrent-lookup.cs3` for a dashboard,
