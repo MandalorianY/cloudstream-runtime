@@ -68,8 +68,11 @@ fn inflater(vm: &mut Vm, _: &[JValue]) -> R {
 // description, then an exact semantic ID. Never infer an action from a substring.
 fn action_label(name: &str) -> Option<&'static str> {
     match name {
-        "save" | "save_btn" | "btn_save" | "save_button" | "button_save" | "saveButton" | "btnSave" => Some("Save"),
-        "cancel" | "cancel_btn" | "btn_cancel" | "cancel_button" | "button_cancel" => Some("Cancel"),
+        "save" | "save_btn" | "btn_save" | "save_button" | "button_save" | "saveButton"
+        | "btnSave" => Some("Save"),
+        "cancel" | "cancel_btn" | "btn_cancel" | "cancel_button" | "button_cancel" => {
+            Some("Cancel")
+        }
         "close" | "close_btn" | "btn_close" | "close_button" | "button_close" => Some("Close"),
         _ => None,
     }
@@ -83,16 +86,33 @@ fn action_ids_are_exact() {
     assert_eq!(action_label("unsaved"), None);
 }
 
+fn layout_class(name: &str) -> String {
+    match name {
+        "View" => "Landroid/view/View;".to_owned(),
+        "WebView" => "Landroid/webkit/WebView;".to_owned(),
+        _ if name.contains('.') => format!("L{};", name.replace('.', "/")),
+        _ => format!("Landroid/widget/{};", name),
+    }
+}
+
 fn element(vm: &mut Vm, node: LayoutElement, resources: &dexvm::manifest::ResourceTable) -> R {
-    let class = if node.name == "View" {
-        "Landroid/view/View;".to_owned()
-    } else if node.name.contains('.') {
-        format!("L{};", node.name.replace('.', "/"))
-    } else {
-        format!("Landroid/widget/{};", node.name)
-    };
+    let class = layout_class(&node.name);
     let value = new(vm, &class)?;
-    let kind = if node.name.ends_with("EditText") {
+    let kind = if class == "Landroid/webkit/WebView;" {
+        let context = activity(vm, &[])?;
+        // This is a real brokered page, not a settings-map stand-in. Keep the
+        // control metadata separate from WebView state and its cookie scope.
+        let metadata = allocate(vm, "Ljava/lang/Object;")?;
+        retain(vm, metadata)?;
+        invoke(vm, value, "<init>", "(Landroid/content/Context;)V", vec![context])?;
+        if let Some(Native::BrowserView(browser)) = &mut vm.arena.objects[value.as_obj() as usize].native {
+            browser.settings_metadata = metadata;
+        } else {
+            return Err(failure(vm, "WebView did not create a browser page"));
+        }
+        string(vm, value, "text", "Open browser");
+        "browser"
+    } else if node.name.ends_with("EditText") {
         "text"
     } else if node.name.ends_with("CheckBox") || node.name.ends_with("RadioButton") {
         "toggle"
@@ -127,9 +147,16 @@ fn element(vm: &mut Vm, node: LayoutElement, resources: &dexvm::manifest::Resour
         let id = get(vm, value, "viewId").as_int() as u32;
         if !text(vm, description).is_empty() {
             set(vm, value, "text", description);
-        } else if let Some(label) = resources.identifiers.iter().find_map(|((kind, name), resource)| {
-            (kind == "id" && id != 0 && *resource == id).then(|| action_label(name)).flatten()
-        }) {
+        } else if let Some(label) =
+            resources
+                .identifiers
+                .iter()
+                .find_map(|((kind, name), resource)| {
+                    (kind == "id" && id != 0 && *resource == id)
+                        .then(|| action_label(name))
+                        .flatten()
+                })
+        {
             string(vm, value, "text", label);
         }
     }
@@ -139,6 +166,12 @@ fn element(vm: &mut Vm, node: LayoutElement, resources: &dexvm::manifest::Resour
     }
     Ok(value)
 }
+#[test]
+fn webview_layout_resolves_the_platform_class() {
+    assert_eq!(layout_class("WebView"), "Landroid/webkit/WebView;");
+    assert_eq!(layout_class("android.webkit.WebView"), "Landroid/webkit/WebView;");
+}
+
 fn inflate(vm: &mut Vm, a: &[JValue]) -> R {
     let id = if matches!(a[1], JValue::Int(_)) {
         a[1]
@@ -147,9 +180,12 @@ fn inflate(vm: &mut Vm, a: &[JValue]) -> R {
     }
     .as_int() as u32;
     let resources = table(vm).ok_or_else(|| failure(vm, "missing resources"))?;
-    let path = resources.path(id)
+    let path = resources
+        .path(id)
         .ok_or_else(|| failure(vm, "missing layout"))?;
-    let layout = vm.read_resource(&path).map_err(NatErr::Fatal)?
+    let layout = vm
+        .read_resource(&path)
+        .map_err(NatErr::Fatal)?
         .and_then(|bytes| parse_layout(&bytes).ok())
         .ok_or_else(|| failure(vm, "invalid layout"))?;
     element(vm, layout, &resources)
@@ -184,10 +220,24 @@ fn locale(vm: &mut Vm, _: &[JValue]) -> R {
     .map_err(NatErr::Fatal)
 }
 pub fn install(vm: &mut Vm) -> Result<(), String> {
-    register(vm, "Landroid/content/Context;", "obtainStyledAttributes", "([I)Landroid/content/res/TypedArray;", true, styled_attributes)?;
+    register(
+        vm,
+        "Landroid/content/Context;",
+        "obtainStyledAttributes",
+        "([I)Landroid/content/res/TypedArray;",
+        true,
+        styled_attributes,
+    )?;
     register(vm, TYPED_ARRAY, "getColor", "(II)I", true, fallback_color)?;
     register(vm, TYPED_ARRAY, "recycle", "()V", true, recycle_attributes)?;
-    register(vm, "Landroidx/fragment/app/Fragment;", "getResources", "()Landroid/content/res/Resources;", true, resources)?;
+    register(
+        vm,
+        "Landroidx/fragment/app/Fragment;",
+        "getResources",
+        "()Landroid/content/res/Resources;",
+        true,
+        resources,
+    )?;
     register(
         vm,
         "Landroid/content/res/Resources;",
@@ -289,4 +339,50 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         )?;
     }
     Ok(())
+}
+
+#[test]
+fn settings_webview_uses_a_brokered_page_until_the_user_closes_it() {
+    use std::{cell::RefCell, rc::Rc};
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::install(&mut vm).unwrap();
+    let operations = Rc::new(RefCell::new(Vec::new()));
+    let log = operations.clone();
+    vm.browser = Some(Rc::new(move |request| {
+        let c = &request["command"];
+        let operation = c["op"].as_str().unwrap();
+        log.borrow_mut().push((operation.to_owned(), c["visible"].as_bool()));
+        Ok(match operation {
+            "create" => json!({"session":"settings-fixture", "userAgent":"Fixture"}),
+            "dialog" => json!({}),
+            "poll" => json!({"events":[{"kind":"cancel"}]}),
+            other => panic!("unexpected browser operation {other}"),
+        })
+    }));
+    let view = element(
+        &mut vm,
+        LayoutElement {
+            name: "WebView".into(),
+            attributes: [("id".into(), ResEntry::Int(123))].into(),
+            children: Vec::new(),
+        },
+        &dexvm::manifest::ResourceTable::default(),
+    )
+    .unwrap();
+    assert!(matches!(vm.arena.objects[view.as_obj() as usize].native, Some(Native::BrowserView(_))));
+    assert_eq!(get(&vm, view, "viewId"), JValue::Int(123));
+    assert_eq!(operations.borrow().as_slice(), &[("create".into(), None)]);
+    let owner = new(&mut vm, "Landroid/widget/LinearLayout;").unwrap();
+    add(&mut vm, owner, view).unwrap();
+    screen(&mut vm, owner).unwrap();
+    let id = snapshot(&mut vm).unwrap()["children"][0]["id"].clone();
+    assert!(act(&mut vm, &json!({"kind":"browser", "id":id, "title":"wrong"})).is_err());
+    act(&mut vm, &json!({"kind":"browser", "id":id, "title":"Open browser"})).unwrap();
+    assert_eq!(operations.borrow().as_slice(), &[
+        ("create".into(), None),
+        ("dialog".into(), Some(true)),
+        ("poll".into(), None),
+        ("dialog".into(), Some(false)),
+    ]);
+    assert_eq!(snapshot(&mut vm).unwrap()["children"][0]["kind"], "browser");
 }
