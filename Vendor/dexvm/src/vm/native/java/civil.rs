@@ -4,14 +4,49 @@
 
 pub(crate) const DAY_MS: i64 = 86_400_000;
 
-pub(crate) fn days_from_civil(mut year: i32, month: i32, day: i32) -> i64 {
-    year -= i32::from(month <= 2);
-    let era = if year >= 0 { year } else { year - 399 } / 400;
-    let yoe = year - era * 400;
-    let shifted_month = month + if month > 2 { -3 } else { 9 };
-    let doy = (153 * shifted_month + 2) / 5 + day - 1;
+/// Java custom GMT offsets, plus the Runtime's existing signed UTC alias.
+pub(super) fn fixed_offset_millis(id: &str) -> Option<i32> {
+    let signed = id.strip_prefix("GMT").or_else(|| id.strip_prefix("UTC"))?;
+    let magnitude = signed.strip_prefix(['+', '-'])?;
+    if !magnitude.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+        return None;
+    }
+
+    let (h, m, s) = match magnitude.split_once(':') {
+        Some((h, tail)) => {
+            let (m, s) = tail.split_once(':').unwrap_or((tail, "00"));
+            (h, m, s)
+        }
+        None if magnitude.len() > 2 => {
+            let (h, m) = magnitude.split_at(magnitude.len() - 2);
+            (h, m, "00")
+        }
+        None => (magnitude, "00", "00"),
+    };
+    if !(1..=2).contains(&h.len()) || m.len() != 2 || s.len() != 2 {
+        return None;
+    }
+    let (h, m, s): (i32, i32, i32) = (h.parse().ok()?, m.parse().ok()?, s.parse().ok()?);
+    if h >= 24 || m >= 60 || s >= 60 {
+        return None;
+    }
+    let sign = if signed.starts_with('-') { -1 } else { 1 };
+    Some(sign * (h * 3_600_000 + m * 60_000 + s * 1_000))
+}
+
+pub(crate) fn days_from_civil(year: i32, month: i32, day: i32) -> i64 {
+    let year = i64::from(year) - i64::from(month <= 2);
+    let month0 = i64::from(month) + if month > 2 { -3 } else { 9 };
+    epoch_day_from_march(year, month0, i64::from(day))
+}
+
+/// Convert March-based fields (March is month zero), without validation.
+pub(super) fn epoch_day_from_march(year: i64, month0: i64, day: i64) -> i64 {
+    let era = year.div_euclid(400);
+    let yoe = year.rem_euclid(400);
+    let doy = (153 * month0 + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    i64::from(era) * 146_097 + i64::from(doe) - 719_468
+    era * 146_097 + doe - 719_468
 }
 
 pub(crate) fn civil_from_days(days: i64) -> (i32, i32, i32) {
@@ -60,6 +95,33 @@ pub(crate) fn compose(
         + i64::from(minute) * 60_000
         + i64::from(second) * 1_000
         + i64::from(milli)
+}
+
+// Numeric pattern fields in year, month, day, hour, minute, second order.
+pub(super) const NUMERIC_DATE_DEFAULTS: [i32; 6] = [1970, 1, 1, 0, 0, 0];
+
+pub(super) fn pattern_field(fields: &mut [i32; 6], c: u8) -> Option<&mut i32> {
+    let index = match c {
+        b'y' | b'Y' => 0,
+        b'M' => 1,
+        b'd' => 2,
+        b'H' => 3,
+        b'm' => 4,
+        b's' => 5,
+        _ => return None,
+    };
+    Some(&mut fields[index])
+}
+
+pub(super) fn read_pattern_number(bytes: &[u8], pos: &mut usize) -> Option<i32> {
+    let start = *pos;
+    while *pos < bytes.len() && bytes[*pos].is_ascii_digit() && *pos - start < 4 {
+        *pos += 1;
+    }
+    if *pos == start {
+        return None;
+    }
+    std::str::from_utf8(&bytes[start..*pos]).ok()?.parse().ok()
 }
 
 // java.text and java.time differ in their handling of short year patterns.
@@ -111,11 +173,17 @@ mod tests {
 
     #[test]
     fn civil_roundtrip_handles_leap_days_and_pre_epoch_dates() {
-        for date in [(1970, 1, 1), (2024, 2, 29), (1969, 12, 31), (2000, 1, 1)] {
-            assert_eq!(
-                civil_from_days(days_from_civil(date.0, date.1, date.2)),
-                date
-            );
+        for ((y, m, d), epoch_day) in [
+            ((1970, 1, 1), 0),
+            ((2024, 2, 29), 19_782),
+            ((1969, 12, 31), -1),
+            ((2000, 1, 1), 10_957),
+            ((-400, 2, 29), -865_566),
+            ((-999_999_999, 1, 1), -365_243_219_162),
+            ((999_999_999, 12, 31), 365_241_780_471),
+        ] {
+            assert_eq!(days_from_civil(y, m, d), epoch_day, "{y}-{m}-{d}");
+            assert_eq!(civil_from_days(epoch_day), (y, m, d));
         }
     }
 }

@@ -1,23 +1,7 @@
 //! java.util.Calendar bridge using deterministic UTC civil-date arithmetic.
 
+use super::super::civil::{components, days_from_civil, DAY_MS};
 use crate::vm::native::*;
-
-use super::super::civil::{components, DAY_MS};
-#[cfg(test)]
-use super::super::civil::civil_from_days;
-
-// Calendar accepts unnormalized fields; widen before doing year arithmetic.
-fn days_from_civil(year: i32, month: i32, day: i32) -> i64 {
-    let year = i64::from(year) - i64::from(month <= 2);
-    let era = year.div_euclid(400);
-    let within = year.rem_euclid(400);
-    let shifted = i64::from(month) + if month > 2 { -3 } else { 9 };
-    era * 146097 + within * 365 + within / 4 - within / 100
-        + (153 * shifted + 2) / 5
-        + i64::from(day)
-        - 1
-        - 719468
-}
 
 fn compose(
     year: i32,
@@ -283,7 +267,11 @@ fn legacy_date_year_is_relative_to_1900() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     for (millis, expected) in [(0, 70), (-1, 69), (946684800000, 100)] {
         let date = alloc(&mut vm, "Ljava/util/Date;", Native::Date(millis)).unwrap();
-        assert_eq!(vm.invoke_virtual_args(date, "getYear", "()I", vec![]).unwrap(), JValue::Int(expected));
+        assert_eq!(
+            vm.invoke_virtual_args(date, "getYear", "()I", vec![])
+                .unwrap(),
+            JValue::Int(expected)
+        );
     }
 }
 
@@ -345,19 +333,18 @@ mod tests {
             &[cal, JValue::Int(2024), JValue::Int(1), JValue::Int(29)],
         )
         .unwrap();
-        assert_eq!(
-            calendar_millis(&mut vm, cal).unwrap(),
-            days_from_civil(2024, 2, 29) * DAY_MS
-        );
+        assert_eq!(calendar_millis(&mut vm, cal).unwrap(), 1_709_164_800_000);
     }
 
     #[test]
-    fn civil_roundtrip_handles_leap_days_and_pre_epoch_dates() {
-        for date in [(1970, 1, 1), (2024, 2, 29), (1969, 12, 31), (2000, 1, 1)] {
-            assert_eq!(
-                civil_from_days(days_from_civil(date.0, date.1, date.2)),
-                date
-            );
+    fn lenient_rollover_preserves_saturation_and_wide_epoch_math() {
+        for (year, month0, epoch) in [
+            (2024, -1, 1_701_388_800_000),
+            (2024, 12, 1_735_689_600_000),
+            (i32::MIN, i32::MIN, 6_018_875_737_321_406_464),
+            (i32::MAX, i32::MAX, -6_019_000_074_524_606_464),
+        ] {
+            assert_eq!(compose(year, month0, 1, 0, 0, 0, 0), epoch);
         }
     }
 }

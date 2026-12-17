@@ -4,7 +4,9 @@
 //! DST tracking, consistent with the rest of `java.time`), so the same
 //! arithmetic helpers back every registered class.
 
-use super::super::civil::{components, compose, DAY_MS};
+use super::super::civil::{
+    components, compose, pattern_field, read_pattern_number, DAY_MS, NUMERIC_DATE_DEFAULTS,
+};
 use crate::vm::native::*;
 
 fn millis_of(vm: &Vm, v: JValue) -> Option<i64> {
@@ -158,7 +160,7 @@ pub(crate) fn zdt_parse(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) fn parse_pattern_millis(text: &str, pattern: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     let mut pos = 0usize;
-    let (mut y, mut mo, mut d, mut h, mut mi, mut s) = (1970i64, 1i64, 1i64, 0i64, 0i64, 0i64);
+    let mut fields = NUMERIC_DATE_DEFAULTS;
     let mut seen = false;
     let pb = pattern.as_bytes();
     let mut pi = 0;
@@ -186,57 +188,33 @@ pub(crate) fn parse_pattern_millis(text: &str, pattern: &str) -> Option<i64> {
             pi += run;
             continue;
         }
-        let read = |pos: &mut usize| -> Option<i64> {
-            let start = *pos;
-            while *pos < bytes.len() && bytes[*pos].is_ascii_digit() && *pos - start < 4 {
-                *pos += 1;
-            }
-            if *pos == start {
-                return None;
-            }
-            std::str::from_utf8(&bytes[start..*pos]).ok()?.parse().ok()
-        };
-        match c {
-            b'y' | b'Y' => {
-                y = read(&mut pos)?;
-                seen = true;
-            }
-            b'M' => {
-                mo = read(&mut pos)?;
-                seen = true;
-            }
-            b'd' => {
-                d = read(&mut pos)?;
-                seen = true;
-            }
-            b'H' => {
-                h = read(&mut pos)?;
-                seen = true;
-            }
-            b'm' => {
-                mi = read(&mut pos)?;
-                seen = true;
-            }
-            b's' => {
-                s = read(&mut pos)?;
-                seen = true;
-            }
-            _ => {}
+        if let Some(field) = pattern_field(&mut fields, c) {
+            *field = read_pattern_number(bytes, &mut pos)?;
+            seen = true;
         }
         pi += run;
     }
     if !seen {
         return None;
     }
-    Some(compose(
-        y as i32,
-        mo as i32 - 1,
-        d as i32,
-        h as i32,
-        mi as i32,
-        s as i32,
-        0,
-    ))
+    let [y, mo, d, h, mi, s] = fields;
+    Some(compose(y, mo - 1, d, h, mi, s, 0))
+}
+
+#[test]
+fn time_pattern_preserves_its_literal_tolerance_and_digit_limit() {
+    for (text, pattern, expected) in [
+        (
+            "2024-03-04 a 09:08:07",
+            "yyyy-MM-dd 'at' HH:mm:ss",
+            Some(1_709_543_287_000),
+        ),
+        ("202403-04", "yyyyXM-dd", Some(1_709_510_400_000)),
+        ("12345", "ss", Some(1_234_000)),
+        ("١٢", "ss", None),
+    ] {
+        assert_eq!(parse_pattern_millis(text, pattern), expected, "{text}");
+    }
 }
 
 /// Native methods for Ljava/time/chrono/ChronoZonedDateTime;,

@@ -1,7 +1,7 @@
 //! java.time.LocalDate host shims. Dates are dd/MM/yyyy, carrying days
 //! since epoch.
 
-use super::super::civil::{civil_from_days, days_from_civil, DAY_MS};
+use super::super::civil::{civil_from_days, days_from_civil, epoch_day_from_march, DAY_MS};
 use crate::vm::native::*;
 
 /// LocalDate.parse(str, dtf) -> LocalDate carrying days-since-epoch.
@@ -40,13 +40,22 @@ fn checked_date(vm: &mut Vm, y: i32, m: i32, d: i32) -> R {
             return alloc(vm, "Ljava/time/LocalDate;", Native::LocalDay(days));
         }
     }
-    Err(guest_exception(vm, "Ljava/time/DateTimeException;", "invalid date"))
+    Err(guest_exception(
+        vm,
+        "Ljava/time/DateTimeException;",
+        "invalid date",
+    ))
 }
 
 fn of_epoch_day(vm: &mut Vm, args: &[JValue]) -> R {
     let days = long_of(vm, args[0]);
-    if !(days_from_civil(-999_999_999, 1, 1)..=days_from_civil(999_999_999, 12, 31)).contains(&days) {
-        return Err(guest_exception(vm, "Ljava/time/DateTimeException;", "epoch day out of range"));
+    if !(days_from_civil(-999_999_999, 1, 1)..=days_from_civil(999_999_999, 12, 31)).contains(&days)
+    {
+        return Err(guest_exception(
+            vm,
+            "Ljava/time/DateTimeException;",
+            "epoch day out of range",
+        ));
     }
     alloc(vm, "Ljava/time/LocalDate;", Native::LocalDay(days))
 }
@@ -55,11 +64,18 @@ fn shift_months<const SUBTRACT: bool>(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::LocalDay(days));
     let (year, month, day) = civil_from_days(*days);
     let delta = i128::from(long_of(vm, args[1]));
-    if delta == 0 { return Ok(args[0]); }
-    let index = i128::from(year) * 12 + i128::from(month - 1) + if SUBTRACT { -delta } else { delta };
+    if delta == 0 {
+        return Ok(args[0]);
+    }
+    let index =
+        i128::from(year) * 12 + i128::from(month - 1) + if SUBTRACT { -delta } else { delta };
     let year = index.div_euclid(12);
     if !(-999_999_999..=999_999_999).contains(&year) {
-        return Err(guest_exception(vm, "Ljava/time/DateTimeException;", "year out of range"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/time/DateTimeException;",
+            "year out of range",
+        ));
     }
     let year = year as i32;
     let month = index.rem_euclid(12) as i32 + 1;
@@ -113,11 +129,20 @@ fn parse_ddmmyyyy(s: &str) -> Result<i64, ()> {
         return Err(());
     }
     let (y0, m0) = if m < 3 { (y - 1, m + 9) } else { (y, m - 3) };
-    let era = if y0 >= 0 { y0 / 400 } else { (y0 - 399) / 400 };
-    let yoe = y0 - era * 400;
-    let doy = i64::from(153 * m0 + 2) / 5 + i64::from(d) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Ok(era * 146_097 + doe - 719_468)
+    Ok(epoch_day_from_march(y0, i64::from(m0), i64::from(d)))
+}
+
+#[test]
+fn day_first_parser_preserves_rollover_and_signed_years() {
+    for (input, epoch_day) in [
+        ("29/02/2023", 19_417),
+        ("01/01/-0001", -719_893),
+        ("01/01/-999999999", -365_243_219_162),
+        ("31/12/+999999999", 365_241_780_471),
+    ] {
+        assert_eq!(parse_ddmmyyyy(input), Ok(epoch_day), "{input}");
+    }
+    assert_eq!(parse_ddmmyyyy("31/13/2020"), Err(()));
 }
 
 pub(crate) fn lazy_localdate_min(vm: &mut Vm) -> JValue {
@@ -150,13 +175,27 @@ fn shift_years<const SUBTRACT: bool>(vm: &mut Vm, a: &[JValue]) -> R {
     require_payload!(vm, a[0] => Native::LocalDay(days));
     let (year, month, day) = civil_from_days(*days);
     let offset = long_of(vm, a[1]);
-    if offset == 0 { return Ok(a[0]); }
-    let next = if SUBTRACT { i64::from(year).checked_sub(offset) } else { i64::from(year).checked_add(offset) };
+    if offset == 0 {
+        return Ok(a[0]);
+    }
+    let next = if SUBTRACT {
+        i64::from(year).checked_sub(offset)
+    } else {
+        i64::from(year).checked_add(offset)
+    };
     let Some(year) = next.filter(|y| (-999_999_999..=999_999_999).contains(y)) else {
-        return Err(guest_exception(vm, "Ljava/time/DateTimeException;", "year out of range"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/time/DateTimeException;",
+            "year out of range",
+        ));
     };
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let day = if month == 2 && day == 29 && !leap { 28 } else { day };
+    let day = if month == 2 && day == 29 && !leap {
+        28
+    } else {
+        day
+    };
     let days = days_from_civil(year as i32, month, day);
     alloc(vm, "Ljava/time/LocalDate;", Native::LocalDay(days))
 }
@@ -175,14 +214,33 @@ fn iso_date(vm: &mut Vm, a: &[JValue]) -> R {
 #[test]
 fn local_date_year_arithmetic_clamps_leap_day_and_checks_overflow() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    let date = localdate_of(&mut vm, &[JValue::Int(2000), JValue::Int(2), JValue::Int(29)]).unwrap();
-    let prior = vm.invoke_virtual_args(date, "minusYears", "(J)Ljava/time/LocalDate;", vec![JValue::Long(100)]).unwrap();
-    let text = vm.invoke_virtual_args(prior, "toString", "()Ljava/lang/String;", vec![]).unwrap();
+    let date = localdate_of(
+        &mut vm,
+        &[JValue::Int(2000), JValue::Int(2), JValue::Int(29)],
+    )
+    .unwrap();
+    let prior = vm
+        .invoke_virtual_args(
+            date,
+            "minusYears",
+            "(J)Ljava/time/LocalDate;",
+            vec![JValue::Long(100)],
+        )
+        .unwrap();
+    let text = vm
+        .invoke_virtual_args(prior, "toString", "()Ljava/lang/String;", vec![])
+        .unwrap();
     assert_eq!(jstr(&mut vm, text).unwrap(), "1900-02-28");
-    assert_eq!(epoch_day(&mut vm, &[prior]).unwrap(), JValue::Long(days_from_civil(1900, 2, 28)));
+    assert_eq!(
+        epoch_day(&mut vm, &[prior]).unwrap(),
+        JValue::Long(days_from_civil(1900, 2, 28))
+    );
     assert!(shift_years::<true>(&mut vm, &[date, JValue::Long(i64::MIN)]).is_err());
     let future = shift_years::<false>(&mut vm, &[date, JValue::Long(4)]).unwrap();
-    assert_eq!(epoch_day(&mut vm, &[future]).unwrap(), JValue::Long(days_from_civil(2004, 2, 29)));
+    assert_eq!(
+        epoch_day(&mut vm, &[future]).unwrap(),
+        JValue::Long(days_from_civil(2004, 2, 29))
+    );
 }
 
 #[test]
@@ -194,9 +252,20 @@ fn epoch_day_and_month_boundaries() {
         (0, 1, 30, -1, (-1, 12, 30)),
         (999_999_999, 10, 31, 2, (999_999_999, 12, 31)),
     ] {
-        let date = of_epoch_day(&mut vm, &[JValue::Long(days_from_civil(year, month, day))]).unwrap();
-        let shifted = vm.invoke_virtual_args(date, "plusMonths", "(J)Ljava/time/LocalDate;", vec![JValue::Long(delta)]).unwrap();
-        assert_eq!(civil_from_days(epoch_day(&mut vm, &[shifted]).unwrap().as_long()), expected);
+        let date =
+            of_epoch_day(&mut vm, &[JValue::Long(days_from_civil(year, month, day))]).unwrap();
+        let shifted = vm
+            .invoke_virtual_args(
+                date,
+                "plusMonths",
+                "(J)Ljava/time/LocalDate;",
+                vec![JValue::Long(delta)],
+            )
+            .unwrap();
+        assert_eq!(
+            civil_from_days(epoch_day(&mut vm, &[shifted]).unwrap().as_long()),
+            expected
+        );
         assert!(shift_months::<true>(&mut vm, &[date, JValue::Long(i64::MIN)]).is_err());
     }
     assert!(of_epoch_day(&mut vm, &[JValue::Long(i64::MAX)]).is_err());
@@ -217,7 +286,11 @@ fn calendar_constant(vm: &mut Vm, desc: &str, value: i32) -> R {
     // canonical static objects so identity checks and enum switch maps work.
     let values = constants(vm, desc)?;
     if value < 1 || value as usize > values.len() {
-        return Err(guest_exception(vm, "Ljava/time/DateTimeException;", "invalid calendar value"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/time/DateTimeException;",
+            "invalid calendar value",
+        ));
     }
     Ok(values[value as usize - 1])
 }
@@ -249,11 +322,19 @@ fn date_enums_are_canonical_and_use_iso_numbers() {
         let date = of_epoch_day(&mut vm, &[JValue::Long(days)]).unwrap();
         let value = weekday(&mut vm, &[date]).unwrap();
         assert_eq!(value, calendar_constant(&mut vm, WEEKDAY, number).unwrap());
-        let label = vm.invoke_virtual_args(value, "name", "()Ljava/lang/String;", vec![]).unwrap();
+        let label = vm
+            .invoke_virtual_args(value, "name", "()Ljava/lang/String;", vec![])
+            .unwrap();
         assert_eq!(jstr(&mut vm, label).unwrap(), name);
-        assert_eq!(calendar_number(&mut vm, &[value]).unwrap(), JValue::Int(number));
+        assert_eq!(
+            calendar_number(&mut vm, &[value]).unwrap(),
+            JValue::Int(number)
+        );
         let m = month(&mut vm, &[date]).unwrap();
-        assert_eq!(m, calendar_constant(&mut vm, MONTH, if days < 0 { 12 } else { 1 }).unwrap());
+        assert_eq!(
+            m,
+            calendar_constant(&mut vm, MONTH, if days < 0 { 12 } else { 1 }).unwrap()
+        );
     }
     assert!(calendar_constant(&mut vm, WEEKDAY, 0).is_err());
     assert!(calendar_constant(&mut vm, MONTH, 13).is_err());

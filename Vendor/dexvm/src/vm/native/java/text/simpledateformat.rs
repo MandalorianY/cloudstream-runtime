@@ -1,8 +1,10 @@
 //! java.text.SimpleDateFormat host shims.
 
+use super::super::civil::{
+    epoch_day_from_march, fixed_offset_millis, pattern_field, read_pattern_number, DAY_MS,
+    NUMERIC_DATE_DEFAULTS,
+};
 use crate::vm::native::*;
-
-// TimeZone helpers (moved from java/text timezone.rs section).
 
 pub(crate) fn date_format_set_time_zone(vm: &mut Vm, args: &[JValue]) -> R {
     let zone = match payload(vm, args[1]) {
@@ -37,12 +39,7 @@ pub(crate) fn simple_date_format_parse(vm: &mut Vm, args: &[JValue]) -> R {
     };
     let bytes = text.as_bytes();
     let mut pos = start;
-    let mut y: i64 = 1970;
-    let mut mo: i64 = 1;
-    let mut d: i64 = 1;
-    let mut h: i64 = 0;
-    let mut mi: i64 = 0;
-    let mut s: i64 = 0;
+    let mut fields = NUMERIC_DATE_DEFAULTS;
     let mut ok = true;
     let mut seen_any = false;
     let mut pi = 0;
@@ -74,56 +71,16 @@ pub(crate) fn simple_date_format_parse(vm: &mut Vm, args: &[JValue]) -> R {
             pi += run;
             continue;
         }
-        match c {
-            b'y' | b'Y' => {
-                if let Some(v) = read_int(bytes, &mut pos) {
-                    y = v as i64;
-                    seen_any = true;
-                } else {
-                    ok = false;
-                }
+        if let Some(field) = pattern_field(&mut fields, c) {
+            if let Some(value) = read_pattern_number(bytes, &mut pos) {
+                *field = value;
+                seen_any = true;
+            } else {
+                ok = false;
             }
-            b'M' => {
-                if let Some(v) = read_int(bytes, &mut pos) {
-                    mo = v as i64;
-                    seen_any = true;
-                } else {
-                    ok = false;
-                }
-            }
-            b'd' => {
-                if let Some(v) = read_int(bytes, &mut pos) {
-                    d = v as i64;
-                    seen_any = true;
-                } else {
-                    ok = false;
-                }
-            }
-            b'H' => {
-                if let Some(v) = read_int(bytes, &mut pos) {
-                    h = v as i64;
-                    seen_any = true;
-                } else {
-                    ok = false;
-                }
-            }
-            b'm' => {
-                if let Some(v) = read_int(bytes, &mut pos) {
-                    mi = v as i64;
-                    seen_any = true;
-                } else {
-                    ok = false;
-                }
-            }
-            b's' => {
-                if let Some(v) = read_int(bytes, &mut pos) {
-                    s = v as i64;
-                    seen_any = true;
-                } else {
-                    ok = false;
-                }
-            }
-            _ => pi += run,
+        } else {
+            // Legacy parser skips an extra run width for unsupported letters.
+            pi += run;
         }
         if !ok {
             break;
@@ -136,49 +93,12 @@ pub(crate) fn simple_date_format_parse(vm: &mut Vm, args: &[JValue]) -> R {
     if let Some(Native::ParsePosition(dst)) = args.get(2).and_then(|v| payload_mut(vm, *v)) {
         *dst = pos as i32;
     }
-    let days = days_from_civil(y, mo, d);
-    let mut ms = days * 86_400_000 + h * 3_600_000 + mi * 60_000 + s * 1000;
-    ms -= zone_offset_ms(&zone);
+    let [y, mo, d, h, mi, s] = fields.map(i64::from);
+    // Keep the formatter's legacy month folding, including out-of-range values.
+    let days = epoch_day_from_march(y - i64::from(mo <= 2), (mo + 9) % 12, d);
+    let mut ms = days * DAY_MS + h * 3_600_000 + mi * 60_000 + s * 1000;
+    ms -= i64::from(fixed_offset_millis(&zone).unwrap_or_default());
     alloc(vm, "Ljava/util/Date;", Native::Date(ms))
-}
-
-fn read_int(bytes: &[u8], pos: &mut usize) -> Option<i32> {
-    let start = *pos;
-    while *pos < bytes.len() && bytes[*pos].is_ascii_digit() && *pos - start < 4 {
-        *pos += 1;
-    }
-    if *pos == start {
-        return None;
-    }
-    let s = std::str::from_utf8(&bytes[start..*pos]).ok()?;
-    s.parse().ok()
-}
-
-/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
-/// algorithm, inverse of civil_from_days).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// Parse "UTC", "GMT", "GMT+HH:MM" style zone ids into an offset in millis.
-fn zone_offset_ms(zone: &str) -> i64 {
-    let z = zone.trim();
-    if z == "UTC" || z == "GMT" || z == "Z" {
-        return 0;
-    }
-    let rest = z.strip_prefix("GMT+").or_else(|| z.strip_prefix("UTC+"));
-    let sign: i64 = if z.contains('-') { -1 } else { 1 };
-    let Some(r) = rest else { return 0 };
-    let parts: Vec<&str> = r.split(':').collect();
-    let h: i64 = parts.first().and_then(|p| p.parse().ok()).unwrap_or(0);
-    let m: i64 = parts.get(1).and_then(|p| p.parse().ok()).unwrap_or(0);
-    sign * (h * 3_600_000 + m * 60_000)
 }
 
 /// Native methods for Ljava/text/SimpleDateFormat;
@@ -196,3 +116,72 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
             Ok(new_str(vm, &pattern))
         };
 };
+
+#[test]
+fn legacy_pattern_keeps_existing_out_of_range_month_mapping() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let formatter = alloc(
+        &mut vm,
+        "Ljava/text/SimpleDateFormat;",
+        Native::DateFormatter {
+            pattern: "yyyy-MM-dd".into(),
+            zone: "GMT".into(),
+        },
+    )
+    .unwrap();
+    for (input, expected) in [
+        ("1970-01-01", 0),
+        ("2024-02-29", 1_709_164_800_000),
+        ("2024-00-01", 1_701_388_800_000),
+        ("2024-25-01", 1_735_689_600_000),
+    ] {
+        let text = new_str(&mut vm, input);
+        let date = simple_date_format_parse(&mut vm, &[formatter, text]).unwrap();
+        assert_eq!(
+            vm.invoke_virtual(date, "getTime", "()J").unwrap(),
+            JValue::Long(expected),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn legacy_pattern_preserves_parse_position_and_literal_errors() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let formatter = alloc(
+        &mut vm,
+        "Ljava/text/SimpleDateFormat;",
+        Native::DateFormatter {
+            pattern: "yyyy/MM/dd 'at' HH:mm:ss".into(),
+            zone: "GMT".into(),
+        },
+    )
+    .unwrap();
+    for (input, start, end, ms) in [
+        ("x1969/12/31 at 23:59:59 tail", 1, 23, Some(-1_000)),
+        ("x2024/03/04 a 09:08:07", 1, 1, None),
+        ("20240/03/04 at 09:08:07", 0, 0, None),
+        ("2024/03/04 at 09:08:07", 99, 99, None),
+    ] {
+        let text = new_str(&mut vm, input);
+        let position = alloc(
+            &mut vm,
+            "Ljava/text/ParsePosition;",
+            Native::ParsePosition(start),
+        )
+        .unwrap();
+        let date = simple_date_format_parse(&mut vm, &[formatter, text, position]).unwrap();
+        assert_eq!(
+            vm.invoke_virtual(position, "getIndex", "()I").unwrap(),
+            JValue::Int(end)
+        );
+        if let Some(ms) = ms {
+            assert_eq!(
+                vm.invoke_virtual(date, "getTime", "()J").unwrap(),
+                JValue::Long(ms)
+            );
+        } else {
+            assert!(date.is_null(), "{input}");
+        }
+    }
+}
