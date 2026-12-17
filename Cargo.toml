@@ -1,3 +1,9 @@
 [workspace]
-members = ["Media/Subtitles", "Core", "Adapters/Cloudstream", "Bridge", "Vendor/dexvm"]
+members = [
+  "Media/Subtitles",
+  "Core",
+  "Adapters/Cloudstream",
+  "Bridge",
+  "Vendor/dexvm",
+]
 resolver = "2"

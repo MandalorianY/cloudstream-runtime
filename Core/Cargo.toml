@@ -6,12 +6,12 @@ license = "GPL-3.0-only"
 
 [dependencies]
 dexvm = { path = "../Vendor/dexvm", default-features = false, features = [
-    "java",
-    "kotlin",
-    "injekt",
-    "jsoup",
-    "android",
-    "okhttp",
-    "quickjs",
-    "serialization",
+  "java",
+  "kotlin",
+  "injekt",
+  "jsoup",
+  "android",
+  "okhttp",
+  "quickjs",
+  "serialization",
 ] }
