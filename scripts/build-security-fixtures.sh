@@ -5,13 +5,13 @@ fixture_root="$(cd "$(dirname "$0")/.." && pwd)"
 fixture_temp="$(mktemp -d)"
 trap 'rm -rf "$fixture_temp"' EXIT
 mkdir -p "$fixture_temp/stubs/android/content" "$fixture_temp/stubs/com/lagradost/cloudstream3/plugins" "$fixture_temp/stubs/app/cash/quickjs" "$fixture_temp/compiled" "$fixture_temp/dex"
-cat > "$fixture_temp/stubs/android/content/Context.java" <<'JAVA'
+cat >"$fixture_temp/stubs/android/content/Context.java" <<'JAVA'
 package android.content; public class Context {}
 JAVA
-cat > "$fixture_temp/stubs/com/lagradost/cloudstream3/plugins/Plugin.java" <<'JAVA'
+cat >"$fixture_temp/stubs/com/lagradost/cloudstream3/plugins/Plugin.java" <<'JAVA'
 package com.lagradost.cloudstream3.plugins; public class Plugin { public void load(android.content.Context context) {} }
 JAVA
-cat > "$fixture_temp/stubs/app/cash/quickjs/QuickJs.java" <<'JAVA'
+cat >"$fixture_temp/stubs/app/cash/quickjs/QuickJs.java" <<'JAVA'
 package app.cash.quickjs; public class QuickJs { public static QuickJs create() { return null; } public Object evaluate(String script) { return null; } }
 JAVA
 javac --release 8 -d "$fixture_temp/signatures" $(find "$fixture_temp/stubs" -name '*.java')

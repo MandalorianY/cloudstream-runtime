@@ -24,7 +24,9 @@ fn attack(name: &str, package: &[u8], expected: &str) {
     let message = match result {
         Ok(Err(message)) => message,
         Ok(Ok(())) => panic!("hostile {name} package executed successfully"),
-        Err(payload) if payload.is::<dexvm::vm::object::HeapLimit>() => "heap allocation limit".into(),
+        Err(payload) if payload.is::<dexvm::vm::object::HeapLimit>() => {
+            "heap allocation limit".into()
+        }
         Err(payload) => payload
             .downcast_ref::<&str>()
             .map(|s| (*s).to_string())
@@ -253,21 +255,38 @@ fn prompt_gradient_orientation_survives_collection_outside_settings() {
     let mut runtime = Runtime::prepare(package, &libraries()).unwrap();
     let vm = runtime.context.vm();
     custom_settings::install_prompt_styles(vm).unwrap();
-    let class = vm.ensure_class_by_desc("Landroid/graphics/drawable/GradientDrawable;").unwrap();
+    let class = vm
+        .ensure_class_by_desc("Landroid/graphics/drawable/GradientDrawable;")
+        .unwrap();
     let drawable = JValue::Obj(vm.alloc_instance(class).unwrap());
-    vm.invoke_virtual_args(drawable, "<init>", "()V", vec![]).unwrap();
+    vm.invoke_virtual_args(drawable, "<init>", "()V", vec![])
+        .unwrap();
     let ty = vm.intern("Landroid/graphics/drawable/GradientDrawable$Orientation;");
     let name = vm.intern("LEFT_RIGHT");
-    let direction = vm.static_field_get(dexvm::vm::FieldRef { class_desc: ty, name, ty }).unwrap();
+    let direction = vm
+        .static_field_get(dexvm::vm::FieldRef {
+            class_desc: ty,
+            name,
+            ty,
+        })
+        .unwrap();
     assert!(!direction.is_null_ref());
     vm.invoke_virtual_args(
-        drawable, "setOrientation", "(Landroid/graphics/drawable/GradientDrawable$Orientation;)V",
+        drawable,
+        "setOrientation",
+        "(Landroid/graphics/drawable/GradientDrawable$Orientation;)V",
         vec![direction],
-    ).unwrap();
+    )
+    .unwrap();
     vm.gc(&[drawable.as_obj()]);
-    let read = vm.invoke_virtual_args(
-        drawable, "getOrientation", "()Landroid/graphics/drawable/GradientDrawable$Orientation;", vec![],
-    ).unwrap();
+    let read = vm
+        .invoke_virtual_args(
+            drawable,
+            "getOrientation",
+            "()Landroid/graphics/drawable/GradientDrawable$Orientation;",
+            vec![],
+        )
+        .unwrap();
     assert_eq!(read, direction);
 }
 
@@ -277,21 +296,64 @@ fn prompt_typeface_preserves_view_state_and_layout_after_collection() {
     let mut runtime = Runtime::prepare(package, &libraries()).unwrap();
     let vm = runtime.context.vm();
     custom_settings::install_prompt_styles(vm).unwrap();
-    let class = vm.ensure_class_by_desc("Landroid/widget/TextView;").unwrap();
+    let class = vm
+        .ensure_class_by_desc("Landroid/widget/TextView;")
+        .unwrap();
     let view = JValue::Obj(vm.alloc_instance(class).unwrap());
-    vm.invoke_virtual_args(view, "<init>", "(Landroid/content/Context;)V", vec![JValue::Null]).unwrap();
+    vm.invoke_virtual_args(
+        view,
+        "<init>",
+        "(Landroid/content/Context;)V",
+        vec![JValue::Null],
+    )
+    .unwrap();
     let text = vm.alloc_string("Title");
-    vm.invoke_virtual_args(view, "setText", "(Ljava/lang/CharSequence;)V", vec![text]).unwrap();
-    let face = vm.invoke_virtual_args(view, "getTypeface", "()Landroid/graphics/Typeface;", vec![]).unwrap();
-    vm.invoke_virtual_args(view, "setTypeface", "(Landroid/graphics/Typeface;)V", vec![face]).unwrap();
-    let class = vm.ensure_class_by_desc("Landroid/widget/LinearLayout$LayoutParams;").unwrap();
+    vm.invoke_virtual_args(view, "setText", "(Ljava/lang/CharSequence;)V", vec![text])
+        .unwrap();
+    let face = vm
+        .invoke_virtual_args(view, "getTypeface", "()Landroid/graphics/Typeface;", vec![])
+        .unwrap();
+    vm.invoke_virtual_args(
+        view,
+        "setTypeface",
+        "(Landroid/graphics/Typeface;)V",
+        vec![face],
+    )
+    .unwrap();
+    let class = vm
+        .ensure_class_by_desc("Landroid/widget/LinearLayout$LayoutParams;")
+        .unwrap();
     let layout = JValue::Obj(vm.alloc_instance(class).unwrap());
-    vm.invoke_virtual_args(layout, "<init>", "(II)V", vec![JValue::Int(42), JValue::Int(-2)]).unwrap();
-    vm.invoke_virtual_args(view, "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V", vec![layout]).unwrap();
+    vm.invoke_virtual_args(
+        layout,
+        "<init>",
+        "(II)V",
+        vec![JValue::Int(42), JValue::Int(-2)],
+    )
+    .unwrap();
+    vm.invoke_virtual_args(
+        view,
+        "setLayoutParams",
+        "(Landroid/view/ViewGroup$LayoutParams;)V",
+        vec![layout],
+    )
+    .unwrap();
     vm.gc(&[view.as_obj()]);
-    assert_eq!(vm.invoke_virtual_args(view, "getText", "()Ljava/lang/CharSequence;", vec![]).unwrap(), text);
-    assert_eq!(vm.invoke_virtual_args(view, "getTypeface", "()Landroid/graphics/Typeface;", vec![]).unwrap(), face);
-    assert_eq!(vm.invoke_virtual_args(view, "getWidth", "()I", vec![]).unwrap(), JValue::Int(42));
+    assert_eq!(
+        vm.invoke_virtual_args(view, "getText", "()Ljava/lang/CharSequence;", vec![])
+            .unwrap(),
+        text
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(view, "getTypeface", "()Landroid/graphics/Typeface;", vec![])
+            .unwrap(),
+        face
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(view, "getWidth", "()I", vec![])
+            .unwrap(),
+        JValue::Int(42)
+    );
 }
 
 #[test]

@@ -19,7 +19,8 @@ public final class IsolationFixture {
         try {
             HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
             status = connection.getResponseCode();
-        } catch (java.io.IOException exception) { /* Denied by the host broker. */ }
+        } catch (java.io.IOException exception) { /* Denied by the host broker. */
+        }
         context.getSharedPreferences("isolation", 0).edit().putInt("status", status).apply();
     }
 }
