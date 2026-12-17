@@ -84,17 +84,71 @@ or decode remote HLS, and it does not prove native iOS playback. Native
 rendering, audio behavior, subtitles, settings and browser flows still need
 their respective host checks.
 
-To run the local decoder tests in a Linux image with Python and FFmpeg already
-installed, build the image from the Runtime directory and test with networking
-disabled. The offline catalog scanner does not need this larger image.
+## Use Docker without a local Rust or Python install
+
+Build from the standalone Runtime root. The final image contains the release
+probe, verified SDK inputs, Python and FFmpeg, not the Rust compiler. No
+extension catalog or third-party packages are added to the image.
 
 ```sh
-docker build -t cloudstream-runtime-media -f Tools/Compatibility/Dockerfile Tools/Compatibility
-docker run --rm --network none --read-only --cap-drop ALL \
-  --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=128m \
-  -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/runtime:ro" -w /runtime \
-  cloudstream-runtime-media python3.14 -m unittest discover -s Tests -p test_verify_local_media.py
+docker build -t cloudstream-runtime -f Tools/Compatibility/Dockerfile .
+docker run --rm --network none cloudstream-runtime
 ```
+
+Mount only the input directory you need. Start with a trusted `.cs3` named
+`sample.cs3` in your current directory and a fresh output directory.
+The scanner runs a temporary copy of the bundled probe, so only this step
+needs an executable `/tmp` mount:
+
+```sh
+mkdir -p results
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=128m,exec \
+  --user "$(id -u):$(id -g)" -v "$PWD/sample.cs3:/input/sample.cs3:ro" \
+  -v "$PWD/results:/out" -e PACKAGE=/input/sample.cs3 -e OUT=/out/audit \
+  cloudstream-runtime python3.14 Tools/Compatibility/extension_audit.py \
+  diagnose --probe /usr/local/bin/runtime-probe
+```
+
+Open `results/audit/index.html` for the package's providers and observed
+operations. `results/audit/snapshot/download-index.json` contains its full
+SHA-256. For resolution, put a `queries.json` in the same directory as the
+CS3 using the format above. Set `SHA256` to that full digest and substitute
+the exact authorized hostnames for your provider:
+
+```sh
+docker run --rm --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+  --user "$(id -u):$(id -g)" -v "$PWD/queries.json:/input/queries.json:ro" \
+  -v "$PWD/results:/out" \
+  cloudstream-runtime python3.14 Tools/Compatibility/screen-headless.py \
+  --resolve-only --snapshot /out/audit/snapshot --probe /usr/local/bin/runtime-probe \
+  --digest "$SHA256" --queries /input/queries.json --output /out/resolution.json \
+  --allow-host catalog.example.org
+```
+
+For offline resolution, add `--network none`, mount your replay directory
+read-only and replace `--allow-host ...` with `--replay-dir /input/replay`.
+The online command reports sources, not decoded playback. To run the existing
+bounded media-prefix check on the links the provider actually returns, replace
+`--resolve-only` with `--audit /out/audit/scan.json` and keep the exact host
+allowlist, including the authorized media hosts. This is a reachability check
+on resolved media, not a decode test.
+
+To check a self-contained sample you own or are authorized to test, mount it
+separately:
+
+```sh
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  -v "$PWD/sample.mp4:/input/sample.mp4:ro" \
+  cloudstream-runtime python3.14 Tools/Compatibility/verify-local-media.py \
+  /input/sample.mp4
+```
+
+This checks for decoded frames, audio and advancing timestamps. It does not
+automatically fetch the resolved stream, open a player, or provide WebView,
+login, DRM or native iOS playback. Do not mount credentials or a Docker socket.
 
 ### Batch and resume local fixtures
 

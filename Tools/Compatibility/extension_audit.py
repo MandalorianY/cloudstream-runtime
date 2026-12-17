@@ -37,7 +37,7 @@ def build_probe():
     )
 
 
-def run(action, env):
+def run(action, env, probe=None):
     jobs = int(env.get("JOBS") or 4)
     if not 1 <= jobs <= 8:
         raise ValueError("JOBS must be 1–8")
@@ -90,7 +90,7 @@ def run(action, env):
         report = scan_packages(
             argv=[
                 "--snapshot", str(data),
-                "--probe", str(build_probe()),
+                "--probe", str(probe or build_probe()),
                 "--jobs", str(jobs),
                 "--write-api-report", str(folder / "api.md"),
                 "--write-live-matrix", str(folder / "live.json"),
@@ -111,8 +111,10 @@ def run(action, env):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["scan", "diagnose", "regression-check"])
+    parser.add_argument("--probe", type=Path, help="Use a prebuilt runtime-probe")
+    args = parser.parse_args()
     try:
-        sys.exit(run(parser.parse_args().action, os.environ))
+        sys.exit(run(args.action, os.environ, args.probe))
     except (
         ValueError,
         KeyError,

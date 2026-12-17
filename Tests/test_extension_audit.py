@@ -77,6 +77,22 @@ class AuditTests(unittest.TestCase):
                 {"CASES": str(fixture), "OUT": str(self.folder / "test")},
             )
 
+    def test_diagnose_uses_supplied_probe_without_cargo(self):
+        output = self.folder / "diagnose"
+        binary = Path("/usr/local/bin/runtime-probe")
+        with (
+            patch("extension_audit.build_probe") as build_probe,
+            patch("extension_audit.scan_packages", return_value=self.scan) as scan,
+            patch("extension_audit.dashboard"),
+        ):
+            self.assertEqual(
+                run("diagnose", {"PACKAGE": str(PACKAGE), "OUT": str(output)}, binary),
+                0,
+            )
+        build_probe.assert_not_called()
+        args = scan.call_args.kwargs["argv"]
+        self.assertEqual(args[args.index("--probe") + 1], str(binary))
+
     def test_all_catalogs_and_invalid_packages(self):
         repo = "https://example.org/repo.json"
         body = PACKAGE.read_bytes()

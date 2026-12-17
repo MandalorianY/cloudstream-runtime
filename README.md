@@ -34,6 +34,8 @@ cargo run --locked -p cloudstream-runtime --example reference
 It exercises discovery, search, details, streams, cancellation and settings.
 It deliberately returns no playable links.
 
+Prefer Docker? [Run the CS3 diagnostics and media checks](Tools/Compatibility/README.md#use-docker-without-a-local-rust-or-python-install) without installing Rust or Python locally.
+
 ## How do I embed it?
 
 | Host | Start here |
