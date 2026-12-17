@@ -299,7 +299,9 @@ mod tests {
                 vec![source],
             )
             .unwrap();
-        let receiver = vm.alloc_native("Ljava/lang/Object;", Native::Opaque).unwrap();
+        let receiver = vm
+            .alloc_native("Ljava/lang/Object;", Native::Opaque)
+            .unwrap();
         let script = vm.alloc_string("6*7");
         init(
             &mut vm,

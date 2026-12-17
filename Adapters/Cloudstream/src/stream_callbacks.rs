@@ -1,7 +1,7 @@
 //! Guest callbacks retain extension values and inherit the SDK's playback transport defaults.
 use crate::guest_playlists::Mode;
-use dexvm::vm::value::JValue;
 use dexvm::vm::object::Native;
+use dexvm::vm::value::JValue;
 use dexvm::vm::{NatErr, NativeEntry, Vm};
 use serde_json::{json, Value};
 const SUBTITLES: &str = "Lapp/cloudstream/SubtitleCollector;";
@@ -37,7 +37,9 @@ pub(super) fn mark_muxed(vm: &mut Vm, url: JValue) -> Result<(), NatErr> {
 }
 
 fn normalize_audio(vm: &Vm, map: usize, link: &mut Value) {
-    let Some(url) = link["url"].as_str() else { return };
+    let Some(url) = link["url"].as_str() else {
+        return;
+    };
     let complete = vm.arena.objects[map].fields.iter().any(|entry| {
         let JValue::Obj(id) = entry else { return false };
         matches!(&vm.arena.objects[*id as usize].native, Some(Native::Str(text)) if text.as_str() == url)
@@ -65,7 +67,11 @@ fn capture(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     let report = fields.get(1) == Some(&JValue::Int(1));
     if vm.str_of(vm.classes[cid as usize].descriptor) == LINKS {
         let mut link = crate::jsoncodec::encode(vm, args[1], 0)?;
-        normalize_audio(vm, vm.classes[cid as usize].statics[0].as_obj() as usize, &mut link);
+        normalize_audio(
+            vm,
+            vm.classes[cid as usize].statics[0].as_obj() as usize,
+            &mut link,
+        );
         let link = attach_snapshot(vm, id, cid, args[1], link);
         let finish = first && early_candidate(&link) && dexvm::vm::scheduler::active(vm);
         if report {
@@ -89,40 +95,75 @@ fn capture(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
 /// An uncertain delivery must not cancel other extractors. The host can still
 /// select it from the complete response, including DASH and protected media.
 pub(super) fn early_candidate(link: &Value) -> bool {
-    if protected_link(link) || matches!(link["type"].as_str(), Some("DASH" | "TORRENT" | "MAGNET"))
+    if protected_link(link)
+        || matches!(link["type"].as_str(), Some("DASH" | "TORRENT" | "MAGNET"))
         || (link["type"].is_null() && link["isDash"] == true)
         || !matches!(&link["audioTracks"], Value::Null | Value::Array(_))
-        || link["audioTracks"].as_array().is_some_and(|tracks| !tracks.is_empty())
+        || link["audioTracks"]
+            .as_array()
+            .is_some_and(|tracks| !tracks.is_empty())
     {
         return false;
     }
-    let Some(url) = link["url"].as_str() else { return false };
-    if link["guestPlaylists"].get(url).is_some_and(Value::is_string) {
+    let Some(url) = link["url"].as_str() else {
+        return false;
+    };
+    if link["guestPlaylists"]
+        .get(url)
+        .is_some_and(Value::is_string)
+    {
         return true;
     }
-    let Some(address) = url.strip_prefix("https://") else { return false };
+    let Some(address) = url.strip_prefix("https://") else {
+        return false;
+    };
     let host = address.split(['/', '?', '#']).next().unwrap_or_default();
-    !host.is_empty() && !host.contains('@') && !host.contains(char::is_whitespace)
-        && !address.split(['?', '#']).next().unwrap_or_default().to_ascii_lowercase().ends_with(".mpd")
+    !host.is_empty()
+        && !host.contains('@')
+        && !host.contains(char::is_whitespace)
+        && !address
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .ends_with(".mpd")
 }
 
 // A protected callback is not proof the host can play it. Keep collecting alternatives.
 fn protected_link(link: &Value) -> bool {
-    ["uuid", "kid", "key", "kty", "licenseUrl", "keyRequestParameters"]
-        .iter()
-        .any(|field| !link[*field].is_null())
+    [
+        "uuid",
+        "kid",
+        "key",
+        "kty",
+        "licenseUrl",
+        "keyRequestParameters",
+    ]
+    .iter()
+    .any(|field| !link[*field].is_null())
 }
 
 // The opt-in desktop audit must verify service after the provider has
 // returned, not while the link callback still has extraction state on its stack.
 pub(super) fn serve_after_load(vm: &mut Vm, mode: Mode) {
-    let Ok(cid) = vm.ensure_class_by_desc(LINKS) else { return };
+    let Ok(cid) = vm.ensure_class_by_desc(LINKS) else {
+        return;
+    };
     let values = vm.classes[cid as usize].statics.clone();
     let mut attempts = 0;
     for value in values.into_iter().skip(1) {
-        if attempts >= MAX_GUEST_ATTEMPTS || vm.execution.check().is_err() { break; }
-        let Ok(link) = crate::jsoncodec::encode(vm, value, 0) else { continue };
-        if !link["url"].as_str().is_some_and(|url| vm.owns_guest_endpoint(url)) { continue; }
+        if attempts >= MAX_GUEST_ATTEMPTS || vm.execution.check().is_err() {
+            break;
+        }
+        let Ok(link) = crate::jsoncodec::encode(vm, value, 0) else {
+            continue;
+        };
+        if !link["url"]
+            .as_str()
+            .is_some_and(|url| vm.owns_guest_endpoint(url))
+        {
+            continue;
+        }
         attempts += 1;
         let _ = capture_guest(vm, cid, value, link, mode);
     }
@@ -131,17 +172,37 @@ pub(super) fn serve_after_load(vm: &mut Vm, mode: Mode) {
 fn attach_snapshot(vm: &mut Vm, collector: u32, cid: u32, value: JValue, link: Value) -> Value {
     let fields = &mut vm.arena.objects[collector as usize].fields;
     let plan = fields.get(3) == Some(&JValue::Int(2));
-    if fields.get(3) == Some(&JValue::Int(1)) || fields[2].as_int() >= MAX_GUEST_ATTEMPTS as i32 { return link; }
-    if !link["url"].as_str().is_some_and(|url| vm.owns_guest_endpoint(url)) { return link; }
+    if fields.get(3) == Some(&JValue::Int(1)) || fields[2].as_int() >= MAX_GUEST_ATTEMPTS as i32 {
+        return link;
+    }
+    if !link["url"]
+        .as_str()
+        .is_some_and(|url| vm.owns_guest_endpoint(url))
+    {
+        return link;
+    }
     let attempts = &mut vm.arena.objects[collector as usize].fields[2];
     *attempts = JValue::Int(attempts.as_int() + 1);
-    capture_guest(vm, cid, value, link, if plan { Mode::Plan } else { Mode::Finite })
+    capture_guest(
+        vm,
+        cid,
+        value,
+        link,
+        if plan { Mode::Plan } else { Mode::Finite },
+    )
 }
 
 fn capture_guest(vm: &mut Vm, cid: u32, value: JValue, mut link: Value, mode: Mode) -> Value {
-    let Some(url) = link["url"].as_str().filter(|url| vm.owns_guest_endpoint(url)) else { return link };
+    let Some(url) = link["url"]
+        .as_str()
+        .filter(|url| vm.owns_guest_endpoint(url))
+    else {
+        return link;
+    };
     let map = vm.classes[cid as usize].statics[0].as_obj() as usize;
-    let Some(Native::Map(items)) = &mut vm.arena.objects[map].native else { return link };
+    let Some(Native::Map(items)) = &mut vm.arena.objects[map].native else {
+        return link;
+    };
     if items.len() >= MAX_GUEST_ATTEMPTS || items.iter().any(|entry| entry.0 == value) {
         return link;
     }
@@ -149,7 +210,9 @@ fn capture_guest(vm: &mut Vm, cid: u32, value: JValue, mut link: Value, mode: Mo
     let captured = crate::guest_playlists::snapshot(vm, url, mode, &link);
     let stored = captured.as_ref().and_then(|value| {
         let text = value.to_string();
-        if text.len() > remaining_snapshot_bytes(vm, map)? { return None; }
+        if text.len() > remaining_snapshot_bytes(vm, map)? {
+            return None;
+        }
         vm.execution.check_allocation(text.len()).ok()?;
         Some(vm.alloc_text(std::borrow::Cow::Owned(text)))
     });
@@ -169,17 +232,21 @@ fn capture_guest(vm: &mut Vm, cid: u32, value: JValue, mut link: Value, mode: Mo
 }
 
 fn remaining_snapshot_bytes(vm: &Vm, map: usize) -> Option<usize> {
-    let Some(Native::Map(items)) = &vm.arena.objects[map].native else { return None };
-    items.iter().try_fold(MAX_SNAPSHOT_BYTES, |remaining, (_, value)| {
-        match value {
-            JValue::Null => Some(remaining), // Pending guest request.
-            JValue::Obj(id) => match &vm.arena.objects[*id as usize].native {
-                Some(Native::Str(body)) => remaining.checked_sub(body.len()),
+    let Some(Native::Map(items)) = &vm.arena.objects[map].native else {
+        return None;
+    };
+    items
+        .iter()
+        .try_fold(MAX_SNAPSHOT_BYTES, |remaining, (_, value)| {
+            match value {
+                JValue::Null => Some(remaining), // Pending guest request.
+                JValue::Obj(id) => match &vm.arena.objects[*id as usize].native {
+                    Some(Native::Str(body)) => remaining.checked_sub(body.len()),
+                    _ => None,
+                },
                 _ => None,
-            },
-            _ => None,
-        }
-    })
+            }
+        })
 }
 
 fn attach_capture(link: &mut Value, mut capture: Value) {
@@ -205,14 +272,14 @@ fn report_link(vm: &mut Vm, value: Value) -> Option<()> {
         inherit_user_agent(&mut links, &agent);
     }
     let mut event = json!({"runtimeEvent": {"links": links}});
-    crate::canonical::normalize(crate::operations::Operation::Streams, &mut event["runtimeEvent"]);
+    crate::canonical::normalize(
+        crate::operations::Operation::Streams,
+        &mut event["runtimeEvent"],
+    );
     emit(&event);
     Some(())
 }
-pub fn collectors(
-    vm: &mut Vm,
-    options: LinkOptions,
-) -> Result<(JValue, JValue), NatErr> {
+pub fn collectors(vm: &mut Vm, options: LinkOptions) -> Result<(JValue, JValue), NatErr> {
     let function = vm
         .ensure_class_by_desc("Lkotlin/jvm/functions/Function1;")
         .map_err(NatErr::Fatal)?;
@@ -224,7 +291,9 @@ pub fn collectors(
         values.push(JValue::Obj(vm.alloc_instance(cid).map_err(NatErr::Fatal)?));
     }
     let link_class = vm.arena.objects[values[1].as_obj() as usize].class;
-    let map_class = vm.ensure_class_by_desc("Ljava/util/HashMap;").map_err(NatErr::Fatal)?;
+    let map_class = vm
+        .ensure_class_by_desc("Ljava/util/HashMap;")
+        .map_err(NatErr::Fatal)?;
     let map = JValue::Obj(vm.arena.alloc(map_class, vec![], Some(Native::Map(vec![]))));
     vm.classes[link_class as usize].statics.push(map);
     // Private state of the host-created link collector, scoped to this invocation.
@@ -234,8 +303,16 @@ pub fn collectors(
     vm.arena.objects[values[1].as_obj() as usize]
         .fields
         .push(JValue::Int(i32::from(options.report_links)));
-    vm.arena.objects[values[1].as_obj() as usize].fields.push(JValue::Int(0));
-    vm.arena.objects[values[1].as_obj() as usize].fields.push(JValue::Int(match options.guest_mode { Mode::Plan => 2, Mode::Finite => 0, _ => 1 }));
+    vm.arena.objects[values[1].as_obj() as usize]
+        .fields
+        .push(JValue::Int(0));
+    vm.arena.objects[values[1].as_obj() as usize]
+        .fields
+        .push(JValue::Int(match options.guest_mode {
+            Mode::Plan => 2,
+            Mode::Finite => 0,
+            _ => 1,
+        }));
     Ok((values[0], values[1]))
 }
 fn encode_collection(vm: &mut Vm, desc: &str) -> Result<Vec<Value>, NatErr> {
@@ -246,12 +323,21 @@ fn encode_collection(vm: &mut Vm, desc: &str) -> Result<Vec<Value>, NatErr> {
             "stream callback limit".into(),
         )));
     }
-    let map = (desc == LINKS).then(|| values.first().copied()).flatten().map(|value| value.as_obj() as usize);
-    values.into_iter().skip(usize::from(map.is_some()))
+    let map = (desc == LINKS)
+        .then(|| values.first().copied())
+        .flatten()
+        .map(|value| value.as_obj() as usize);
+    values
+        .into_iter()
+        .skip(usize::from(map.is_some()))
         .map(|value| {
             let mut item = crate::jsoncodec::encode(vm, value, 0)?;
-            if let Some(id) = map { normalize_audio(vm, id, &mut item); }
-            if let Some(Native::Map(items)) = map.and_then(|id| vm.arena.objects[id].native.as_ref()) {
+            if let Some(id) = map {
+                normalize_audio(vm, id, &mut item);
+            }
+            if let Some(Native::Map(items)) =
+                map.and_then(|id| vm.arena.objects[id].native.as_ref())
+            {
                 if let Some((_, JValue::Obj(text))) = items.iter().find(|entry| entry.0 == value) {
                     if let Some(Native::Str(body)) = &vm.arena.objects[*text as usize].native {
                         if let Ok(snapshot) = serde_json::from_str::<Value>(body) {
@@ -295,7 +381,10 @@ fn playback_user_agent(vm: &mut Vm) -> Option<String> {
 
 fn inherit_user_agent(resources: &mut [Value], agent: &str) {
     for resource in resources {
-        if let Some(tracks) = resource.get_mut("audioTracks").and_then(Value::as_array_mut) {
+        if let Some(tracks) = resource
+            .get_mut("audioTracks")
+            .and_then(Value::as_array_mut)
+        {
             apply_agent(tracks, agent);
         }
         apply_agent(std::slice::from_mut(resource), agent);
@@ -335,8 +424,14 @@ mod tests {
             items.push((JValue::Int(quality), vm.alloc_string("é")));
         }
         items.push((JValue::Int(2160), JValue::Null));
-        let map = vm.alloc_native("Ljava/util/HashMap;", Native::Map(items)).unwrap().as_obj() as usize;
-        assert_eq!(remaining_snapshot_bytes(&vm, map), Some(MAX_SNAPSHOT_BYTES - 6));
+        let map = vm
+            .alloc_native("Ljava/util/HashMap;", Native::Map(items))
+            .unwrap()
+            .as_obj() as usize;
+        assert_eq!(
+            remaining_snapshot_bytes(&vm, map),
+            Some(MAX_SNAPSHOT_BYTES - 6)
+        );
         let large = vm.alloc_string(&"x".repeat(MAX_SNAPSHOT_BYTES - 5));
         if let Some(Native::Map(items)) = &mut vm.arena.objects[map].native {
             items[3].1 = large;
@@ -349,15 +444,25 @@ mod tests {
         let mut links = vec![json!({"headers":{"Cookie":"video"},"audioTracks":[
             {"url":"https://audio.example/a"}, {"headers":{"user-agent":"custom"}}]})];
         inherit_user_agent(&mut links, "default");
-        assert_eq!(links[0]["audioTracks"][0]["headers"], json!({"User-Agent":"default"}));
-        assert_eq!(links[0]["audioTracks"][1]["headers"], json!({"user-agent":"custom"}));
+        assert_eq!(
+            links[0]["audioTracks"][0]["headers"],
+            json!({"User-Agent":"default"})
+        );
+        assert_eq!(
+            links[0]["audioTracks"][1]["headers"],
+            json!({"user-agent":"custom"})
+        );
     }
 
     #[test]
     fn protected_links_do_not_end_first_link_search() {
         assert!(protected_link(&json!({"uuid":{"mostSignificantBits":42}})));
-        assert!(protected_link(&json!({"licenseUrl":"https://license.example/"})));
-        assert!(!protected_link(&json!({"uuid":null,"url":"https://media.example/"})));
+        assert!(protected_link(
+            &json!({"licenseUrl":"https://license.example/"})
+        ));
+        assert!(!protected_link(
+            &json!({"uuid":null,"url":"https://media.example/"})
+        ));
     }
 
     #[test]
@@ -378,7 +483,14 @@ mod tests {
             observed.lock().unwrap().push(event.clone());
         }));
 
-        let (subtitles, collector) = collectors(vm, LinkOptions { report_links: true, ..Default::default() }).expect("link collector");
+        let (subtitles, collector) = collectors(
+            vm,
+            LinkOptions {
+                report_links: true,
+                ..Default::default()
+            },
+        )
+        .expect("link collector");
         let caption = vm.alloc_string("caption");
         capture(vm, &[subtitles, caption]).unwrap();
         let first = vm.alloc_string("first link");
@@ -387,7 +499,9 @@ mod tests {
             delivered.lock().unwrap()[0]["runtimeEvent"]["links"],
             json!(["first link"])
         );
-        assert!(delivered.lock().unwrap()[0]["runtimeEvent"].get("subtitles").is_none());
+        assert!(delivered.lock().unwrap()[0]["runtimeEvent"]
+            .get("subtitles")
+            .is_none());
         assert_eq!(output(vm).unwrap()["subtitles"], json!(["caption"]));
         let second = vm.alloc_string("second link");
         capture(vm, &[collector, second]).expect("second link");

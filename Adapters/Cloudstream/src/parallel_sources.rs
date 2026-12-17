@@ -7,17 +7,20 @@ use std::sync::{
     mpsc, Arc,
 };
 
-use extension_runtime_core::{AdapterFailure,status::Status};
+use extension_runtime_core::{status::Status, AdapterFailure};
 const SOURCE_WORKERS: usize = 4;
 fn panic_error(error: Box<dyn std::any::Any + Send>) -> AdapterFailure {
     if error.is::<dexvm::vm::object::HeapLimit>() {
-        AdapterFailure::new(Status::ResourceLimit,"parallel source allocation budget exhausted")
+        AdapterFailure::new(
+            Status::ResourceLimit,
+            "parallel source allocation budget exhausted",
+        )
     } else {
-        AdapterFailure::new(Status::ProviderFailure,"unsupported source bytecode")
+        AdapterFailure::new(Status::ProviderFailure, "unsupported source bytecode")
     }
 }
 
-pub(crate) fn independent_sources(value: &Value) -> Option<Vec<Value>> {
+pub(crate) fn independent_sources(value: &Value) -> Option<&[Value]> {
     let sources = value.as_array()?;
     if sources.is_empty()
         || sources.len() > 64
@@ -32,7 +35,33 @@ pub(crate) fn independent_sources(value: &Value) -> Option<Vec<Value>> {
         .filter(|source| source["isEnabled"] == true)
         .count()
         > 1)
-    .then(|| sources.clone())
+    .then_some(sources.as_slice())
+}
+
+fn worker_request(
+    request: &serde_json::Map<String, Value>,
+    sources: &[Value],
+    selected: usize,
+) -> Value {
+    // Both fields are replaced for every worker. Don't clone the original
+    // overrides or serialize the already-built list back through Serde.
+    let mut job: serde_json::Map<_, _> = request
+        .iter()
+        .filter(|(key, _)| !matches!(key.as_str(), "sourceOverrides" | "parallelSources"))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let overrides = sources
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(index, mut source)| {
+            source["isEnabled"] = Value::Bool(index == selected);
+            source
+        })
+        .collect();
+    job.insert("sourceOverrides".into(), Value::Array(overrides));
+    job.insert("parallelSources".into(), Value::Bool(false));
+    Value::Object(job)
 }
 
 pub(crate) fn resolve(
@@ -41,6 +70,7 @@ pub(crate) fn resolve(
     run: impl Fn(Value, Arc<AtomicBool>) -> Result<Value, AdapterFailure> + Sync,
     cancel_http: impl Fn() + Sync,
 ) -> Result<Value, AdapterFailure> {
+    let request = request.as_object().ok_or("invalid source request")?;
     let active: Vec<_> = sources
         .iter()
         .enumerate()
@@ -63,18 +93,7 @@ pub(crate) fn resolve(
                     let Some(&selected) = active.get(next.fetch_add(1, Ordering::Relaxed)) else {
                         break;
                     };
-                    let mut job = request.clone();
-                    let overrides: Vec<_> = sources
-                        .iter()
-                        .enumerate()
-                        .map(|(index, source)| {
-                            let mut source = source.clone();
-                            source["isEnabled"] = json!(index == selected);
-                            source
-                        })
-                        .collect();
-                    job["sourceOverrides"] = json!(overrides);
-                    job["parallelSources"] = json!(false);
+                    let job = worker_request(request, sources, selected);
                     // Malformed bytecode in one source must not discard another VM's links.
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         run(job, stopped.clone())
@@ -104,7 +123,9 @@ pub(crate) fn resolve(
                 }
                 Ok(value) => {
                     // Preserve a deferred host candidate over an empty subtitle-only result.
-                    if empty.is_none() || deferred_rank(&value) > empty.as_ref().map_or(0, deferred_rank) {
+                    if empty.is_none()
+                        || deferred_rank(&value) > empty.as_ref().map_or(0, deferred_rank)
+                    {
                         empty = Some(value);
                     }
                 }
@@ -115,7 +136,10 @@ pub(crate) fn resolve(
             }
         }
         if heap_limited {
-            Err(AdapterFailure::new(Status::ResourceLimit,"parallel source allocation budget exhausted"))
+            Err(AdapterFailure::new(
+                Status::ResourceLimit,
+                "parallel source allocation budget exhausted",
+            ))
         } else {
             empty.ok_or(last_error)
         }
@@ -131,7 +155,10 @@ pub(crate) fn resolve_with_headroom(
     cancel_http: impl Fn() + Sync,
 ) -> Result<Value, AdapterFailure> {
     let result = resolve(request, sources, run, cancel_http);
-    if result.as_ref().is_err_and(|error| error.code == Status::ResourceLimit) {
+    if result
+        .as_ref()
+        .is_err_and(|error| error.code == Status::ResourceLimit)
+    {
         let mut request = request.clone();
         request["parallelSources"] = json!(false);
         run_serial(request)
@@ -142,17 +169,22 @@ pub(crate) fn resolve_with_headroom(
 
 fn deferred_rank(value: &Value) -> usize {
     value["value"]["links"].as_array().map_or(0, |links| {
-        links.iter().filter(|link| {
-            !matches!(link["type"].as_str(), Some("TORRENT" | "MAGNET"))
-                && link["url"].as_str().is_some_and(|url| url.starts_with("https://"))
-        }).count()
+        links
+            .iter()
+            .filter(|link| {
+                !matches!(link["type"].as_str(), Some("TORRENT" | "MAGNET"))
+                    && link["url"]
+                        .as_str()
+                        .is_some_and(|url| url.starts_with("https://"))
+            })
+            .count()
     })
 }
 
 fn has_video(value: &Value) -> bool {
-    value["value"]["links"].as_array().is_some_and(|links| {
-        links.iter().any(crate::stream_callbacks::early_candidate)
-    })
+    value["value"]["links"]
+        .as_array()
+        .is_some_and(|links| links.iter().any(crate::stream_callbacks::early_candidate))
 }
 
 #[cfg(test)]
@@ -162,16 +194,24 @@ mod tests {
 
     #[test]
     fn deferred_candidates_do_not_win_or_disappear() {
-        for extra in [json!({"type":"DASH"}), json!({"isDash":true}), json!({"uuid":"protected"}),
-                      json!({"audioTracks":[{"url":"https://audio.example/a"}]})] {
+        for extra in [
+            json!({"type":"DASH"}),
+            json!({"isDash":true}),
+            json!({"uuid":"protected"}),
+            json!({"audioTracks":[{"url":"https://audio.example/a"}]}),
+        ] {
             let mut link = extra;
             link["url"] = json!("https://example.org/stream");
             let reply = json!({"value":{"links":[link]}});
             assert!(!has_video(&reply));
             assert_eq!(deferred_rank(&reply), 1);
         }
-        assert!(!has_video(&json!({"value":{"links":[{"url":"https://example.org/a.MPD?x=1"}]}})));
-        assert!(has_video(&json!({"value":{"links":[{"url":"https://example.org/a?x=.mpd"}]}})));
+        assert!(!has_video(
+            &json!({"value":{"links":[{"url":"https://example.org/a.MPD?x=1"}]}})
+        ));
+        assert!(has_video(
+            &json!({"value":{"links":[{"url":"https://example.org/a?x=.mpd"}]}})
+        ));
     }
 
     fn sources() -> Vec<Value> {
@@ -180,6 +220,25 @@ mod tests {
             json!({"name":"video","isEnabled":true,"isRegisteredProvider":false}),
             json!({"name":"disabled","isEnabled":false,"isRegisteredProvider":false}),
         ]
+    }
+
+    #[test]
+    fn worker_replaces_overrides_without_changing_request_or_source_metadata() {
+        let sources = Value::Array(sources());
+        let request = json!({
+            "query": "episode3", "preferences": {"subtitle": true},
+            "parallelSources": true, "sourceOverrides": [{"name": "user override"}]
+        });
+        let selected = independent_sources(&sources).unwrap();
+        assert_eq!(selected.as_ptr(), sources.as_array().unwrap().as_ptr());
+        let candidate = worker_request(request.as_object().unwrap(), selected, 1);
+        let mut expected = request.clone();
+        expected["parallelSources"] = Value::Bool(false);
+        expected["sourceOverrides"] = sources.clone();
+        expected["sourceOverrides"][0]["isEnabled"] = Value::Bool(false);
+        assert_eq!(candidate, expected);
+        assert_eq!(request["sourceOverrides"][0]["name"], "user override");
+        assert_eq!(sources[0]["isEnabled"], true);
     }
 
     #[test]
