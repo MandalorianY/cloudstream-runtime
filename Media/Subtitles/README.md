@@ -26,14 +26,14 @@ when `Request::retain` says so. Submit the batch to `Request::complete`:
 `ControlFlow::Continue(request)` asks for more input; `Break(fit)` is final.
 Submit an empty batch if a source is unavailable. Stop on cancellation.
 
-| Request | Host input |
-| --- | --- |
-| File | One user-selected file. Success or failure is final. |
-| Embedded | Available embedded references. |
-| Providers | External tracks other than the selected track. |
-| Speech | One timestamped transcript, obtained lazily. |
-| Bridges | Each distinct retained track plus that same transcript. |
-| Pauses | The transcript again; no second transcription. |
+| Request   | Host input                                              |
+| --------- | ------------------------------------------------------- |
+| File      | One user-selected file. Success or failure is final.    |
+| Embedded  | Available embedded references.                          |
+| Providers | External tracks other than the selected track.          |
+| Speech    | One timestamped transcript, obtained lazily.            |
+| Bridges   | Each distinct retained track plus that same transcript. |
+| Pauses    | The transcript again; no second transcription.          |
 
 Rust selects the next request, assesses consensus, and maps each translated
 reference to the speech clock before evaluating the selected subtitles.
@@ -89,7 +89,6 @@ of playback, and all corrected starts and ends agree within 100 ms. Empty or
 provisional evidence cannot supply that confirmation. For identically segmented
 editions, the edit matcher also tries ordered short lines and checks every
 corrected interval before accepting that candidate.
-
 
 When a verified paired track contains overlapping layers at a clock change,
 the edit preserves their ends and rejects a fit that would clip a matched
