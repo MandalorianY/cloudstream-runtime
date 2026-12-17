@@ -26,7 +26,11 @@ fn assertion_detail(vm: &mut Vm, args: &[JValue]) -> R {
     } else {
         JValue::Null
     };
-    let message = if detail.is_null_ref() { "null".to_owned() } else { to_string_of(vm, detail)? };
+    let message = if detail.is_null_ref() {
+        "null".to_owned()
+    } else {
+        to_string_of(vm, detail)?
+    };
     let text = new_str(vm, &message);
     tinit_str_cause(vm, &[args[0], text, cause])
 }
@@ -34,7 +38,9 @@ fn assertion_detail(vm: &mut Vm, args: &[JValue]) -> R {
 #[test]
 fn assertion_detail_keeps_a_throwable_cause_and_stringifies_null() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    let class = vm.ensure_class_by_desc("Ljava/lang/AssertionError;").unwrap();
+    let class = vm
+        .ensure_class_by_desc("Ljava/lang/AssertionError;")
+        .unwrap();
     let error = JValue::Obj(vm.alloc_with_payload(class, None));
     assertion_detail(&mut vm, &[error, JValue::Null]).unwrap();
     let message = throwable_get_message(&mut vm, &[error]).unwrap();
@@ -132,13 +138,23 @@ pub(crate) fn throwable_fill_in_stack_trace(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) fn throwable_get_stack_trace(vm: &mut Vm, args: &[JValue]) -> R {
     let snapshot = match payload(vm, args[0]) {
         Some(Native::Throwable { trace, .. }) => trace.clone(),
-        Some(Native::Thread { alive: true, .. }) if vm.java_threads.last()
-            .is_none_or(|thread| thread.object == args[0].as_obj()) => vm.guest_trace(),
+        Some(Native::Thread { alive: true, .. })
+            if vm
+                .java_threads
+                .last()
+                .is_none_or(|thread| thread.object == args[0].as_obj()) =>
+        {
+            vm.guest_trace()
+        }
         _ => return alloc_empty_arr(vm, "Ljava/lang/StackTraceElement;"),
     };
     let mut entries = Vec::with_capacity(snapshot.len());
     for &(class, slot, pc) in snapshot.iter() {
-        entries.push(alloc(vm, "Ljava/lang/StackTraceElement;", Native::TraceElement(class, slot, pc))?);
+        entries.push(alloc(
+            vm,
+            "Ljava/lang/StackTraceElement;",
+            Native::TraceElement(class, slot, pc),
+        )?);
     }
     object_array(vm, "Ljava/lang/StackTraceElement;", entries)
 }
@@ -161,7 +177,11 @@ fn trace_file(vm: &mut Vm, args: &[JValue]) -> R {
 fn trace_line(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::TraceElement(class, slot, pc));
     let code = &vm.classes[*class as usize].methods[*slot as usize].code;
-    Ok(JValue::Int(code.as_ref().and_then(|code| code.source_line(*pc)).unwrap_or(-1)))
+    Ok(JValue::Int(
+        code.as_ref()
+            .and_then(|code| code.source_line(*pc))
+            .unwrap_or(-1),
+    ))
 }
 
 // ---------------------------------------------------------------------------

@@ -134,7 +134,8 @@ pub(crate) fn thread_run(vm: &mut Vm, args: &[JValue]) -> R {
         return Ok(JValue::Null);
     }
     if *kotlin_block {
-        vm.invoke_virtual_args(runnable, "invoke", "()Ljava/lang/Object;", vec![]).map_err(nat_fatal)?;
+        vm.invoke_virtual_args(runnable, "invoke", "()Ljava/lang/Object;", vec![])
+            .map_err(nat_fatal)?;
         return Ok(JValue::Null);
     }
     vm.invoke_virtual_args(runnable, "run", "()V", vec![])
@@ -169,7 +170,10 @@ pub(crate) fn thread_start(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(crate) fn run_started_thread(vm: &mut Vm, this: JValue) -> R {
-    vm.java_threads.push(crate::vm::GuestThread { object: this.as_obj(), locals: Default::default() });
+    vm.java_threads.push(crate::vm::GuestThread {
+        object: this.as_obj(),
+        locals: Default::default(),
+    });
     let result = vm
         .invoke_virtual_args(this, "run", "()V", vec![])
         .map_err(nat_fatal);
@@ -227,7 +231,10 @@ pub(crate) fn thread_join(vm: &mut Vm, args: &[JValue]) -> R {
         }
     }
     while crate::vm::scheduler::active(vm)
-        && matches!(payload(vm, args[0]), Some(Native::Thread { alive: true, .. }))
+        && matches!(
+            payload(vm, args[0]),
+            Some(Native::Thread { alive: true, .. })
+        )
     {
         crate::vm::scheduler::wait_on(vm, args[0].as_obj())?;
     }
@@ -298,7 +305,10 @@ mod tests {
             thread_join(vm, &[joined]).unwrap();
             assert_eq!(thread_is_alive(vm, &[joined]).unwrap(), JValue::Int(0));
         });
-        assert_eq!(thread_is_alive(&mut vm, &[detached]).unwrap(), JValue::Int(0));
+        assert_eq!(
+            thread_is_alive(&mut vm, &[detached]).unwrap(),
+            JValue::Int(0)
+        );
         assert!(thread_start(&mut vm, &[detached]).is_err());
     }
 

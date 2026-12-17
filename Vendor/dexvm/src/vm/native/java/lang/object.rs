@@ -155,7 +155,9 @@ mod playback_tests {
             f: |vm, _| Ok(new_str(vm, "initial")),
         })
         .unwrap();
-        let child = vm.ensure_class_by_desc("Lfixture/InitializedLocal;").unwrap();
+        let child = vm
+            .ensure_class_by_desc("Lfixture/InitializedLocal;")
+            .unwrap();
         vm.classes[child as usize].superclass = Some(base);
         let local = JValue::Obj(vm.alloc_instance(child).unwrap());
         thread_local_init(vm, &[local]).unwrap();

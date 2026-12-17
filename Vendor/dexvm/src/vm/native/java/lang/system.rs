@@ -39,10 +39,14 @@ pub(crate) fn sys_arraycopy(vm: &mut Vm, args: &[JValue]) -> R {
     let start = i64::from(int_of(vm, args[1]));
     let offset = i64::from(int_of(vm, args[3]));
     let len = int_of(vm, args[4]);
-    if len < 0 { return Err(aioobe(vm, len, 0)); }
+    if len < 0 {
+        return Err(aioobe(vm, len, 0));
+    }
     require_payload!(vm, src => Native::Array(a));
     require_payload!(vm, dst => Native::Array(b));
-    if start < 0 || offset < 0 || start + i64::from(len) > a.len() as i64
+    if start < 0
+        || offset < 0
+        || start + i64::from(len) > a.len() as i64
         || offset + i64::from(len) > b.len() as i64
     {
         return Err(aioobe(vm, len, a.len() as i32));
@@ -153,7 +157,11 @@ fn properties_compute_if_absent(vm: &mut Vm, args: &[JValue]) -> R {
         return Ok(JValue::Null);
     }
     let existing = properties_put_if_absent(vm, &[args[0], args[1], value])?;
-    Ok(if existing.is_null_ref() { value } else { existing })
+    Ok(if existing.is_null_ref() {
+        value
+    } else {
+        existing
+    })
 }
 
 pub(crate) fn sys_getenv(vm: &mut Vm, args: &[JValue]) -> R {
@@ -239,10 +247,14 @@ mod tests {
             let a = alloc_arr(vm, "I", 4, || ArrayData::Int(vec![1, 2, 3, 4])).unwrap();
             let b = alloc_arr(vm, "J", 2, || ArrayData::Long(vec![0; 2])).unwrap();
             sys_arraycopy(vm, &[a, Int(0), a, Int(1), Int(3)]).unwrap();
-            assert!(matches!(payload(vm, a), Some(Native::Array(ArrayData::Int(v))) if v == &[1, 1, 2, 3]));
+            assert!(
+                matches!(payload(vm, a), Some(Native::Array(ArrayData::Int(v))) if v == &[1, 1, 2, 3])
+            );
             sys_arraycopy(vm, &[a, Int(2), b, Int(0), Int(2)]).unwrap();
             assert!(sys_arraycopy(vm, &[a, Int(0), b, Int(1), Int(2)]).is_err());
-            assert!(matches!(payload(vm, b), Some(Native::Array(ArrayData::Long(v))) if v == &[2, 3]));
+            assert!(
+                matches!(payload(vm, b), Some(Native::Array(ArrayData::Long(v))) if v == &[2, 3])
+            );
         });
     }
 
@@ -252,7 +264,12 @@ mod tests {
         let mut first = Context::new(&data).unwrap();
         let vm = first.vm();
         let properties = vm
-            .invoke_static("Ljava/lang/System;", "getProperties", "()Ljava/util/Properties;", vec![])
+            .invoke_static(
+                "Ljava/lang/System;",
+                "getProperties",
+                "()Ljava/util/Properties;",
+                vec![],
+            )
             .unwrap();
         let key = vm.alloc_string("runtime.test.property");
         let value = vm.alloc_string("guest");
@@ -264,20 +281,37 @@ mod tests {
             f: |vm, _| Ok(vm.alloc_string("computed")),
         })
         .unwrap();
-        let class = vm.ensure_class_by_desc("Lfixture/PropertyDefault;").unwrap();
+        let class = vm
+            .ensure_class_by_desc("Lfixture/PropertyDefault;")
+            .unwrap();
         let factory = JValue::Obj(vm.alloc_instance(class).unwrap());
         let signature = "(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;";
         let first = vm
             .invoke_virtual_args(properties, "computeIfAbsent", signature, vec![key, factory])
             .unwrap();
         assert_eq!(jstr(vm, first).unwrap(), "computed");
-        assert_eq!(properties_put_if_absent(vm, &[properties, key, value]).unwrap(), first);
-        let previous = vm.invoke_virtual_args(
-            properties, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", vec![key, value],
-        ).unwrap();
+        assert_eq!(
+            properties_put_if_absent(vm, &[properties, key, value]).unwrap(),
+            first
+        );
+        let previous = vm
+            .invoke_virtual_args(
+                properties,
+                "put",
+                "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                vec![key, value],
+            )
+            .unwrap();
         assert_eq!(previous, first);
-        let setter = |vm: &mut Vm, value| vm.invoke_static("Ljava/lang/System;", "setProperty",
-            "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", vec![key, value]).unwrap();
+        let setter = |vm: &mut Vm, value| {
+            vm.invoke_static(
+                "Ljava/lang/System;",
+                "setProperty",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                vec![key, value],
+            )
+            .unwrap()
+        };
         assert_eq!(setter(vm, first), value);
         assert_eq!(sys_get_property(vm, &[key]).unwrap(), first);
         assert_eq!(setter(vm, value), first);
