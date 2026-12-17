@@ -43,11 +43,9 @@ fn biginteger_bytes(vm: &mut Vm, bytes: JValue) -> Result<Vec<u8>, NatErr> {
         Some(Native::Array(ArrayData::Byte(bs))) if bs.len() <= 1025 => {
             Ok(bs.iter().map(|&b| b as u8).collect())
         }
-        Some(Native::Array(ArrayData::Byte(_))) => {
-            Err(nat_fatal(JvmError::Fatal(
-                "guest big integer allocation limit exceeded".into(),
-            )))
-        }
+        Some(Native::Array(ArrayData::Byte(_))) => Err(nat_fatal(JvmError::Fatal(
+            "guest big integer allocation limit exceeded".into(),
+        ))),
         _ => Err(npe(vm)),
     }
 }
@@ -58,7 +56,9 @@ fn biginteger_init_random(vm: &mut Vm, args: &[JValue]) -> R {
         return Err(iae(vm, "negative BigInteger bit count"));
     }
     if bits > 8192 {
-        return Err(nat_fatal(JvmError::Fatal("guest big integer allocation limit exceeded".into())));
+        return Err(nat_fatal(JvmError::Fatal(
+            "guest big integer allocation limit exceeded".into(),
+        )));
     }
     let count = (bits as usize).div_ceil(8);
     let array = alloc_arr(vm, "B", count, || ArrayData::Byte(vec![0; count]))?;
@@ -104,7 +104,11 @@ fn division_operands(vm: &mut Vm, args: &[JValue]) -> Result<(BigInt, BigInt), N
     let a = big_of(vm, args[0]).ok_or_else(|| npe(vm))?;
     let b = big_of(vm, args[1]).ok_or_else(|| npe(vm))?;
     if b.is_zero() {
-        return Err(guest_exception(vm, "Ljava/lang/ArithmeticException;", "BigInteger divide by zero"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/ArithmeticException;",
+            "BigInteger divide by zero",
+        ));
     }
     Ok((a, b))
 }
@@ -112,14 +116,20 @@ fn biginteger_divide_and_remainder(vm: &mut Vm, args: &[JValue]) -> R {
     let (a, b) = division_operands(vm, args)?;
     let quotient = alloc_big(vm, &a / &b)?;
     let remainder = alloc_big(vm, a % b)?;
-    alloc_arr(vm, "Ljava/math/BigInteger;", 2, || ArrayData::Obj(vec![quotient, remainder]))
+    alloc_arr(vm, "Ljava/math/BigInteger;", 2, || {
+        ArrayData::Obj(vec![quotient, remainder])
+    })
 }
 /// Java/Kotlin `mod` (always non-negative), distinct from `remainder`.
 fn biginteger_mod(vm: &mut Vm, args: &[JValue]) -> R {
     let a = big_of(vm, args[0]).ok_or_else(|| npe(vm))?;
     let m = big_of(vm, args[1]).ok_or_else(|| npe(vm))?;
     if m.sign() != Sign::Plus {
-        return Err(guest_exception(vm, "Ljava/lang/ArithmeticException;", "BigInteger: modulus not positive"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/ArithmeticException;",
+            "BigInteger: modulus not positive",
+        ));
     }
     let r = &a % &m;
     alloc_big(vm, if r.is_negative() { r + m } else { r })
@@ -159,7 +169,11 @@ fn biginteger_mod_inverse(vm: &mut Vm, args: &[JValue]) -> R {
         old_s = std::mem::replace(&mut s, new_s);
     }
     if old_r != BigInt::from(1) {
-        return Err(guest_exception(vm, "Ljava/lang/ArithmeticException;", "BigInteger not invertible"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/ArithmeticException;",
+            "BigInteger not invertible",
+        ));
     }
     let inv = ((old_s % &m) + &m) % &m;
     alloc_big(vm, inv)
@@ -349,15 +363,28 @@ mod tests {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         let dividend = alloc_big(&mut vm, BigInt::from(-7)).unwrap();
         let divisor = alloc_big(&mut vm, BigInt::from(3)).unwrap();
-        let result = vm.invoke_virtual_args(
-            dividend, "divideAndRemainder", "(Ljava/math/BigInteger;)[Ljava/math/BigInteger;", vec![divisor],
-        ).unwrap();
-        let Some(Native::Array(ArrayData::Obj(values))) = payload(&vm, result) else { panic!("expected a BigInteger array"); };
+        let result = vm
+            .invoke_virtual_args(
+                dividend,
+                "divideAndRemainder",
+                "(Ljava/math/BigInteger;)[Ljava/math/BigInteger;",
+                vec![divisor],
+            )
+            .unwrap();
+        let Some(Native::Array(ArrayData::Obj(values))) = payload(&vm, result) else {
+            panic!("expected a BigInteger array");
+        };
         assert_eq!(big_of(&vm, values[0]), Some(BigInt::from(-2)));
         assert_eq!(big_of(&vm, values[1]), Some(BigInt::from(-1)));
         let zero = alloc_big(&mut vm, BigInt::from(0)).unwrap();
-        assert!(matches!(biginteger_divide_and_remainder(&mut vm, &[dividend, zero]), Err(NatErr::Throw(_))));
-        assert!(matches!(biginteger_remainder(&mut vm, &[dividend, zero]), Err(NatErr::Throw(_))));
+        assert!(matches!(
+            biginteger_divide_and_remainder(&mut vm, &[dividend, zero]),
+            Err(NatErr::Throw(_))
+        ));
+        assert!(matches!(
+            biginteger_remainder(&mut vm, &[dividend, zero]),
+            Err(NatErr::Throw(_))
+        ));
     }
 
     #[test]

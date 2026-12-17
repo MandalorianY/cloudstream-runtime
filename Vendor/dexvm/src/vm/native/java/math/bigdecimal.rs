@@ -145,7 +145,11 @@ fn bigdecimal_divide(vm: &mut Vm, args: &[JValue]) -> R {
     let a = dec_of(vm, args[0]).ok_or_else(|| npe(vm))?;
     let b = dec_of(vm, args[1]).ok_or_else(|| npe(vm))?;
     if b.unscaled.is_zero() {
-        return Err(guest_exception(vm, "Ljava/lang/ArithmeticException;", "BigDecimal divide by zero"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/ArithmeticException;",
+            "BigDecimal divide by zero",
+        ));
     }
     // Divide at a generous extra precision, then round half-up to that scale.
     let scale = a.scale.max(b.scale) + 16;

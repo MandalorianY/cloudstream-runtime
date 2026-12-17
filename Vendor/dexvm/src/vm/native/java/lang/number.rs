@@ -14,7 +14,9 @@ pub(super) fn parse_narrow<T: TryFrom<i32>>(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(super) fn compare_floating(a: impl Into<f64>, b: impl Into<f64>) -> R {
     let (a, b) = (a.into(), b.into());
-    let order = a.partial_cmp(&b).unwrap_or_else(|| a.is_nan().cmp(&b.is_nan()));
+    let order = a
+        .partial_cmp(&b)
+        .unwrap_or_else(|| a.is_nan().cmp(&b.is_nan()));
     Ok(JValue::Int(order as i32))
 }
 
@@ -67,7 +69,10 @@ fn float_conversion_preserves_precision_and_special_values() {
     assert_eq!(fmt_f64(-0.0), "-0.0");
     assert_eq!(fmt_f32(f32::NAN), "NaN");
     assert_eq!(fmt_f64(f64::NEG_INFINITY), "-Infinity");
-    assert_eq!(compare_floating(f32::NAN, f32::NAN).unwrap(), JValue::Int(0));
+    assert_eq!(
+        compare_floating(f32::NAN, f32::NAN).unwrap(),
+        JValue::Int(0)
+    );
     assert_eq!(compare_floating(f64::NAN, 1.0).unwrap(), JValue::Int(1));
     assert_eq!(compare_floating(1.0, f64::NAN).unwrap(), JValue::Int(-1));
 }

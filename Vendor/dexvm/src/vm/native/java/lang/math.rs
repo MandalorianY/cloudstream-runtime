@@ -15,18 +15,36 @@ fn floating_extreme<T: Copy + Into<f64>>(a: T, b: T, prefer: Ordering) -> T {
 
 fn exact_long<const PRODUCT: bool>(vm: &mut Vm, args: &[JValue]) -> R {
     let (a, b) = (long_of(vm, args[0]), long_of(vm, args[1]));
-    let value = if PRODUCT { a.checked_mul(b) } else { a.checked_add(b) };
-    value.map(JValue::Long).ok_or_else(|| guest_exception(vm, "Ljava/lang/ArithmeticException;", "long overflow"))
+    let value = if PRODUCT {
+        a.checked_mul(b)
+    } else {
+        a.checked_add(b)
+    };
+    value
+        .map(JValue::Long)
+        .ok_or_else(|| guest_exception(vm, "Ljava/lang/ArithmeticException;", "long overflow"))
 }
 
 #[test]
 fn checked_long_operations_throw_instead_of_wrapping() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let pair = |x, y| [JValue::Long(x), JValue::Long(y)];
-    assert!(matches!(exact_long::<true>(&mut vm, &pair(i64::MIN, -1)), Err(NatErr::Throw(_))));
-    assert!(matches!(exact_long::<false>(&mut vm, &pair(i64::MAX, 1)), Err(NatErr::Throw(_))));
-    assert_eq!(exact_long::<true>(&mut vm, &pair(-2, 3)).unwrap(), JValue::Long(-6));
-    assert_eq!(exact_long::<false>(&mut vm, &pair(i64::MIN, 1)).unwrap(), JValue::Long(i64::MIN + 1));
+    assert!(matches!(
+        exact_long::<true>(&mut vm, &pair(i64::MIN, -1)),
+        Err(NatErr::Throw(_))
+    ));
+    assert!(matches!(
+        exact_long::<false>(&mut vm, &pair(i64::MAX, 1)),
+        Err(NatErr::Throw(_))
+    ));
+    assert_eq!(
+        exact_long::<true>(&mut vm, &pair(-2, 3)).unwrap(),
+        JValue::Long(-6)
+    );
+    assert_eq!(
+        exact_long::<false>(&mut vm, &pair(i64::MIN, 1)).unwrap(),
+        JValue::Long(i64::MIN + 1)
+    );
 }
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
@@ -85,9 +103,15 @@ fn typed_operations_keep_guest_number_semantics() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let class = "Ljava/lang/Math;";
     let min = JValue::Int(i32::MIN);
-    assert_eq!(vm.invoke_static(class, "abs", "(I)I", vec![min]).unwrap(), min);
+    assert_eq!(
+        vm.invoke_static(class, "abs", "(I)I", vec![min]).unwrap(),
+        min
+    );
     let args = vec![JValue::Long(-5), JValue::Long(2)];
-    assert_eq!(vm.invoke_static(class, "floorDiv", "(JJ)J", args).unwrap(), JValue::Long(-3));
+    assert_eq!(
+        vm.invoke_static(class, "floorDiv", "(JJ)J", args).unwrap(),
+        JValue::Long(-3)
+    );
     let args = vec![JValue::Float(-0.0), JValue::Float(0.0)];
     let result = vm.invoke_static(class, "max", "(FF)F", args).unwrap();
     assert!(matches!(result, JValue::Float(v) if v.to_bits() == 0));
