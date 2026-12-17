@@ -221,7 +221,11 @@ fn dispatch(vm: &mut Vm, socket: JValue, listener: JValue, event: &Value) -> R {
 
 fn events(vm: &mut Vm, socket: JValue, listener: JValue) -> Result<bool, NatErr> {
     loop {
-        let wait = if scheduler::active(vm) && vm.registration_daemons.is_none() { 5000 } else { 0 };
+        let wait = if scheduler::active(vm) && vm.registration_daemons.is_none() {
+            5000
+        } else {
+            0
+        };
         let event = match payload(vm, socket) {
             Some(Native::HostWebSocket { id: Some(id), .. }) => {
                 let command = json!({"op":"poll","id":id,"waitMillis":wait});

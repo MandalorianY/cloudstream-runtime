@@ -5,8 +5,10 @@ use crate::vm::native::*;
 fn scheme(value: &str) -> Option<&str> {
     let (scheme, _) = value.split_once(':')?;
     (scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
-        .then_some(scheme)
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+    .then_some(scheme)
 }
 
 fn get_scheme(vm: &mut Vm, args: &[JValue]) -> R {
@@ -67,15 +69,34 @@ fn init_components(vm: &mut Vm, args: &[JValue]) -> R {
                 quote(&mut auth, &user, "", false);
                 auth.push('@');
             }
-            if host.is_empty() || host.contains(['/', '?', '#', '@']) || host.contains(char::is_whitespace)
+            if host.is_empty()
+                || host.contains(['/', '?', '#', '@'])
+                || host.contains(char::is_whitespace)
                 || port < -1
             {
-                return Err(guest_exception(vm, "Ljava/net/URISyntaxException;", "invalid server authority"));
+                return Err(guest_exception(
+                    vm,
+                    "Ljava/net/URISyntaxException;",
+                    "invalid server authority",
+                ));
             }
             if host.contains(':') {
-                let address = host.strip_prefix('[').and_then(|v| v.strip_suffix(']')).unwrap_or(&host);
-                if address.split('%').next().unwrap_or("").parse::<std::net::Ipv6Addr>().is_err() {
-                    return Err(guest_exception(vm, "Ljava/net/URISyntaxException;", "invalid IPv6 host"));
+                let address = host
+                    .strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .unwrap_or(&host);
+                if address
+                    .split('%')
+                    .next()
+                    .unwrap_or("")
+                    .parse::<std::net::Ipv6Addr>()
+                    .is_err()
+                {
+                    return Err(guest_exception(
+                        vm,
+                        "Ljava/net/URISyntaxException;",
+                        "invalid IPv6 host",
+                    ));
                 }
                 auth.push('[');
                 auth.push_str(address);
@@ -102,7 +123,11 @@ fn init_components(vm: &mut Vm, args: &[JValue]) -> R {
             || (!path.is_empty() && !path.starts_with('/'))
             || (authority.is_none() && path.is_empty() && query.is_none())
         {
-            return Err(guest_exception(vm, "Ljava/net/URISyntaxException;", "Invalid absolute URI components"));
+            return Err(guest_exception(
+                vm,
+                "Ljava/net/URISyntaxException;",
+                "Invalid absolute URI components",
+            ));
         }
     }
     if let Some(authority) = authority {
@@ -127,9 +152,9 @@ fn init_components(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn authority(value: &str) -> Option<&str> {
-    let remainder = value.strip_prefix("//").or_else(|| {
-        value.get(scheme(value)?.len() + 1..)?.strip_prefix("//")
-    })?;
+    let remainder = value
+        .strip_prefix("//")
+        .or_else(|| value.get(scheme(value)?.len() + 1..)?.strip_prefix("//"))?;
     Some(remainder.split(['/', '?', '#']).next().unwrap_or(""))
 }
 fn text(vm: &mut Vm, args: &[JValue]) -> Result<String, NatErr> {
@@ -302,7 +327,11 @@ fn url_file(vm: &mut Vm, args: &[JValue]) -> R {
 fn url_to_uri(vm: &mut Vm, args: &[JValue]) -> R {
     let value = text(vm, args)?;
     if value.contains(char::is_whitespace) || value.contains(char::is_control) {
-        return Err(guest_exception(vm, "Ljava/net/URISyntaxException;", "invalid URL characters"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/net/URISyntaxException;",
+            "invalid URL characters",
+        ));
     }
     alloc(vm, "Ljava/net/URI;", Native::URI(value))
 }
@@ -317,7 +346,11 @@ fn url_relative(vm: &mut Vm, args: &[JValue]) -> R {
         crate::vm::native::okhttp::http_resolve(&base, &link)
     };
     if scheme(&resolved).is_none() {
-        return Err(guest_exception(vm, "Ljava/net/MalformedURLException;", "missing protocol"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/net/MalformedURLException;",
+            "missing protocol",
+        ));
     }
     vm.arena.objects[args[0].as_obj() as usize].native = Some(Native::URI(resolved));
     Ok(JValue::Null)
@@ -402,16 +435,29 @@ mod tests {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         for (input, expected) in [
             ("http://host/a//x/../?z=./../#.", "http://host/a/?z=./../#."),
-            ("a/../b:c", "./b:c"), ("a/..", ""), ("a/../..", ".."),
-            ("/../a", "/../a"), ("//foo/a/..", "//foo/"),
-            ("file:///a/../b", "file:/b"), ("foo:abc/../b", "foo:abc/../b"),
-            ("./", ""), ("../.", "../"), ("a/b/..", "a/"), ("a//b/", "a/b/"),
-            ("/%2E/a/../b", "/%2E/b"), ("./a:b", "./a:b"), ("/a/../../", "/../"),
-            ("http://host", "http://host"), ("./a/..", ""), ("../..", "../.."),
+            ("a/../b:c", "./b:c"),
+            ("a/..", ""),
+            ("a/../..", ".."),
+            ("/../a", "/../a"),
+            ("//foo/a/..", "//foo/"),
+            ("file:///a/../b", "file:/b"),
+            ("foo:abc/../b", "foo:abc/../b"),
+            ("./", ""),
+            ("../.", "../"),
+            ("a/b/..", "a/"),
+            ("a//b/", "a/b/"),
+            ("/%2E/a/../b", "/%2E/b"),
+            ("./a:b", "./a:b"),
+            ("/a/../../", "/../"),
+            ("http://host", "http://host"),
+            ("./a/..", ""),
+            ("../..", "../.."),
             ("a/../x:y/z", "./x:y/z"),
         ] {
             let uri = alloc(&mut vm, "Ljava/net/URI;", Native::URI(input.to_owned())).unwrap();
-            let result = vm.invoke_virtual_args(uri, "normalize", "()Ljava/net/URI;", vec![]).unwrap();
+            let result = vm
+                .invoke_virtual_args(uri, "normalize", "()Ljava/net/URI;", vec![])
+                .unwrap();
             assert_eq!(text(&mut vm, &[result]).unwrap(), expected, "{input}");
             assert_eq!(uri.as_obj() == result.as_obj(), input == expected);
         }
@@ -474,12 +520,16 @@ mod tests {
             ("getAuthority", "a b+@example.org:8080"),
             ("getRawAuthority", "a%20b+@example.org:8080"),
         ] {
-            let value = vm.invoke_virtual_args(uri, method, "()Ljava/lang/String;", vec![]).unwrap();
+            let value = vm
+                .invoke_virtual_args(uri, method, "()Ljava/lang/String;", vec![])
+                .unwrap();
             assert_eq!(jstr(&mut vm, value).unwrap(), expected);
         }
         for value in ["file:///a", "/relative?url=https://example.org"] {
             let uri = alloc(&mut vm, "Ljava/net/URI;", Native::URI(value.to_owned())).unwrap();
-            let value = vm.invoke_virtual_args(uri, "getAuthority", "()Ljava/lang/String;", vec![]).unwrap();
+            let value = vm
+                .invoke_virtual_args(uri, "getAuthority", "()Ljava/lang/String;", vec![])
+                .unwrap();
             assert!(value.is_null());
         }
     }
@@ -496,10 +546,14 @@ mod tests {
             "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
             args.to_vec(),
         ).unwrap();
-        let value = vm.invoke_virtual_args(uri, "toString", "()Ljava/lang/String;", vec![]).unwrap();
-        assert_eq!(jstr(&mut vm, value).unwrap(), "https://[::1]:8080/a%5B1%5D/%2520?a=x%20y%23z#x/y");
+        let value = vm
+            .invoke_virtual_args(uri, "toString", "()Ljava/lang/String;", vec![])
+            .unwrap();
+        assert_eq!(
+            jstr(&mut vm, value).unwrap(),
+            "https://[::1]:8080/a%5B1%5D/%2520?a=x%20y%23z#x/y"
+        );
     }
-
 }
 
 #[cfg(all(test, feature = "okhttp"))]
@@ -508,18 +562,41 @@ fn server_components_and_relative_url_preserve_encoded_query() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     vm.register_natives();
     let uri = alloc(&mut vm, "Ljava/net/URI;", Native::URI(String::new())).unwrap();
-    let [scheme, user, host, path, query] = ["https", "a@b", "::1", "/a b", "id=50%"].map(|s| new_str(&mut vm, s));
+    let [scheme, user, host, path, query] =
+        ["https", "a@b", "::1", "/a b", "id=50%"].map(|s| new_str(&mut vm, s));
     vm.invoke_virtual_args(uri, "<init>",
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
         vec![scheme, user, host, JValue::Int(8443), path, query, JValue::Int(0)]).unwrap();
-    assert_eq!(text(&mut vm, &[uri]).unwrap(), "https://a%40b@[::1]:8443/a%20b?id=50%25");
-    let base = alloc(&mut vm, "Ljava/net/URL;", Native::URI("https://h/a/b/master.m3u8".into())).unwrap();
+    assert_eq!(
+        text(&mut vm, &[uri]).unwrap(),
+        "https://a%40b@[::1]:8443/a%20b?id=50%25"
+    );
+    let base = alloc(
+        &mut vm,
+        "Ljava/net/URL;",
+        Native::URI("https://h/a/b/master.m3u8".into()),
+    )
+    .unwrap();
     let url = alloc(&mut vm, "Ljava/net/URL;", Native::URI(String::new())).unwrap();
     let relative = new_str(&mut vm, "../clip.ts?q=%2B#tag");
-    vm.invoke_virtual_args(url, "<init>", "(Ljava/net/URL;Ljava/lang/String;)V", vec![base, relative]).unwrap();
-    for (method, expected) in [("getProtocol", "https"), ("getHost", "h"), ("getPath", "/a/clip.ts"),
-                               ("getQuery", "q=%2B"), ("getFile", "/a/clip.ts?q=%2B"), ("getRef", "tag")] {
-        let value = vm.invoke_virtual_args(url, method, "()Ljava/lang/String;", vec![]).unwrap();
+    vm.invoke_virtual_args(
+        url,
+        "<init>",
+        "(Ljava/net/URL;Ljava/lang/String;)V",
+        vec![base, relative],
+    )
+    .unwrap();
+    for (method, expected) in [
+        ("getProtocol", "https"),
+        ("getHost", "h"),
+        ("getPath", "/a/clip.ts"),
+        ("getQuery", "q=%2B"),
+        ("getFile", "/a/clip.ts?q=%2B"),
+        ("getRef", "tag"),
+    ] {
+        let value = vm
+            .invoke_virtual_args(url, method, "()Ljava/lang/String;", vec![])
+            .unwrap();
         assert_eq!(peek_str(&vm, value), Some(expected), "{method}");
     }
 }

@@ -132,7 +132,11 @@ fn get_by_address(vm: &mut Vm, args: &[JValue]) -> R {
             IpAddr::from(std::array::from_fn::<_, 16, _>(|i| bytes[i] as u8))
         }
         _ => {
-            return Err(guest_exception(vm, "Ljava/net/UnknownHostException;", "invalid IP address length"))
+            return Err(guest_exception(
+                vm,
+                "Ljava/net/UnknownHostException;",
+                "invalid IP address length",
+            ))
         }
     };
     address_object(vm, address)
@@ -146,7 +150,11 @@ fn get_host_name(vm: &mut Vm, args: &[JValue]) -> R {
 fn literal_address(vm: &mut Vm, receiver: JValue) -> Result<IpAddr, NatErr> {
     require_payload!(vm, receiver => Native::Str(host));
     parse_literal(host).ok_or_else(|| {
-        guest_exception(vm, "Ljava/net/UnknownHostException;", "the guest cannot resolve hostnames to IP addresses")
+        guest_exception(
+            vm,
+            "Ljava/net/UnknownHostException;",
+            "the guest cannot resolve hostnames to IP addresses",
+        )
     })
 }
 

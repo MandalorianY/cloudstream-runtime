@@ -51,12 +51,21 @@ fn output_stream(vm: &mut Vm, args: &[JValue]) -> R {
     if *committed || !*do_output || matches!(*method, "HEAD" | "TRACE") {
         return Err(ioe(vm, "connection is not writable"));
     }
-    if output.is_some() { return Ok(super::proxy::value(*output)); }
-    let stream = alloc(vm, "Ljava/io/OutputStream;", Native::LimitedOutputStream {
-        bytes: Vec::new(), limit: MAX_GUEST_BYTE_BUFFER,
-    })?;
+    if output.is_some() {
+        return Ok(super::proxy::value(*output));
+    }
+    let stream = alloc(
+        vm,
+        "Ljava/io/OutputStream;",
+        Native::LimitedOutputStream {
+            bytes: Vec::new(),
+            limit: MAX_GUEST_BYTE_BUFFER,
+        },
+    )?;
     require_payload!(mut vm, args[0] => Native::UrlConnection { output, method, .. });
-    if *method == "GET" { *method = "POST"; }
+    if *method == "GET" {
+        *method = "POST";
+    }
     *output = super::proxy::reference(stream);
     Ok(stream)
 }
@@ -65,10 +74,14 @@ fn output_stream(vm: &mut Vm, args: &[JValue]) -> R {
 // terminal too: subsequent reads must not duplicate a non-idempotent request.
 fn commit_body(vm: &mut Vm, connection: JValue) -> Result<Option<Vec<u8>>, NatErr> {
     require_payload!(mut vm, connection => Native::UrlConnection { output, committed, .. });
-    if *committed { return Err(ioe(vm, "connection failed")); }
+    if *committed {
+        return Err(ioe(vm, "connection failed"));
+    }
     *committed = true;
     let stream = super::proxy::value(*output);
-    if stream.is_null_ref() { return Ok(None); }
+    if stream.is_null_ref() {
+        return Ok(None);
+    }
     let Some(Native::LimitedOutputStream { bytes, limit }) = payload_mut(vm, stream) else {
         return Err(ioe(vm, "invalid request stream"));
     };
@@ -78,7 +91,11 @@ fn commit_body(vm: &mut Vm, connection: JValue) -> Result<Option<Vec<u8>>, NatEr
 
 fn response(vm: &mut Vm, connection: JValue) -> Result<Rc<ConnectionResponse>, NatErr> {
     let proxy = match payload(vm, connection) {
-        Some(Native::UrlConnection { proxy, response: None, .. }) => super::proxy::value(*proxy),
+        Some(Native::UrlConnection {
+            proxy,
+            response: None,
+            ..
+        }) => super::proxy::value(*proxy),
         _ => JValue::Null,
     };
     let route = super::proxy::route(vm, proxy)?;
@@ -126,7 +143,9 @@ fn response(vm: &mut Vm, connection: JValue) -> Result<Rc<ConnectionResponse>, N
 fn input(vm: &mut Vm, args: &[JValue]) -> R {
     let response = response(vm, args[0])?;
     if response.metadata.code >= 400 {
-        return Err(NatErr::Throw(vm.err_fnf(format!("HTTP {}", response.metadata.code))));
+        return Err(NatErr::Throw(
+            vm.err_fnf(format!("HTTP {}", response.metadata.code)),
+        ));
     }
     byte_input(vm, response.body.clone())
 }
@@ -180,7 +199,9 @@ fn property(vm: &mut Vm, args: &[JValue]) -> R {
 fn method(vm: &mut Vm, args: &[JValue]) -> R {
     let value = jstr(vm, args[1])?;
     let Some(value) = ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "TRACE"]
-        .into_iter().find(|&allowed| allowed == value) else {
+        .into_iter()
+        .find(|&allowed| allowed == value)
+    else {
         return Err(ioe(vm, "unsupported HTTP method"));
     };
     require_payload!(mut vm, args[0] => Native::UrlConnection { method, output, committed, .. });

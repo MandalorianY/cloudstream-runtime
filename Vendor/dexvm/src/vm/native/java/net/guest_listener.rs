@@ -92,7 +92,12 @@ fn is_closed(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn close(vm: &mut Vm, args: &[JValue]) -> R {
-    if let Some(Native::GuestSocket { origin: Some(_), output, .. }) = payload(vm, args[0]) {
+    if let Some(Native::GuestSocket {
+        origin: Some(_),
+        output,
+        ..
+    }) = payload(vm, args[0])
+    {
         super::http_socket::seal(vm, *output);
     }
     let listener_port = match payload_mut(vm, args[0]) {
@@ -119,8 +124,12 @@ fn close(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn input(vm: &mut Vm, args: &[JValue]) -> R {
     match payload(vm, args[0]) {
-        Some(Native::GuestSocket { origin: Some(_), input: JValue::Null, closed: false, .. }) =>
-            super::http_socket::exchange(vm, args[0]),
+        Some(Native::GuestSocket {
+            origin: Some(_),
+            input: JValue::Null,
+            closed: false,
+            ..
+        }) => super::http_socket::exchange(vm, args[0]),
         Some(Native::GuestSocket {
             input,
             closed: false,
