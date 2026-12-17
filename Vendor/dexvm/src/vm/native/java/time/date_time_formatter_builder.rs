@@ -27,7 +27,8 @@ fn builder_parse_defaulting(_vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn builder_to_formatter(vm: &mut Vm, args: &[JValue]) -> R {
-    let pattern = require_payload!(vm, args[0] => Native::DateFormatter { pattern, .. } => pattern.clone());
+    let pattern =
+        require_payload!(vm, args[0] => Native::DateFormatter { pattern, .. } => pattern.clone());
     alloc(
         vm,
         "Ljava/time/format/DateTimeFormatter;",

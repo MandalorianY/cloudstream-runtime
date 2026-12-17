@@ -26,7 +26,8 @@ pub(crate) fn dtf_with_locale(_vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(crate) fn dtf_format(vm: &mut Vm, args: &[JValue]) -> R {
-    let pattern = require_payload!(vm, args[0] => Native::DateFormatter { pattern, .. } => pattern.clone());
+    let pattern =
+        require_payload!(vm, args[0] => Native::DateFormatter { pattern, .. } => pattern.clone());
     let millis = match payload(vm, args[1]) {
         Some(Native::EpochMillis(m)) => *m,
         Some(Native::LocalDay(d)) => i64::from(*d) * super::super::civil::DAY_MS,
