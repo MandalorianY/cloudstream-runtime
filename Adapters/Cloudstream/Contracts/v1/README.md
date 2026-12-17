@@ -1,0 +1,59 @@
+# Cloudstream adapter · v1
+
+Select `cloudstream` through the host interface. The input is the unmodified
+CS3 archive and a [JSON request](request.schema.json). The schema describes
+new consumers; the decoder still accepts legacy requests without a version.
+The [reply schema](response.schema.json) describes the envelope and named results. Validate `value` against
+`#/$defs/<operation>` using the submitted operation, not a guessed shape.
+Use `#/$defs/event` for preview messages and `#/$defs/archive` for inspection.
+See [media and protection](MEDIA.md) before implementing playback. Unknown
+provider-specific fields are allowed. Ignore unfamiliar fields; never interpret an error
+as an empty successful result.
+
+Use the manifest's plugin class in DEX form: `app.example.Plugin` becomes
+`Lapp/example/Plugin;`. Pass the verified SHA-256 as `expectedFingerprint`
+when available. Use `useBundledSDK: true` **with no supplied libraries** or
+provide ordered library buffers and omit that flag. Never combine both.
+The [fixture request](example.json) works with the original
+[settings package](../../../../Tests/Fixtures/custom-settings.cs3).
+
+| Operation | Inputs beyond plugin class and version | Returned value |
+|---|---|---|
+| `discover` | Package metadata when available | Provider discovery information |
+| `describe` | None | Provider descriptors and capabilities |
+| `sources` | Provider index | Source settings |
+| `home` | Provider index, page | Home shelves |
+| `search` | Provider index, page, query text | Results and pagination |
+| `details` | Provider index, content URL in query | Title metadata and available episodes |
+| `seasonDetails` | As details, plus page: −2 metadata, −1 unspecified season, otherwise season number | Scoped details |
+| `streams` | Provider index, opaque playback data in query | Links and subtitles; firstLink requests early resolution |
+| `preferences` | Saved preferences, optional serialized interaction in query | Settings interface and action result |
+
+Provider indices are zero-based, defaulting to zero. Preserve opaque playback
+data exactly. Do not send `initialStreams` as an operation. Set `firstLink`
+on `streams` instead. Partial updates requested with `reportHome`,
+`reportDetails` or `reportLinks` never replace the final reply.
+
+Use `cs_runtime_archive` to read the manifest, descriptor and fingerprint
+without executing code. If supplying `discoveryManifest` on `discover`, include
+`expectedFingerprint`. The adapter verifies the manifest and plugin descriptor
+against that snapshot before guest initialization.
+
+Search returns `{items, hasNext}`; a plain SDK list is a single page.
+Cards and details use `normalizedRating` (0–10 when present). Episodes form
+one array, deduplicated by data, season, episode and variant. Links carry
+normalized type and headers (including `Referer` when supplied); subtitles
+can carry `resolvedSource`. Link previews carry only newly resolved links, not a subtitle snapshot.
+Wait for the final reply before assigning subtitles: a later source may have
+a longer matching prefix. SDK flags `isDash`, `isM3u8` and `referer` are input
+only; consumers read `type` and `headers`. Installation time, file name and
+player presentation choices belong to the consumer.
+
+For guest playback, request `guestMedia: "plan"` first. Send the resulting
+token and segment count as `guestPlan: {token, count}` with `guestMedia: "serve"`.
+The regenerated timeline must match both before serving segments.
+
+An omitted `preferences` field means no change. Keep returned preferences
+separate from `value` and send the scoped
+snapshot on the next call. See [the host contract](../../../../Contracts/v1/README.md)
+for cancellation, storage, network and callback ownership.

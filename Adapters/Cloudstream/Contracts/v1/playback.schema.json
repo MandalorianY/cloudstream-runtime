@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cloudstream consumer playback capabilities",
+  "description": "Optional. Absence means resolution only. A matching profile is not proof of decodability or license entitlement.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version","formats","videoCodecs","audioCodecs","subtitleFormats","protectionSystems","externalAudio","adaptiveStreaming","resourceHeaders","guestMedia"],
+  "properties": {
+    "version": {"const": 1},
+    "formats": {"type":"array","uniqueItems":true,"items":{"enum":["DASH","M3U8","VIDEO"]}},
+    "videoCodecs": {"$ref":"#/$defs/names"},
+    "audioCodecs": {"$ref":"#/$defs/names"},
+    "subtitleFormats": {"$ref":"#/$defs/names"},
+    "protectionSystems": {"$ref":"#/$defs/names"},
+    "externalAudio": {"type":"boolean"},
+    "adaptiveStreaming": {"type":"boolean"},
+    "resourceHeaders": {"type":"boolean"},
+    "guestMedia": {"type":"boolean"}
+  },
+  "$defs": {
+    "names": {"type":"array","uniqueItems":true,"items":{"type":"string","minLength":1}},
+    "decision": {"enum":["supported","unsupportedFormat","unsupportedCodec","unsupportedProtection","missingCapability","requiresInspection"]}
+  }
+}

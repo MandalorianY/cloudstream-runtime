@@ -1,0 +1,14 @@
+{
+  "Lcom/fasterxml/jackson/core/JsonFactory;": [
+    "Lcom/fasterxml/jackson/core/JsonFactory;"
+  ],
+  "Lcom/fasterxml/jackson/core/ObjectCodec;": [
+    "Lcom/fasterxml/jackson/databind/ObjectMapper;"
+  ],
+  "Lcom/fasterxml/jackson/databind/Module;": [
+    "Lcom/fasterxml/jackson/module/kotlin/KotlinModule;"
+  ],
+  "Ldev/whyoleg/cryptography/CryptographyProviderContainer;": [
+    "Ldev/whyoleg/cryptography/providers/jdk/JdkCryptographyProviderContainer;"
+  ]
+}

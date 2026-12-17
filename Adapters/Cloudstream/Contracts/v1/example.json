@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "operation": "preferences",
+  "pluginClass": "Lapp/cloudstream/CustomSettingsFixture;",
+  "useBundledSDK": true,
+  "preferences": {}
+}

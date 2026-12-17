@@ -1,0 +1,10 @@
+[package]
+name = "cloudstream-adapter"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[dependencies]
+extension-runtime-core = { path = "../../Core" }
+dexvm = { path = "../../Vendor/dexvm", default-features = false, features = ["rx"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }

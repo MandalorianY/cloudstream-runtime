@@ -1,0 +1,339 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cloudstream v1 envelope; validate value against $defs/<operation> from the request",
+  "type": "object",
+  "oneOf": [{"required": ["value"], "not": {"required": ["error"]}}, {"required": ["error"], "not": {"required": ["value"]}}],
+  "properties": {
+    "issue": {"type":"object","required":["code","retryable"],"properties":{"code":{"enum":["invalidPackage","integrityMismatch","unsupportedCapability","unsupportedOperation","networkFailure","browserFailure","providerFailure","resourceLimit","timeout","cancelled","internalFailure","invalidRequest"]},"retryable":{"type":"boolean"},"capability":{"enum":["http","browser","socket","environment","media","events"]}}},
+    "error": {"type": "string"},
+    "preferences": {"$ref": "#/$defs/files"},
+    "failure": {"type": "string"},
+    "diagnostics": {"type": "array", "items": {"type": "string"}},
+    "value": {
+      "anyOf": [
+        {"$ref": "#/$defs/describe"},
+        {"$ref": "#/$defs/sources"},
+        {"$ref": "#/$defs/search"},
+        {"$ref": "#/$defs/home"},
+        {"$ref": "#/$defs/details"},
+        {"$ref": "#/$defs/streams"},
+        {"$ref": "#/$defs/preferences"}
+      ]
+    }
+  },
+  "$defs": {
+    "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+    "source": {
+      "type": "object",
+      "required": ["key", "name", "isEnabled"],
+      "properties": {
+        "key": {"type": "string"},
+        "name": {"type": "string"},
+        "isEnabled": {"type": "boolean"},
+        "primaryURL": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "backupURLs": {"type": "array", "items": {"type": "string"}},
+        "supportsBackupURLs": {"type": "boolean"},
+        "isRegisteredProvider": {"type": "boolean"}
+      }
+    },
+    "provider": {
+      "type": "object",
+      "required": ["name", "language", "identity", "supportsSearch", "supportsHome", "supportedTypes", "supportedKinds"],
+      "properties": {
+        "name": {"type": "string"},
+        "language": {"type": "string"},
+        "identity": {"type": "string"},
+        "supportsSearch": {"type": "boolean"},
+        "supportsHome": {"type": "boolean"},
+        "supportedKinds": {"type":"array","uniqueItems":true,"items":{"enum":["movie","series","live"]}},
+        "supportedTypes": {"type": "array", "items": {"type": "string"}},
+        "supportsScopedDetails": {"type": "boolean"},
+        "sources": {"type": "array", "items": {"$ref": "#/$defs/source"}}
+      }
+    },
+    "discover": {"type": "array", "items": {"allOf": [{"$ref": "#/$defs/provider"}, {"required": ["sources"]}]}},
+    "describe": {"type": "array", "items": {"$ref": "#/$defs/provider"}},
+    "sources": {"type": "array", "items": {"$ref": "#/$defs/source"}},
+    "card": {
+      "type": "object",
+      "required": ["name", "url"],
+      "properties": {
+        "name": {"type": "string"},
+        "url": {"type": "string"},
+        "type": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "mediaKind": {"enum": ["movie", "series", "live"]},
+        "posterUrl": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "posterHeaders": {"anyOf": [{"type": "object", "additionalProperties": {"type": "string"}}, {"type": "null"}]},
+        "backgroundPosterUrl": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "year": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        "normalizedRating": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 10}, {"type": "null"}]},
+        "tags": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]},
+        "originalLanguage": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "popularity": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "voteCount": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        "releaseDate": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "overview": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+      }
+    },
+    "search": {
+      "type": "object",
+      "required": ["items", "hasNext"],
+      "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/card"}}, "hasNext": {"type": "boolean"}}
+    },
+    "home": {
+      "type": "object",
+      "required": ["shelves"],
+      "properties": {
+        "shelves": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "items", "hasNextPage"],
+            "properties": {
+              "id": {"type": "string"},
+              "title": {"type": "string"},
+              "items": {"type": "array", "items": {"$ref": "#/$defs/card"}},
+              "hasNextPage": {"type": "boolean"},
+              "artworkLayout": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+              "discoveryRole": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+            }
+          }
+        }
+      }
+    },
+    "episode": {
+      "type": "object",
+      "required": ["data"],
+      "properties": {
+        "data": {"type": "string"},
+        "variant": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "name": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "displayNumber": {"type": "integer", "minimum": 1},
+        "episode": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        "season": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        "description": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "runTime": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        "posterUrl": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "date": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "normalizedRating": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 10}, {"type": "null"}]}
+      }
+    },
+    "details": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": ["name", "format", "deliveryID"],
+          "properties": {
+            "name": {"type": "string"},
+            "url": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "type": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "mediaKind": {"enum": ["movie", "series", "live"]},
+            "posterUrl": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "posterHeaders": {"anyOf": [{"type": "object", "additionalProperties": {"type": "string"}}, {"type": "null"}]},
+            "backgroundPosterUrl": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "year": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+            "normalizedRating": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 10}, {"type": "null"}]},
+            "tags": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]},
+            "originalLanguage": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "popularity": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+            "voteCount": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+            "releaseDate": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "dataUrl": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "plot": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "durationSeconds": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+            "episodes": {"anyOf": [{"type": "array", "items": {"$ref": "#/$defs/episode"}}, {"type": "null"}]},
+            "recommendations": {"anyOf": [{"type": "array", "items": {"$ref": "#/$defs/card"}}, {"type": "null"}]},
+            "actors": {"anyOf": [{"type": "array", "items": {"type": "object"}}, {"type": "null"}]},
+            "trailers": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["extractorUrl"],
+                    "properties": {
+                      "extractorUrl": {"type": "string"},
+                      "headers": {"anyOf": [{"type": "object", "additionalProperties": {"type": "string"}}, {"type": "null"}]},
+                      "raw": {"type": "boolean"},
+                      "referer": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+                    }
+                  }
+                },
+                {"type": "null"}
+              ]
+            },
+            "seasonNames": {"anyOf": [{"type": "array", "items": {"type": "object"}}, {"type": "null"}]},
+            "nextAiring": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+            "syncData": {"anyOf": [{"type": "object", "additionalProperties": {"type": "string"}}, {"type": "null"}]},
+            "comingSoon": {"anyOf": [{"type": "boolean"}, {"type": "null"}]},
+            "showStatus": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "contentRating": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+          }
+        },
+        {"type": "null"}
+      ]
+    },
+    "seasonDetails": {"$ref": "#/$defs/details"},
+    "guestPlan": {
+      "type": "object",
+      "required": ["token", "count"],
+      "properties": {
+        "token": {"type": "string", "pattern": "^[a-f0-9]{16}$"},
+        "count": {"type": "integer", "minimum": 1, "maximum": 4096}
+      }
+    },
+    "resource": {
+      "type": "object",
+      "required": ["url"],
+      "properties": {"url": {"type": "string"}, "headers": {"anyOf": [{"$ref": "#/$defs/headers"}, {"type": "null"}]}}
+    },
+    "protection": {
+      "type": "object",
+      "properties": {
+        "uuid": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "kid": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "key": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "kty": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "presentations": {"type":"array","maxItems":16,"items":{
+          "type":"object","required":["manifestURL","licenseURL","certificateURL","contentIdentifier"],
+          "properties":{"manifestURL":{"type":"string"},"licenseURL":{"type":"string"},
+            "certificateURL":{"type":"string"},"contentIdentifier":{"enum":["utf8","base64"]}}
+        }},
+        "licenseUrl": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "keyRequestParameters": {"anyOf": [{"type": "object", "additionalProperties": {"type": "string"}}, {"type": "null"}]}
+      }
+    },
+    "link": {
+      "allOf": [
+        {"$ref": "#/$defs/resource"},
+        {"$ref": "#/$defs/protection"},
+        {
+          "type": "object",
+          "required": ["name", "format", "deliveryID"],
+          "properties": {
+            "name": {"type": "string"},
+            "source": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "type": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "format": {"enum":["hls","dash","mp4","unsupported"]},
+            "deliveryID": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+            "quality": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+            "extractorData": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "audioTracks": {"anyOf": [{"type": "array", "items": {"$ref": "#/$defs/resource"}}, {"type": "null"}]},
+            "guestPlaylists": {"anyOf": [{"type": "object", "additionalProperties": {"type": "string"}}, {"type": "null"}]},
+            "guestMedia": {"anyOf": [{"$ref": "#/$defs/guestPlan"}, {"type": "null"}]}
+          }
+        }
+      ]
+    },
+    "subtitle": {
+      "allOf": [
+        {"$ref": "#/$defs/resource"},
+        {
+          "type": "object",
+          "required": ["lang"],
+          "properties": {
+            "lang": {"type": "string"},
+            "langTag": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "resolvedSource": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+          }
+        }
+      ]
+    },
+    "streams": {
+      "type": "object",
+      "required": ["links", "subtitles"],
+      "properties": {
+        "links": {"type": "array", "items": {"$ref": "#/$defs/link"}},
+        "subtitles": {"type": "array", "items": {"$ref": "#/$defs/subtitle"}}
+      }
+    },
+    "settingValue": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["boolean", "string", "integer", "long", "float"]},
+        "text": {"type": "string"},
+        "integer": {"type": "integer"},
+        "decimal": {"type": "number"},
+        "boolean": {"type": "boolean"}
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/settingValue"}}
+    },
+    "preferences": {
+      "type": "object",
+      "required": ["settings", "requiresAndroidInterface"],
+      "properties": {
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "key", "title", "value"],
+            "properties": {
+              "file": {"type": "string"},
+              "key": {"type": "string"},
+              "title": {"type": "string"},
+              "summary": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+              "value": {"$ref": "#/$defs/settingValue"},
+              "isEnabled": {"type": "boolean"},
+              "options": {"type": "array", "items": {"type": "object"}},
+              "isMultiple": {"type": "boolean"}
+            }
+          }
+        },
+        "interface": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": ["root", "preferences"],
+              "properties": {"root": {"type": "object"}, "preferences": {"$ref": "#/$defs/files"}}
+            },
+            {"type": "null"}
+          ]
+        },
+        "requiresAndroidInterface": {"type": "boolean"}
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": ["runtimeEvent"],
+      "properties": {
+        "runtimeEvent": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": ["position", "page"],
+              "properties": {"position": {"type": "integer"}, "page": {"$ref": "#/$defs/home"}}
+            },
+            {"$ref": "#/$defs/details"},
+            {
+              "type": "object",
+              "required": ["links"],
+              "properties": {"links": {"type": "array", "items": {"$ref": "#/$defs/link"}}}
+            }
+          ]
+        }
+      }
+    },
+    "archive": {
+      "type": "object",
+      "required": ["manifest", "fingerprint", "descriptor"],
+      "properties": {
+        "manifest": {
+          "type": "object",
+          "required": ["name", "version", "pluginClassName", "requiresResources"],
+          "properties": {
+            "name": {"type": "string"},
+            "version": {"type": "integer"},
+            "pluginClassName": {"type": "string"},
+            "requiresResources": {"type": "boolean"}
+          }
+        },
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "descriptor": {"type": "string"}
+      }
+    }
+  }
+}
