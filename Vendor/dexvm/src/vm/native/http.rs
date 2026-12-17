@@ -1,8 +1,8 @@
 //! Host-owned HTTP capability shared by Java and OkHttp backends.
+pub use super::http_cookie::eligible as cookie_eligible;
 use super::*;
 use crate::permission::{NetworkPermission, Permission};
 use std::rc::Rc;
-pub use super::http_cookie::eligible as cookie_eligible;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpProxy {
     pub kind: &'static str,
@@ -204,13 +204,10 @@ pub(crate) fn execute_http(vm: &mut Vm, mut request: HttpData) -> Result<HttpRes
             cookie.as_deref(),
         );
     }
-    let callback = vm
-        .http
-        .clone()
-        .ok_or_else(|| {
-            let error=uoe(vm, "HTTP transport unavailable");
-            vm.host_exception(error,crate::vm::execution::Fault::HttpUnavailable)
-        })?;
+    let callback = vm.http.clone().ok_or_else(|| {
+        let error = uoe(vm, "HTTP transport unavailable");
+        vm.host_exception(error, crate::vm::execution::Fault::HttpUnavailable)
+    })?;
     let diagnostic_host = vm.http_diagnostics.as_ref().and_then(|events| {
         if events.len() >= 32 {
             return None;

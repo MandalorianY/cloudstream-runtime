@@ -6,14 +6,14 @@ mod io;
 mod lang;
 mod math;
 mod net;
-pub(crate) use net::form_text;
-pub(crate) use nio::normalize_charset as http_charset;
-pub(crate) use net::proxy;
-pub(crate) use net::{accept_all_cookies, accept_no_cookies, accept_original_cookies};
 #[cfg(feature = "okhttp")]
 pub(crate) use net::form_decode;
 #[cfg(any(feature = "android", feature = "okhttp"))]
 pub(crate) use net::form_encode;
+pub(crate) use net::form_text;
+pub(crate) use net::proxy;
+pub(crate) use net::{accept_all_cookies, accept_no_cookies, accept_original_cookies};
+pub(crate) use nio::normalize_charset as http_charset;
 mod nio;
 mod reference;
 mod security;
