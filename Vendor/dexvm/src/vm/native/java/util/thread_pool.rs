@@ -46,13 +46,28 @@ fn cached_thread_executor(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn executor(vm: &mut Vm, core: usize, maximum: usize, capacity: usize, keep_alive_ns: i64) -> R {
-    let queue = alloc(vm, "Ljava/util/concurrent/LinkedBlockingQueue;", Native::BlockingQueue {
-        items: Default::default(), capacity,
-    })?;
-    alloc(vm, POOL, Native::ThreadPool {
-        core, maximum, workers: 0, shutdown: false, keep_alive_ns, queue,
-        factory: JValue::Null, rejection: JValue::Null,
-    })
+    let queue = alloc(
+        vm,
+        "Ljava/util/concurrent/LinkedBlockingQueue;",
+        Native::BlockingQueue {
+            items: Default::default(),
+            capacity,
+        },
+    )?;
+    alloc(
+        vm,
+        POOL,
+        Native::ThreadPool {
+            core,
+            maximum,
+            workers: 0,
+            shutdown: false,
+            keep_alive_ns,
+            queue,
+            factory: JValue::Null,
+            rejection: JValue::Null,
+        },
+    )
 }
 
 fn init(vm: &mut Vm, args: &[JValue]) -> R {
@@ -98,7 +113,10 @@ fn execute(vm: &mut Vm, args: &[JValue]) -> R {
         return Err(npe(vm));
     }
     require_payload!(vm, pool => Native::ThreadPool { core, maximum, workers, queue, factory, rejection, .. });
-    if matches!(payload(vm, pool), Some(Native::ThreadPool { shutdown: true, .. })) {
+    if matches!(
+        payload(vm, pool),
+        Some(Native::ThreadPool { shutdown: true, .. })
+    ) {
         return reject(vm, *rejection, runnable, pool);
     }
     let (core, maximum, workers, queue, factory, rejection) =
@@ -197,7 +215,9 @@ fn run_callable(vm: &mut Vm, args: &[JValue]) -> R {
 fn get(vm: &mut Vm, args: &[JValue]) -> R {
     use std::time::{Duration, Instant};
     let deadline = if args.len() == 3 {
-        if args[2].is_null_ref() { return Err(npe(vm)); }
+        if args[2].is_null_ref() {
+            return Err(npe(vm));
+        }
         let nanos = super::timeunit::to_nanos(vm, &[args[2], args[1]])?.as_long();
         Instant::now().checked_add(Duration::from_nanos(nanos.max(0) as u64))
     } else {
@@ -226,12 +246,21 @@ fn get(vm: &mut Vm, args: &[JValue]) -> R {
                 )?;
                 return Err(NatErr::Throw(exception.as_obj()));
             }
-            Some(Native::ExecutorFuture { .. }) if deadline.is_some_and(|end| Instant::now() >= end) => {
-                return Err(guest_exception(vm, "Ljava/util/concurrent/TimeoutException;", "future is pending"));
+            Some(Native::ExecutorFuture { .. })
+                if deadline.is_some_and(|end| Instant::now() >= end) =>
+            {
+                return Err(guest_exception(
+                    vm,
+                    "Ljava/util/concurrent/TimeoutException;",
+                    "future is pending",
+                ));
             }
             Some(Native::ExecutorFuture { .. }) if crate::vm::scheduler::active(vm) => {
                 if let Some(end) = deadline {
-                    let until = vm.execution.coroutine_deadline.map_or(end, |outer| outer.min(end));
+                    let until = vm
+                        .execution
+                        .coroutine_deadline
+                        .map_or(end, |outer| outer.min(end));
                     crate::vm::scheduler::wait_on_until(vm, task.as_obj(), until)?;
                 } else {
                     crate::vm::scheduler::wait_on(vm, task.as_obj())?;
@@ -249,13 +278,26 @@ fn get(vm: &mut Vm, args: &[JValue]) -> R {
 fn zero_timeout_polls_without_cancelling_the_future() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let unit = super::timeunit::lazy_timeunit_seconds(&mut vm);
-    let task = alloc(&mut vm, FUTURE, Native::ExecutorFuture {
-        callable: JValue::Null, outcome: None,
-    }).unwrap();
+    let task = alloc(
+        &mut vm,
+        FUTURE,
+        Native::ExecutorFuture {
+            callable: JValue::Null,
+            outcome: None,
+        },
+    )
+    .unwrap();
     let args = [task, JValue::Long(0), unit];
-    let Err(NatErr::Throw(id)) = get(&mut vm, &args) else { panic!("expected timeout"); };
-    assert_eq!(vm.class_desc_str(obj_class(&vm, id)), "java.util.concurrent.TimeoutException");
-    let Some(Native::ExecutorFuture { outcome, .. }) = payload_mut(&mut vm, task) else { panic!("lost task"); };
+    let Err(NatErr::Throw(id)) = get(&mut vm, &args) else {
+        panic!("expected timeout");
+    };
+    assert_eq!(
+        vm.class_desc_str(obj_class(&vm, id)),
+        "java.util.concurrent.TimeoutException"
+    );
+    let Some(Native::ExecutorFuture { outcome, .. }) = payload_mut(&mut vm, task) else {
+        panic!("lost task");
+    };
     *outcome = Some(Ok(unit));
     assert_eq!(get(&mut vm, &args).unwrap(), unit);
 }
@@ -330,12 +372,19 @@ mod fixed_pool_tests {
 
     #[test]
     fn cached_pool_retains_factory_and_uses_cooperative_workers() {
-        let mut context = crate::Context::new_with(&crate::test_fixture(), Default::default()).unwrap();
+        let mut context =
+            crate::Context::new_with(&crate::test_fixture(), Default::default()).unwrap();
         let vm = context.vm();
         assert!(cached_thread_executor(vm, &[JValue::Null]).is_err());
         let custom = opaque_object(vm, "Ljava/lang/Object;").unwrap();
-        let pool = vm.invoke_static("Ljava/util/concurrent/Executors;", "newCachedThreadPool",
-            "(Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;", vec![custom]).unwrap();
+        let pool = vm
+            .invoke_static(
+                "Ljava/util/concurrent/Executors;",
+                "newCachedThreadPool",
+                "(Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;",
+                vec![custom],
+            )
+            .unwrap();
         vm.gc(&[pool.as_obj()]);
         assert!(vm.arena.is_allocated(custom.as_obj()));
         assert!(matches!(payload(vm, pool), Some(Native::ThreadPool {
@@ -345,23 +394,46 @@ mod fixed_pool_tests {
 
     #[test]
     fn fixed_pool_retains_factory_and_bounds_workers() {
-        let mut context = crate::Context::new_with(&crate::test_fixture(), Default::default()).unwrap();
+        let mut context =
+            crate::Context::new_with(&crate::test_fixture(), Default::default()).unwrap();
         let vm = context.vm();
         assert!(fixed_thread_executor(vm, &[JValue::Int(0)]).is_err());
         assert!(fixed_thread_executor(vm, &[JValue::Int(2), JValue::Null]).is_err());
         let custom = opaque_object(vm, "Ljava/lang/Object;").unwrap();
         assert!(single_thread_executor(vm, &[JValue::Null]).is_err());
-        let single = vm.invoke_static("Ljava/util/concurrent/Executors;", "newSingleThreadExecutor",
-            "(Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;", vec![custom]).unwrap();
-        assert!(matches!(payload(vm, single), Some(Native::ThreadPool { core: 1, maximum: 1, factory, .. }) if *factory == custom));
-        let pool = vm.invoke_static("Ljava/util/concurrent/Executors;", "newFixedThreadPool",
-            "(ILjava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;",
-            vec![JValue::Int(128), custom]).unwrap();
+        let single = vm
+            .invoke_static(
+                "Ljava/util/concurrent/Executors;",
+                "newSingleThreadExecutor",
+                "(Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;",
+                vec![custom],
+            )
+            .unwrap();
+        assert!(
+            matches!(payload(vm, single), Some(Native::ThreadPool { core: 1, maximum: 1, factory, .. }) if *factory == custom)
+        );
+        let pool = vm
+            .invoke_static(
+                "Ljava/util/concurrent/Executors;",
+                "newFixedThreadPool",
+                "(ILjava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;",
+                vec![JValue::Int(128), custom],
+            )
+            .unwrap();
         vm.gc(&[pool.as_obj()]);
         assert!(vm.arena.is_allocated(custom.as_obj()));
-        let Some(Native::ThreadPool { core, maximum, factory, .. }) = payload(vm, pool) else {
+        let Some(Native::ThreadPool {
+            core,
+            maximum,
+            factory,
+            ..
+        }) = payload(vm, pool)
+        else {
             panic!("expected fixed pool");
         };
-        assert_eq!((*core, *maximum, *factory), (MAXIMUM_WORKERS, MAXIMUM_WORKERS, custom));
+        assert_eq!(
+            (*core, *maximum, *factory),
+            (MAXIMUM_WORKERS, MAXIMUM_WORKERS, custom)
+        );
     }
 }

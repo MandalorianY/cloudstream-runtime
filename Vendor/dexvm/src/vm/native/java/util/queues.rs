@@ -8,7 +8,10 @@ fn blocking_init(vm: &mut Vm, args: &[JValue]) -> R {
         return Err(iae(vm, "queue capacity must be positive"));
     }
     require_payload!(mut vm, args[0] => queue);
-    *queue = Native::BlockingQueue { items: Default::default(), capacity: capacity as usize };
+    *queue = Native::BlockingQueue {
+        items: Default::default(),
+        capacity: capacity as usize,
+    };
     Ok(JValue::Null)
 }
 
@@ -181,7 +184,9 @@ mod tests {
     #[test]
     fn polled_value_survives_collection_while_waking_waiters() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        let class = vm.ensure_class_by_desc("Ljava/util/concurrent/LinkedBlockingQueue;").unwrap();
+        let class = vm
+            .ensure_class_by_desc("Ljava/util/concurrent/LinkedBlockingQueue;")
+            .unwrap();
         let queue = JValue::Obj(vm.alloc_instance(class).unwrap());
         inv_virt(&mut vm, queue, "<init>", "()V", &[]).unwrap();
         let unit = super::super::timeunit::lazy_timeunit_nanoseconds(&mut vm);
@@ -203,22 +208,33 @@ mod tests {
                     panic!("expected blocking queue");
                 };
                 items.push_back(value);
-                let item = inv_virt(vm, queue, "poll",
+                let item = inv_virt(
+                    vm,
+                    queue,
+                    "poll",
                     "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;",
-                    &[JValue::Long(1), unit])?;
+                    &[JValue::Long(1), unit],
+                )?;
                 assert_eq!(item, value);
                 assert!(matches!(payload(vm, item), Some(Native::Opaque)));
                 Ok(JValue::Null)
             }),
         };
-        scheduler::run_all(&mut vm, std::sync::Arc::new(|_| panic!("no transport")),
-            || {}, vec![waiter, consumer]).unwrap();
+        scheduler::run_all(
+            &mut vm,
+            std::sync::Arc::new(|_| panic!("no transport")),
+            || {},
+            vec![waiter, consumer],
+        )
+        .unwrap();
     }
 
     #[test]
     fn concurrent_linked_queue_iterates_and_polls_in_insertion_order() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        let class = vm.ensure_class_by_desc("Ljava/util/concurrent/ConcurrentLinkedQueue;").unwrap();
+        let class = vm
+            .ensure_class_by_desc("Ljava/util/concurrent/ConcurrentLinkedQueue;")
+            .unwrap();
         let queue = JValue::Obj(vm.alloc_instance(class).unwrap());
         inv_virt(&mut vm, queue, "<init>", "()V", &[]).unwrap();
         let first = vm.alloc_string("first");
@@ -227,10 +243,23 @@ mod tests {
             inv_virt(&mut vm, queue, "add", "(Ljava/lang/Object;)Z", &[value]).unwrap();
         }
         assert_eq!(linked_size(&mut vm, &[queue]).unwrap(), JValue::Int(2));
-        assert_eq!(super::super::coll_elems(&mut vm, queue).unwrap(), [first, second]);
+        assert_eq!(
+            super::super::coll_elems(&mut vm, queue).unwrap(),
+            [first, second]
+        );
         for expected in [first, second, JValue::Null] {
-            assert_eq!(inv_virt(&mut vm, queue, "poll", "()Ljava/lang/Object;", &[]).unwrap(), expected);
+            assert_eq!(
+                inv_virt(&mut vm, queue, "poll", "()Ljava/lang/Object;", &[]).unwrap(),
+                expected
+            );
         }
-        assert!(inv_virt(&mut vm, queue, "add", "(Ljava/lang/Object;)Z", &[JValue::Null]).is_err());
+        assert!(inv_virt(
+            &mut vm,
+            queue,
+            "add",
+            "(Ljava/lang/Object;)Z",
+            &[JValue::Null]
+        )
+        .is_err());
     }
 }

@@ -212,9 +212,21 @@ mod playback_tests {
     #[test]
     fn integer_updates_wrap_and_return_the_requested_side() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        let receiver = alloc(&mut vm, "Ljava/util/concurrent/atomic/AtomicInteger;", Native::AtomicInt(i32::MAX)).unwrap();
-        for (name, value) in [("getAndIncrement", i32::MAX), ("get", i32::MIN), ("decrementAndGet", i32::MAX)] {
-            assert_eq!(inv_virt(&mut vm, receiver, name, "()I", &[]).unwrap(), JValue::Int(value));
+        let receiver = alloc(
+            &mut vm,
+            "Ljava/util/concurrent/atomic/AtomicInteger;",
+            Native::AtomicInt(i32::MAX),
+        )
+        .unwrap();
+        for (name, value) in [
+            ("getAndIncrement", i32::MAX),
+            ("get", i32::MIN),
+            ("decrementAndGet", i32::MAX),
+        ] {
+            assert_eq!(
+                inv_virt(&mut vm, receiver, name, "()I", &[]).unwrap(),
+                JValue::Int(value)
+            );
         }
     }
 
@@ -223,10 +235,31 @@ mod playback_tests {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         let original = JValue::Long(1 << 40);
         let next = JValue::Long(i64::MAX);
-        let atomic = alloc(&mut vm, "Ljava/util/concurrent/atomic/AtomicLong;", Native::AtomicLong(original.as_long())).unwrap();
-        assert_eq!(inv_virt(&mut vm, atomic, "compareAndSet", "(JJ)Z", &[JValue::Long(0), next]).unwrap(), JValue::Int(0));
-        assert_eq!(inv_virt(&mut vm, atomic, "get", "()J", &[]).unwrap(), original);
-        assert_eq!(inv_virt(&mut vm, atomic, "compareAndSet", "(JJ)Z", &[original, next]).unwrap(), JValue::Int(1));
+        let atomic = alloc(
+            &mut vm,
+            "Ljava/util/concurrent/atomic/AtomicLong;",
+            Native::AtomicLong(original.as_long()),
+        )
+        .unwrap();
+        assert_eq!(
+            inv_virt(
+                &mut vm,
+                atomic,
+                "compareAndSet",
+                "(JJ)Z",
+                &[JValue::Long(0), next]
+            )
+            .unwrap(),
+            JValue::Int(0)
+        );
+        assert_eq!(
+            inv_virt(&mut vm, atomic, "get", "()J", &[]).unwrap(),
+            original
+        );
+        assert_eq!(
+            inv_virt(&mut vm, atomic, "compareAndSet", "(JJ)Z", &[original, next]).unwrap(),
+            JValue::Int(1)
+        );
         assert_eq!(inv_virt(&mut vm, atomic, "get", "()J", &[]).unwrap(), next);
     }
 

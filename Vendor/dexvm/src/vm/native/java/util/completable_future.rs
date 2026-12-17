@@ -13,11 +13,7 @@ fn init(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn completed_future(vm: &mut Vm, args: &[JValue]) -> R {
-    alloc(
-        vm,
-        CLASS,
-        Native::completed_job(args[0], JValue::Null),
-    )
+    alloc(vm, CLASS, Native::completed_job(args[0], JValue::Null))
 }
 
 fn complete(vm: &mut Vm, args: &[JValue]) -> R {
@@ -50,7 +46,11 @@ fn timed_get(vm: &mut Vm, args: &[JValue]) -> R {
             _ => return Err(npe(vm)),
         }
         if !scheduler::active(vm) || Instant::now() >= until {
-            return Err(guest_exception(vm, "Ljava/util/concurrent/TimeoutException;", "future timed out"));
+            return Err(guest_exception(
+                vm,
+                "Ljava/util/concurrent/TimeoutException;",
+                "future timed out",
+            ));
         }
         scheduler::wait_on_until(vm, future.as_obj(), until)?;
     }

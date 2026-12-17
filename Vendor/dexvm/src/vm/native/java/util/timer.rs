@@ -89,7 +89,11 @@ fn schedule<const FIXED: bool, const DATE: bool>(vm: &mut Vm, a: &[JValue]) -> R
             })
         )
     {
-        return Err(guest_exception(vm, "Ljava/lang/IllegalStateException;", "timer unavailable"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IllegalStateException;",
+            "timer unavailable",
+        ));
     }
     let Some(Native::TimerTask {
         used,
@@ -97,7 +101,11 @@ fn schedule<const FIXED: bool, const DATE: bool>(vm: &mut Vm, a: &[JValue]) -> R
         ..
     }) = payload_mut(vm, a[1]).filter(|n| matches!(n, Native::TimerTask { used: false, .. }))
     else {
-        return Err(guest_exception(vm, "Ljava/lang/IllegalStateException;", "task already used"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IllegalStateException;",
+            "task already used",
+        ));
     };
     *used = true;
     vm.alarms.push(Alarm {
@@ -146,10 +154,24 @@ fn purge(vm: &mut Vm, a: &[JValue]) -> R {
 }
 
 pub(crate) fn next_delay(vm: &Vm) -> Option<std::time::Duration> {
-    let due = vm.alarms.iter().filter(|alarm| matches!(
-        payload(vm, alarm.timer), Some(Native::Timer { busy: false, cancelled: false, .. })
-    )).map(|alarm| alarm.due).min()?;
-    Some(std::time::Duration::from_millis(due.saturating_sub(now_millis()).max(0) as u64))
+    let due = vm
+        .alarms
+        .iter()
+        .filter(|alarm| {
+            matches!(
+                payload(vm, alarm.timer),
+                Some(Native::Timer {
+                    busy: false,
+                    cancelled: false,
+                    ..
+                })
+            )
+        })
+        .map(|alarm| alarm.due)
+        .min()?;
+    Some(std::time::Duration::from_millis(
+        due.saturating_sub(now_millis()).max(0) as u64,
+    ))
 }
 
 pub(crate) fn ready(vm: &mut Vm) -> Option<Alarm> {
