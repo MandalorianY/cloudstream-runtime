@@ -6,8 +6,14 @@ use crate::vm::native::*;
 
 fn not_implemented_init(vm: &mut Vm, args: &[JValue]) -> R {
     let default = args.len() == 1 || args.get(2).is_some_and(|mask| mask.as_int() & 1 != 0);
-    let message = if default { vm.alloc_string("An operation is not implemented.") } else { args[1] };
-    if message.is_null_ref() { return Err(npe(vm)); }
+    let message = if default {
+        vm.alloc_string("An operation is not implemented.")
+    } else {
+        args[1]
+    };
+    if message.is_null_ref() {
+        return Err(npe(vm));
+    }
     tinit_str(vm, &[args[0], message])
 }
 
@@ -23,14 +29,18 @@ fn kotlin_random_long(vm: &mut Vm, args: &[JValue]) -> R {
         [_, JValue::Long(high)] => (0, *high),
         _ => return Err(iae(vm, "invalid long range")),
     };
-    if high <= low { return Err(iae(vm, "empty random range")); }
+    if high <= low {
+        return Err(iae(vm, "empty random range"));
+    }
     let width = high.wrapping_sub(low) as u64;
     let cutoff = width.wrapping_neg() % width;
     loop {
         let mut bytes = [0; 8];
         getrandom::fill(&mut bytes).map_err(|_| iae(vm, "random source unavailable"))?;
         let bits = u64::from_ne_bytes(bytes);
-        if bits >= cutoff { return Ok(JValue::Long(low.wrapping_add((bits % width) as i64))); }
+        if bits >= cutoff {
+            return Ok(JValue::Long(low.wrapping_add((bits % width) as i64)));
+        }
     }
 }
 
@@ -54,7 +64,11 @@ pub(super) fn kotlin_random_default_next_int(vm: &mut Vm, args: &[JValue]) -> R 
         (0, 1)
     };
     if until <= from {
-        return Err(guest_exception(vm, "Ljava/lang/IllegalArgumentException;", "empty random range"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IllegalArgumentException;",
+            "empty random range",
+        ));
     }
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -73,14 +87,20 @@ fn random_double_between(vm: &mut Vm, args: &[JValue]) -> R {
     if lower.partial_cmp(&upper) != Some(std::cmp::Ordering::Less) {
         return Err(iae(vm, "empty random range"));
     }
-    let JValue::Double(unit) = kotlin_random_next_double(vm, args)? else { unreachable!() };
+    let JValue::Double(unit) = kotlin_random_next_double(vm, args)? else {
+        unreachable!()
+    };
     let width = upper - lower;
     let value = if width.is_infinite() && lower.is_finite() && upper.is_finite() {
         (1.0 - unit) * lower + unit * upper
     } else {
         lower + unit * width
     };
-    Ok(JValue::Double(if value >= upper { upper.next_down() } else { value }))
+    Ok(JValue::Double(if value >= upper {
+        upper.next_down()
+    } else {
+        value
+    }))
 }
 
 fn kotlin_class_reference(vm: &mut Vm, args: &[JValue]) -> R {
@@ -91,6 +111,15 @@ fn kotlin_class_reference(vm: &mut Vm, args: &[JValue]) -> R {
         "Lkotlin/jvm/internal/ClassReference;",
         Native::ClassObj(cop),
     )
+}
+fn kotlin_annotation_class(vm: &mut Vm, args: &[JValue]) -> R {
+    if args[0].is_null_ref() {
+        return Err(npe(vm));
+    }
+    let class = vm
+        .invoke_virtual_args(args[0], "annotationType", "()Ljava/lang/Class;", Vec::new())
+        .map_err(nat_fatal)?;
+    kotlin_class_reference(vm, &[class])
 }
 fn kotlin_java_class(vm: &mut Vm, args: &[JValue]) -> R {
     match payload(vm, args[0]) {
@@ -114,24 +143,38 @@ fn kotlin_class_qualified_name(vm: &mut Vm, args: &[JValue]) -> R {
         None => return Err(npe(vm)),
     };
     let nesting = class_nesting(vm, args[0])?.map(|(_, nesting)| nesting);
-    if nesting.as_ref().is_some_and(|nesting| nesting.has_enclosing_method || nesting.has_name == Some(false)) {
+    if nesting
+        .as_ref()
+        .is_some_and(|nesting| nesting.enclosing_method.is_some() || nesting.has_name == Some(false))
+    {
         return Ok(JValue::Null);
     }
     let name = if let Some(component) = descriptor.strip_prefix('[') {
         match component.as_bytes() {
-            [code] => kotlin_primitive_name(*code).map_or_else(|| "kotlin.Array".into(), |name| format!("{name}Array")),
+            [code] => kotlin_primitive_name(*code)
+                .map_or_else(|| "kotlin.Array".into(), |name| format!("{name}Array")),
             _ => "kotlin.Array".into(),
         }
     } else if let Some(name) = kotlin_class_alias(descriptor) {
         name.into()
-    } else if let Some(arity) = descriptor.strip_prefix("Lkotlin/jvm/functions/Function")
+    } else if let Some(arity) = descriptor
+        .strip_prefix("Lkotlin/jvm/functions/Function")
         .and_then(|name| name.strip_suffix(';'))
-        .and_then(|number| number.parse::<u8>().ok()).filter(|&arity| arity <= 22)
+        .and_then(|number| number.parse::<u8>().ok())
+        .filter(|&arity| arity <= 22)
     {
         format!("kotlin.Function{arity}")
     } else {
-        let name = descriptor.strip_prefix('L').and_then(|name| name.strip_suffix(';')).unwrap_or(descriptor).replace('/', ".");
-        if nesting.is_some_and(|nesting| nesting.enclosing_class.is_some()) { name.replace('$', ".") } else { name }
+        let name = descriptor
+            .strip_prefix('L')
+            .and_then(|name| name.strip_suffix(';'))
+            .unwrap_or(descriptor)
+            .replace('/', ".");
+        if nesting.is_some_and(|nesting| nesting.enclosing_class.is_some()) {
+            name.replace('$', ".")
+        } else {
+            name
+        }
     };
     Ok(new_str(vm, &name))
 }
@@ -196,15 +239,36 @@ pub(super) fn threads_kt_thread_default(vm: &mut Vm, args: &[JValue]) -> R {
     } else {
         "Thread-0".into()
     };
-    let priority = if mask & 16 != 0 || args[4].as_int() <= 0 { 5 } else { args[4].as_int() };
-    if priority > 10 { return Err(iae(vm, "invalid thread priority")); }
-    if args[5].is_null_ref() { return Err(npe(vm)); }
-    let thread = alloc(vm, "Ljava/lang/Thread;", Native::Thread {
-        name, priority, daemon, alive: false, interrupted: false, started: false,
-        pending: false, kotlin_block: true, group: JValue::Null, runnable: args[5],
-    })?;
+    let priority = if mask & 16 != 0 || args[4].as_int() <= 0 {
+        5
+    } else {
+        args[4].as_int()
+    };
+    if priority > 10 {
+        return Err(iae(vm, "invalid thread priority"));
+    }
+    if args[5].is_null_ref() {
+        return Err(npe(vm));
+    }
+    let thread = alloc(
+        vm,
+        "Ljava/lang/Thread;",
+        Native::Thread {
+            name,
+            priority,
+            daemon,
+            alive: false,
+            interrupted: false,
+            started: false,
+            pending: false,
+            kotlin_block: true,
+            group: JValue::Null,
+            runnable: args[5],
+        },
+    )?;
     if start {
-        vm.invoke_virtual_args(thread, "start", "()V", vec![]).map_err(nat_fatal)?;
+        vm.invoke_virtual_args(thread, "start", "()V", vec![])
+            .map_err(nat_fatal)?;
     }
     Ok(thread)
 }
@@ -234,7 +298,11 @@ fn compare_by_selectors(vm: &mut Vm, args: &[JValue]) -> R {
     if selectors.is_empty() {
         return Err(iae(vm, "compareBy requires at least one selector"));
     }
-    alloc(vm, SELECTOR_COMPARATOR, Native::ComparatorSelectors(args[0]))
+    alloc(
+        vm,
+        SELECTOR_COMPARATOR,
+        Native::ComparatorSelectors(args[0]),
+    )
 }
 
 fn selector_compare(vm: &mut Vm, args: &[JValue]) -> R {
@@ -315,6 +383,7 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     ["Lkotlin/random/RandomKt;"] static "Random" "(J)Lkotlin/random/Random;" => |vm, _| Ok(opaque_inst(vm, "Lkotlin/random/Random;"));
     ["Lkotlin/jvm/JvmClassMappingKt;"]
         static "getKotlinClass" "(Ljava/lang/Class;)Lkotlin/reflect/KClass;" => kotlin_class_reference;
+        static "getAnnotationClass" "(Ljava/lang/annotation/Annotation;)Lkotlin/reflect/KClass;" => rooted_native!(kotlin_annotation_class);
         static "getJavaClass" "(Lkotlin/reflect/KClass;)Ljava/lang/Class;" => kotlin_java_class;
     ["Lkotlin/jvm/internal/ClassReference;"]
         instance "getQualifiedName" "()Ljava/lang/String;" => kotlin_class_qualified_name;
@@ -374,10 +443,12 @@ mod class_reference_tests {
     #[test]
     fn qualified_name_uses_kotlin_aliases_and_keeps_guest_names() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        for (descriptor, expected) in [("Ljava/lang/String;", "kotlin.String"),
-                                        ("[I", "kotlin.IntArray"),
-                                        ("[Ljava/lang/String;", "kotlin.Array"),
-                                        ("Ljava/util/HashSet;", "java.util.HashSet")] {
+        for (descriptor, expected) in [
+            ("Ljava/lang/String;", "kotlin.String"),
+            ("[I", "kotlin.IntArray"),
+            ("[Ljava/lang/String;", "kotlin.Array"),
+            ("Ljava/util/HashSet;", "java.util.HashSet"),
+        ] {
             let class = vm.ensure_class_by_desc(descriptor).unwrap();
             let java_class = vm.class_obj(class).unwrap();
             let reference = kotlin_class_reference(&mut vm, &[java_class]).unwrap();
@@ -387,24 +458,40 @@ mod class_reference_tests {
     }
 }
 
-
 #[test]
 fn kotlin_thread_default_mask_starts_once_and_deferred_start_keeps_block() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     const BLOCK: &str = "Ltest/KotlinThreadBlock;";
     vm.define_host_class(BLOCK).unwrap();
-    vm.register_native(ne!(BLOCK, "invoke", "()Ljava/lang/Object;", true, |vm,a| {
-        if let Some(Native::List(values)) = payload_mut(vm, a[0]) {
-            values.push(JValue::Int(1));
+    vm.register_native(ne!(
+        BLOCK,
+        "invoke",
+        "()Ljava/lang/Object;",
+        true,
+        |vm, a| {
+            if let Some(Native::List(values)) = payload_mut(vm, a[0]) {
+                values.push(JValue::Int(1));
+            }
+            Ok(JValue::Null)
         }
-        Ok(JValue::Null)
-    })).unwrap();
+    ))
+    .unwrap();
     let block = alloc(&mut vm, BLOCK, Native::List(vec![])).unwrap();
-    let mut args = [JValue::Int(0), JValue::Int(0), JValue::Null, JValue::Null, JValue::Int(0), block, JValue::Int(31), JValue::Null];
+    let mut args = [
+        JValue::Int(0),
+        JValue::Int(0),
+        JValue::Null,
+        JValue::Null,
+        JValue::Int(0),
+        block,
+        JValue::Int(31),
+        JValue::Null,
+    ];
     threads_kt_thread_default(&mut vm, &args).unwrap();
     args[6] = JValue::Int(30);
     let thread = threads_kt_thread_default(&mut vm, &args).unwrap();
     assert!(matches!(payload(&vm, block), Some(Native::List(values)) if values.len()==1));
-    vm.invoke_virtual_args(thread, "start", "()V", vec![]).unwrap();
+    vm.invoke_virtual_args(thread, "start", "()V", vec![])
+        .unwrap();
     assert!(matches!(payload(&vm, block), Some(Native::List(values)) if values.len()==2));
 }
