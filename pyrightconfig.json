@@ -1,0 +1,4 @@
+{
+  "pythonVersion": "3.14",
+  "extraPaths": ["Tools/Compatibility", "Tests", "scripts"]
+}
