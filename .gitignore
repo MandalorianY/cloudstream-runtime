@@ -1,0 +1,15 @@
+/target/
+/build/
+**/target/
+.DS_Store
+__pycache__/
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.key
+*.mobileprovision
+*.xcresult/
+*.profraw
+/private/
