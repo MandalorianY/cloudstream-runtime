@@ -10,32 +10,43 @@ pub(crate) fn resource_table(vm: &Vm) -> Option<dexvm::manifest::ResourceTable> 
 }
 
 fn get_identifier(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
-    let name = vm.str_of_jvalue(args[1]).ok_or_else(|| NatErr::Throw(vm.err_npe()))?;
+    let name = vm
+        .str_of_jvalue(args[1])
+        .ok_or_else(|| NatErr::Throw(vm.err_npe()))?;
     let kind = vm.str_of_jvalue(args[2]).unwrap_or_default();
-    let id = resource_table(vm)
-        .and_then(|table| table.identifiers.get(&(kind, name)).copied());
+    let id = resource_table(vm).and_then(|table| table.identifiers.get(&(kind, name)).copied());
     Ok(JValue::Int(id.unwrap_or(0) as i32))
 }
 
 fn get_string(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     let id = args[1].as_int() as u32;
-    let value = resource_table(vm).and_then(|table| table.string(id))
-        .ok_or_else(|| NatErr::Throw(vm.throwable_of(
-            "Landroid/content/res/Resources$NotFoundException;",
-            format!("string resource {id:#x} not found"),
-        )))?;
+    let value = resource_table(vm)
+        .and_then(|table| table.string(id))
+        .ok_or_else(|| {
+            NatErr::Throw(vm.throwable_of(
+                "Landroid/content/res/Resources$NotFoundException;",
+                format!("string resource {id:#x} not found"),
+            ))
+        })?;
     Ok(vm.alloc_owned_string(value))
 }
 
-pub(crate) fn attach_plugin_resources(vm: &mut Vm, plugin: u32) -> Result<(), dexvm::vm::error::JvmError> {
-    let requires_resources = vm.read_resource("manifest.json")?
+pub(crate) fn attach_plugin_resources(
+    vm: &mut Vm,
+    plugin: u32,
+) -> Result<(), dexvm::vm::error::JvmError> {
+    let requires_resources = vm
+        .read_resource("manifest.json")?
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .is_some_and(|manifest| manifest["requiresResources"] == true);
     if requires_resources {
         let class = vm.ensure_class_by_desc("Landroid/content/res/Resources;")?;
         let resources = JValue::Obj(vm.alloc_instance(class)?);
         vm.invoke_virtual_args(
-            JValue::Obj(plugin), "setResources", "(Landroid/content/res/Resources;)V", vec![resources],
+            JValue::Obj(plugin),
+            "setResources",
+            "(Landroid/content/res/Resources;)V",
+            vec![resources],
         )?;
     }
     Ok(())
@@ -79,7 +90,8 @@ fn asset_path(vm: &mut Vm, args: &[JValue]) -> Result<String, NatErr> {
 
 fn open(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     let path = asset_path(vm, args)?;
-    let bytes = vm.read_resource(&path)
+    let bytes = vm
+        .read_resource(&path)
         .map_err(NatErr::Fatal)?
         .ok_or_else(|| NatErr::Throw(vm.err_fnf(path)))?;
     let cid = vm
@@ -88,17 +100,25 @@ fn open(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     Ok(JValue::Obj(vm.arena.alloc(
         cid,
         vec![],
-        Some(Native::ByteArrayInputStream { bytes: bytes.into(), pos: 0 }),
+        Some(Native::ByteArrayInputStream {
+            bytes: bytes.into(),
+            pos: 0,
+        }),
     )))
 }
 
 fn create_typeface(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     let path = asset_path(vm, args)?;
     if !vm.contains_resource(&path) {
-        return Err(NatErr::Throw(vm.throwable_of("Ljava/lang/RuntimeException;", "font asset not found")));
+        return Err(NatErr::Throw(vm.throwable_of(
+            "Ljava/lang/RuntimeException;",
+            "font asset not found",
+        )));
     }
     // Widget projection retains a font handle without loading its renderer or bytes.
-    let class = vm.ensure_class_by_desc("Landroid/graphics/Typeface;").map_err(NatErr::Fatal)?;
+    let class = vm
+        .ensure_class_by_desc("Landroid/graphics/Typeface;")
+        .map_err(NatErr::Fatal)?;
     let face = vm.alloc_instance(class).map_err(NatErr::Fatal)?;
     vm.instance_field_set(face, "assetName", args[1]);
     Ok(JValue::Obj(face))

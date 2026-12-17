@@ -1,6 +1,6 @@
 //! Reads actual DEX metadata; no provider-specific field names.
-use dexvm::dex::read::{Cursor, DexError};
 use dexvm::dex::insn::Insn;
+use dexvm::dex::read::{Cursor, DexError};
 use dexvm::dex::{Annotation, ClassData, DexFile, EncodedValue};
 use std::collections::HashMap;
 #[derive(Default)]
@@ -107,7 +107,11 @@ pub fn getter_properties(
 ) -> Result<HashMap<u32, String>, DexError> {
     let mut properties = HashMap::new();
     for getter in data.direct_methods.iter().chain(&data.virtual_methods) {
-        let Some(name) = metadata.methods.get(&getter.method_idx).and_then(|a| property(dex, a)) else {
+        let Some(name) = metadata
+            .methods
+            .get(&getter.method_idx)
+            .and_then(|a| property(dex, a))
+        else {
             continue;
         };
         let Some(code) = &getter.code else { continue };
@@ -115,10 +119,15 @@ pub fn getter_properties(
             continue;
         }
         let decoded = code.decoded()?;
-        let [read, ret] = decoded.insns.as_ref() else { continue };
+        let [read, ret] = decoded.insns.as_ref() else {
+            continue;
+        };
         let &(Insn::IGet(value, receiver, field)
-            | Insn::IGetWide(value, receiver, field)
-            | Insn::IGetObj(value, receiver, field)) = read else { continue };
+        | Insn::IGetWide(value, receiver, field)
+        | Insn::IGetObj(value, receiver, field)) = read
+        else {
+            continue;
+        };
         if Some(u16::from(receiver)) == code.registers_size.checked_sub(1)
             && matches!(ret, Insn::Return(reg) | Insn::ReturnWide(reg) if *reg == value)
         {
