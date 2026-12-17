@@ -1,0 +1,212 @@
+import Foundation
+import Testing
+
+struct RuntimeWireTests {
+	@Test("XPC preserves ordered headers, timeout presence, proxy and binary payloads")
+	func submissionFields() throws {
+		for body in [nil, Data(), Data([0, 255])] {
+			let request = RuntimeNetworkRequest(
+				url: "https://example.invalid/",
+				method: "POST",
+				headers: [["A", "1"], ["A", "2"]],
+				body: body,
+				connectTimeoutMillis: nil,
+				readTimeoutMillis: 0,
+				followRedirects: false,
+				useCaches: true,
+				proxy: RuntimeProxyRoute(kind: .socks5, host: "example.invalid", port: 1080)
+			)
+			let packet = try RuntimeHelperPackets.submission(.http(request))
+			guard case let .http(decoded) = RuntimeHelperPackets.submission(packet) else {
+				Issue.record("Missing request")
+				return
+			}
+			#expect(decoded.headers == request.headers)
+			#expect(decoded.body == body)
+			#expect(decoded.connectTimeoutMillis == nil)
+			#expect(decoded.readTimeoutMillis == 0)
+			#expect(decoded.proxy?.port == 1080)
+			#expect(decoded.proxy?.kind == .socks5)
+			#expect(!decoded.followRedirects && decoded.useCaches)
+		}
+		let packet = try RuntimeHelperPackets.submission(.cancelOutstanding)
+		guard case .cancelOutstanding = RuntimeHelperPackets.submission(packet) else {
+			Issue.record("Missing cancellation")
+			return
+		}
+	}
+
+	@Test("HTTP metadata keeps duplicate headers and raw redirect fields")
+	func typedMetadata() throws {
+		let redirect = RuntimeHTTPResponse.Redirect(url: "u", method: "M", headerNames: ["X"])
+		let response = RuntimeHTTPResponse(
+			redirect: redirect,
+			code: 206,
+			headers: [["X", "1"], ["X", "2"]],
+			body: nil,
+			mediaPrefix: Data([255])
+		)
+		let parts = try response.parts()
+		let expected: [UInt8] = [
+			0,
+			206,
+			0,
+			2,
+			0,
+			1,
+			88,
+			0,
+			1,
+			49,
+			0,
+			1,
+			88,
+			0,
+			1,
+			50,
+			0,
+			1,
+			0,
+			1,
+			117,
+			0,
+			1,
+			77,
+			0,
+			1,
+			0,
+			1,
+			88,
+			0,
+			1,
+			255
+		]
+		#expect(parts.header == Data(expected))
+	}
+
+	@Test("Isolated replies preserve empty bodies and enforce pressure before copying payloads")
+	func isolatedReply() {
+		let metadata = Data([0, 200, 0, 0, 0, 0, 0, 0])
+		for body in [nil, Data(), Data([0, 255, 0])] {
+			let packet = RuntimeHelperPackets.httpResponse(RuntimeTransportReply(header: metadata, body: body))
+			let decoded = RuntimeHelperPackets.transportReply(packet) { _ in true }
+			#expect(decoded.header == metadata)
+			#expect(decoded.body == body)
+			if body != nil {
+				let refused = RuntimeHelperPackets.transportReply(packet) { _ in false }
+				#expect(refused.header.isEmpty)
+				#expect(refused.body == nil)
+			}
+		}
+		let large = Data(repeating: 1, count: RuntimeHelperLimits.callbackBody + 1)
+		let packet = RuntimeHelperPackets.httpResponse(RuntimeTransportReply(header: metadata, body: large))
+		let refused = RuntimeHelperPackets.transportReply(packet) { _ in true }
+		#expect(refused.header.isEmpty)
+		#expect(refused.body == nil)
+	}
+
+	@Test("Allocation admission reserves unwind headroom before materializing large guest buffers")
+	func allocationHeadroom() {
+		#expect(!RuntimeHelperMemoryBudget.exceedsAllocation(footprint: 16_000_000, reserving: 8 * 1024 * 1024))
+		#expect(RuntimeHelperMemoryBudget.exceedsAllocation(footprint: 21_000_000, reserving: 8 * 1024 * 1024))
+		#expect(!RuntimeHelperMemoryBudget.exceedsAllocation(footprint: 27_000_000, reserving: 16 * 1024))
+		#expect(RuntimeHelperMemoryBudget.exceedsAllocation(footprint: 27_000_000, reserving: 1_000_000))
+		#expect(RuntimeHelperMemoryBudget.exceedsAllocation(footprint: 29_250_000, reserving: 16 * 1024))
+		#expect(!RuntimeHelperMemoryBudget.exceedsAllocation(footprint: 26_000_000, reserving: 8 * 8))
+		#expect(!RuntimeHelperMemoryBudget.exceedsAllocation(footprint: 29_800_000, reserving: 64))
+		#expect(RuntimeHelperMemoryBudget.exceedsAllocation(footprint: 30_000_000, reserving: 0))
+		#expect(RuntimeHelperMemoryBudget.exceedsAllocation(footprint: 30_000_000, reserving: 1))
+		#expect(RuntimeHelperMemoryBudget.exceedsAllocation(footprint: 1, reserving: Int.max))
+		#expect(!RuntimeHelperMemoryBudget.exceedsExactAllocation(footprint: 25_000_000, reserving: 2_500_000))
+		#expect(RuntimeHelperMemoryBudget.exceedsExactAllocation(footprint: 26_000_000, reserving: 2_500_000))
+		#expect(!RuntimeHelperMemoryBudget.exceedsExactAllocation(footprint: 28_850_000, reserving: 64))
+		#expect(RuntimeHelperMemoryBudget.exceedsExactAllocation(footprint: 29_500_000, reserving: 64))
+		#expect(RuntimeHelperMemoryBudget.exceedsExactAllocation(footprint: 30_000_000, reserving: 0))
+	}
+
+	@Test("Execution budgets are bounded and older packets retain the default")
+	func executionBudgets() throws {
+		for budget in [-1, 0, 999, 180_001] {
+			let request = RuntimeHelperRequest(
+				kind: RuntimeHelperRequest.Kind(rawValue: "example"),
+				package: Data(),
+				libraries: [],
+				request: Data(),
+				executionTimeoutMillis: budget
+			)
+			#expect(!request.isBounded)
+		}
+		let request = RuntimeHelperRequest(
+			kind: RuntimeHelperRequest.Kind(rawValue: "example"),
+			package: Data(),
+			libraries: [],
+			request: Data(),
+			executionTimeoutMillis: 180_000
+		)
+		#expect(request.isBounded)
+		let decoded = try #require(RuntimeHelperPackets.request(RuntimeHelperPackets.request(request)))
+		#expect(decoded.executionTimeoutMillis == 180_000)
+		let defaultTimeout = try #require(RuntimeHelperPackets.request(RuntimeHelperPackets.request(.cancel)))
+		#expect(defaultTimeout.executionTimeoutMillis == nil && defaultTimeout.isBounded)
+	}
+	@Test("The transport preserves an arbitrary adapter operation without interpreting it")
+	func arbitraryOperation() throws {
+		let request = RuntimeHelperRequest(
+			kind: RuntimeHelperRequest.Kind(rawValue: "fixture.echo"),
+			package: Data([1, 2]),
+			libraries: [],
+			request: Data("headless".utf8),
+			fingerprint: String(repeating: "a", count: 64),
+			storageIdentity: "package-id"
+		)
+		let decoded = try #require(RuntimeHelperPackets.request(RuntimeHelperPackets.request(request)))
+		#expect(decoded.kind.rawValue == "fixture.echo")
+		#expect(decoded.fingerprint == request.fingerprint)
+		#expect(decoded.storageIdentity == "package-id")
+		let reply = RuntimeHelperReply(
+			data: Data(),
+			failure: nil,
+			processID: 1,
+			peakPhysicalFootprint: 32,
+			stateChanged: true
+		)
+		let completed = try #require(RuntimeHelperPackets.reply(RuntimeHelperPackets.completed(reply)))
+		#expect(completed.stateChanged && completed.peakPhysicalFootprint == 32)
+		#expect(decoded.request == Data("headless".utf8))
+		#expect(decoded.version == 1)
+	}
+
+	@Test("Transport replies keep binary data separate from metadata")
+	func binaryBody() throws {
+		let body = Data([0, 1, 255])
+		let reply = RuntimeHTTPResponse(code: 200, headers: [], body: body)
+		let response = try reply.parts()
+		#expect(response.body == body)
+		#expect(response.header == Data([0, 200, 0, 0, 0, 0, 0, 0]))
+	}
+
+	@Test("Two independent permits can be held concurrently", .timeLimit(.minutes(1)))
+	func overlap() async throws {
+		let admission = RuntimeRequestAdmission(capacity: 2)
+		try await admission.withPermit(priority: .browsing) {
+			try await admission.withPermit(priority: .playback) {
+				#expect(await admission.queuedCount == 0)
+			}
+		}
+	}
+
+	@Test("Library snapshots reject the cumulative budget before loading the package")
+	func cumulativeLibraryBudget() async throws {
+		let library = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+		try Data(count: RuntimeHelperLimits.library).write(to: library)
+		defer { try? FileManager.default.removeItem(at: library) }
+		await #expect(throws: RuntimeHostError.self) {
+			try await RuntimePackageSnapshot.request(
+				kind: RuntimeHelperRequest.Kind(rawValue: "fixture.echo"),
+				packagePath: library.path + ".missing",
+				libraryPaths: [library.path, library.path, library.path],
+				request: Data()
+			)
+		}
+	}
+}
