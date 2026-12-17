@@ -3,26 +3,26 @@ pub mod browser;
 pub mod execution;
 pub mod scheduler;
 
-pub mod class;
-mod interface_contracts;
-pub mod crypto;
-mod decoded_cache;
-pub mod error;
-pub mod interpret;
-pub mod native;
-#[cfg(feature = "jsoup")]
-mod jsoup_document;
-#[cfg(vm_crypto)]
-#[path = "platform/apple/rsa.rs"]
-mod apple_rsa;
 #[cfg(vm_crypto)]
 #[path = "platform/apple/cipher.rs"]
 mod apple_cipher;
+#[cfg(vm_crypto)]
+#[path = "platform/apple/rsa.rs"]
+mod apple_rsa;
+pub mod class;
+pub mod crypto;
+mod decoded_cache;
+pub mod error;
+mod interface_contracts;
+pub mod interpret;
+#[cfg(feature = "jsoup")]
+mod jsoup_document;
+pub mod native;
 mod platform;
 pub use platform::{system_offset_millis, JPEG_ENCODING, NATIVE_TEXT, SYSTEM_TIMEZONE};
 pub mod object;
-pub mod value;
 mod unicode_scripts;
+pub mod value;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
@@ -114,7 +114,6 @@ pub struct FieldRef {
     /// Interned descriptor of the field's declaring class.
     pub class_desc: u32,
 }
-
 
 pub type EventSink = Arc<dyn Fn(&serde_json::Value) + Send + Sync>;
 
@@ -290,7 +289,10 @@ impl Vm {
     /// All package DEX files, excluding any supplied or bundled libraries.
     /// Optional host features must not be activated by an SDK-only reference.
     pub fn application_dexes(&self) -> impl Iterator<Item = &DexFile> {
-        self.dexes.iter().take(self.application_dex_count).map(Arc::as_ref)
+        self.dexes
+            .iter()
+            .take(self.application_dex_count)
+            .map(Arc::as_ref)
     }
 
     #[cfg(feature = "quickjs")]
@@ -298,10 +300,15 @@ impl Vm {
         native::rhino::install(self, self.application_dex_count)
     }
     pub(crate) fn application_bytes(&self, limit: usize) -> Result<Vec<u8>, JvmError> {
-        let (_, snapshot) = self.resources.application.as_ref()
+        let (_, snapshot) = self
+            .resources
+            .application
+            .as_ref()
             .ok_or_else(|| JvmError::Resolution("no application archive".into()))?;
         let bytes = snapshot.as_ref();
-        if bytes.len() > limit { return Err(JvmError::Resolution("archive exceeds file limit".into())); }
+        if bytes.len() > limit {
+            return Err(JvmError::Resolution("archive exceeds file limit".into()));
+        }
         self.execution.check_exact_allocation(bytes.len())?;
         Ok(bytes.to_vec())
     }
@@ -311,13 +318,17 @@ impl Vm {
     }
 
     pub fn read_resource(&self, name: &str) -> Result<Option<Vec<u8>>, JvmError> {
-        self.resources.read(name, |size| {
-            // Some callers transfer the inflated bytes to a guest stream.
-            self.execution.check_allocation(size.saturating_mul(2)).map_err(Into::into)
-        }).map_err(|error| match error {
-            crate::ContextError::Jvm(error) => error,
-            other => JvmError::Resolution(other.to_string()),
-        })
+        self.resources
+            .read(name, |size| {
+                // Some callers transfer the inflated bytes to a guest stream.
+                self.execution
+                    .check_allocation(size.saturating_mul(2))
+                    .map_err(Into::into)
+            })
+            .map_err(|error| match error {
+                crate::ContextError::Jvm(error) => error,
+                other => JvmError::Resolution(other.to_string()),
+            })
     }
 
     /// Registration runs in a short-lived VM operation. Low-priority daemon
@@ -698,14 +709,17 @@ impl Vm {
     /// Check a known allocation without initializing the class. Interface declarations
     /// alone cannot satisfy virtual dispatch; executable defaults can.
     pub fn inspect_receiver_target(&self, class: u32, method: &MethodRef) -> Option<&Method> {
-        self.inspect_target(class, method, false).filter(|m| {
-            !m.static_method && !m.native_decl && (m.is_native() || m.code.is_some())
-        })
+        self.inspect_target(class, method, false)
+            .filter(|m| !m.static_method && !m.native_decl && (m.is_native() || m.code.is_some()))
     }
 
     /// Return the declaring class and slot, or the terminal class on a miss.
     /// Callers own interface fallback: inspection must never load Object.
-    fn dispatch_slot(&mut self, class: u32, key: &(u32, u32)) -> Result<(u32, Option<u32>), JvmError> {
+    fn dispatch_slot(
+        &mut self,
+        class: u32,
+        key: &(u32, u32),
+    ) -> Result<(u32, Option<u32>), JvmError> {
         const SIZE: usize = 512;
         if !self.loading.is_empty() {
             return self.hierarchy_slot(class, key);
@@ -722,31 +736,50 @@ impl Vm {
         }
         let result = self.hierarchy_slot(class, key)?;
         if let (owner, Some(slot)) = result {
-            self.dispatch_cache[index] = Some(DispatchHit { start: class, key: *key, owner, slot });
+            self.dispatch_cache[index] = Some(DispatchHit {
+                start: class,
+                key: *key,
+                owner,
+                slot,
+            });
         }
         Ok(result)
     }
 
-    fn hierarchy_slot(&self, mut class: u32, key: &(u32, u32)) -> Result<(u32, Option<u32>), JvmError> {
+    fn hierarchy_slot(
+        &self,
+        mut class: u32,
+        key: &(u32, u32),
+    ) -> Result<(u32, Option<u32>), JvmError> {
         loop {
-            let current = self.classes.get(class as usize)
+            let current = self
+                .classes
+                .get(class as usize)
                 .ok_or_else(|| JvmError::Resolution(format!("missing class id {class}")))?;
             if let Some(&slot) = current.dispatch.get(key) {
                 return Ok((class, Some(slot)));
             }
-            let Some(parent) = current.superclass else { return Ok((class, None)) };
+            let Some(parent) = current.superclass else {
+                return Ok((class, None));
+            };
             class = parent;
         }
     }
 
-    fn inspect_target(&self, class: u32, method: &MethodRef, declarations: bool) -> Option<&Method> {
+    fn inspect_target(
+        &self,
+        class: u32,
+        method: &MethodRef,
+        declarations: bool,
+    ) -> Option<&Method> {
         let key = (method.name, method.sig);
         if matches!(self.str_of(method.name), "<init>" | "<clinit>") {
             let owner = self.classes.get(class as usize)?;
             return owner.methods.get(*owner.dispatch.get(&key)? as usize);
         }
         let (owner, slot) = self.hierarchy_slot(class, &key).ok()?;
-        let (owner, slot) = slot.map(|slot| (owner, slot))
+        let (owner, slot) = slot
+            .map(|slot| (owner, slot))
             .or_else(|| self.search_interfaces(class, &key, declarations))?;
         self.classes[owner as usize].methods.get(slot as usize)
     }
@@ -819,7 +852,11 @@ impl Vm {
             Some(self.ensure_class_by_type(dex_idx, def.superclass_idx)?)
         };
         let mut interfaces = Vec::new();
-        for t in self.dex_at(dex_idx).interfaces(&def).map_err(|e| JvmError::Resolution(e.to_string()))? {
+        for t in self
+            .dex_at(dex_idx)
+            .interfaces(&def)
+            .map_err(|e| JvmError::Resolution(e.to_string()))?
+        {
             interfaces.push(self.ensure_class_by_type(dex_idx, t)?);
         }
 
@@ -855,7 +892,8 @@ impl Vm {
         // Reuse only immutable DEX metadata, never VM-local symbols or static values.
         let dex = self.dex_at(dex_idx);
         let data = if self.execution.memory_pressure.is_some() {
-            dex.class_data(&def).map(|data| data.map(std::sync::Arc::new))
+            dex.class_data(&def)
+                .map(|data| data.map(std::sync::Arc::new))
         } else {
             dex.loaded_class_data(def_idx)
         };
@@ -883,7 +921,9 @@ impl Vm {
                 instance_fields.push((name, ty, ef.access_flags));
             }
             // encoded static values (in declaration order)
-            let values = dex.static_values(&def).map_err(|e| JvmError::Resolution(e.to_string()))?;
+            let values = dex
+                .static_values(&def)
+                .map_err(|e| JvmError::Resolution(e.to_string()))?;
             for (i, ev) in values.iter().enumerate() {
                 let ty = dex.fields.at(cd.static_fields[i].field_idx as usize).ty;
                 let ty_desc = dex.type_descriptor(ty);
@@ -936,7 +976,9 @@ impl Vm {
         // precedence over built-in fallbacks.
         let mut native_fallbacks: Vec<NativeEntry> = Vec::new();
         let mut candidates: Vec<NativeEntry> = native::entries_for_class(&desc)
-            .iter().map(|entry| **entry).collect();
+            .iter()
+            .map(|entry| **entry)
+            .collect();
         candidates.extend(
             self.host_natives
                 .iter()
@@ -996,7 +1038,9 @@ impl Vm {
     /// Adapters own the API and register its methods; ordinary guest classes still load from DEX.
     pub fn define_host_class(&mut self, descriptor: &str) -> Result<u32, JvmError> {
         let id = self.intern(descriptor);
-        if let Some(class) = self.class_by_desc.get(&id) { return Ok(*class); }
+        if let Some(class) = self.class_by_desc.get(&id) {
+            return Ok(*class);
+        }
         self.load_shim_class(id)
     }
 
@@ -1038,8 +1082,15 @@ impl Vm {
         // methods from the native table (statics + host-registered APIs)
         let mut methods: Vec<Method> = Vec::new();
         let mut dispatch: HashMap<(u32, u32), u32> = HashMap::new();
-        let shims: Vec<NativeEntry> = native::entries_for_class(&desc).iter().map(|entry| **entry)
-            .chain(self.host_natives.iter().filter(|entry| entry.class == desc).copied())
+        let shims: Vec<NativeEntry> = native::entries_for_class(&desc)
+            .iter()
+            .map(|entry| **entry)
+            .chain(
+                self.host_natives
+                    .iter()
+                    .filter(|entry| entry.class == desc)
+                    .copied(),
+            )
             .collect();
         for ne in shims {
             let name = self.intern(ne.name);
@@ -1062,11 +1113,18 @@ impl Vm {
                 let slot = methods.len() as u32;
                 dispatch.insert((name, sig), slot);
                 methods.push(Method {
-                    slot, class: id, name, sig, ret: self.intern(ret),
+                    slot,
+                    class: id,
+                    name,
+                    sig,
+                    ret: self.intern(ret),
                     args: args.iter().map(|arg| self.intern(arg)).collect(),
                     access_flags: class::ACC_PUBLIC | class::ACC_ABSTRACT,
-                    static_method: false, dex_idx: 0, native_key: None,
-                    native_decl: false, code: None,
+                    static_method: false,
+                    dex_idx: 0,
+                    native_key: None,
+                    native_decl: false,
+                    code: None,
                 });
             }
         }
@@ -1075,8 +1133,14 @@ impl Vm {
         // known hashes on host Kotlin shims. Never guess a unit from the base name.
         if desc.starts_with("Lkotlin/") || desc.starts_with("Lkotlinx/coroutines/") {
             for method in &methods {
-                let Some((base, suffix)) = self.str_of(method.name).split_once('-') else { continue; };
-                if suffix.len() == 7 && suffix.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
+                let Some((base, suffix)) = self.str_of(method.name).split_once('-') else {
+                    continue;
+                };
+                if suffix.len() == 7
+                    && suffix
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                {
                     let alias = self.intern(&format!("{base}_{suffix}"));
                     dispatch.entry((alias, method.sig)).or_insert(method.slot);
                 }
@@ -1093,7 +1157,13 @@ impl Vm {
             let off = statics.len() as u32;
             match sd.value {
                 ShimValue::EnumOrdinal(ordinal) => {
-                    let value = self.alloc_with_payload(id, Some(object::Native::Enum { name: sd.name.into(), ordinal }));
+                    let value = self.alloc_with_payload(
+                        id,
+                        Some(object::Native::Enum {
+                            name: sd.name.into(),
+                            ordinal,
+                        }),
+                    );
                     statics.push(JValue::Obj(value));
                     statics_lazy.push(None);
                 }
@@ -1213,8 +1283,13 @@ impl Vm {
     }
 
     fn static_field_owner(&mut self, start: u32, fr: FieldRef) -> Result<(u32, u32), JvmError> {
-        if let Some(&(owner, off)) = self.classes[start as usize].static_fields.get(&(fr.name, fr.ty)) {
-            if owner == start { return Ok((owner, off)); }
+        if let Some(&(owner, off)) = self.classes[start as usize]
+            .static_fields
+            .get(&(fr.name, fr.ty))
+        {
+            if owner == start {
+                return Ok((owner, off));
+            }
         }
         let mut pending = vec![start];
         let mut visited = std::collections::HashSet::new();
@@ -1301,7 +1376,10 @@ impl Vm {
                 stack.push(id);
             }
         };
-        for id in self.arena.allocated_before(protected_generation.max(self.parked_generation)) {
+        for id in self
+            .arena
+            .allocated_before(protected_generation.max(self.parked_generation))
+        {
             seed(id, &mut marks, &mut stack);
         }
         for &s in self.string_objs.values() {
@@ -1347,8 +1425,8 @@ impl Vm {
             self.system_properties,
             self.execution.coroutine_context,
         ]
-            .into_iter()
-            .flatten()
+        .into_iter()
+        .flatten()
         {
             if let JValue::Obj(id) = value {
                 seed(id, &mut marks, &mut stack);
@@ -1362,7 +1440,11 @@ impl Vm {
         for thread in &self.java_threads {
             thread.append_roots(&mut caller_roots);
         }
-        for &e in extra.iter().chain(&caller_roots).chain(&self.arena.native_roots) {
+        for &e in extra
+            .iter()
+            .chain(&caller_roots)
+            .chain(&self.arena.native_roots)
+        {
             seed(e, &mut marks, &mut stack);
         }
         for (index, &word) in self.job_roots.iter().enumerate() {
@@ -1398,7 +1480,11 @@ impl Vm {
         let mut pending = Vec::new();
         for (index, object) in self.arena.objects.iter_mut().enumerate() {
             match object.native.as_mut() {
-                Some(Native::WeakReference { referent, queue, enqueued }) if referent.is_some_and(collected) => {
+                Some(Native::WeakReference {
+                    referent,
+                    queue,
+                    enqueued,
+                }) if referent.is_some_and(collected) => {
                     *referent = None;
                     if marks.get(index) == Some(&true) {
                         if let Some(JValue::Obj(id)) = queue.take() {
@@ -1412,7 +1498,9 @@ impl Vm {
             }
         }
         for (queue, reference) in pending {
-            if let Some(Native::ReferenceQueue(entries)) = self.arena.get_mut(queue).and_then(|o| o.native.as_mut()) {
+            if let Some(Native::ReferenceQueue(entries)) =
+                self.arena.get_mut(queue).and_then(|o| o.native.as_mut())
+            {
                 entries.push_back(reference);
             }
         }
@@ -1438,11 +1526,19 @@ impl Vm {
     }
 
     fn build_native_method(
-        &mut self, class: u32, desc: u32, slot: u32, (name, sig): (u32, u32), entry: NativeEntry,
+        &mut self,
+        class: u32,
+        desc: u32,
+        slot: u32,
+        (name, sig): (u32, u32),
+        entry: NativeEntry,
     ) -> Method {
         let (args, ret) = parse_sig(entry.sig);
         Method {
-            slot, class, name, sig,
+            slot,
+            class,
+            name,
+            sig,
             ret: self.intern(ret),
             args: args.iter().map(|arg| self.intern(arg)).collect(),
             access_flags: class::ACC_PUBLIC | if entry.instance { 0 } else { ACC_STATIC },
@@ -1486,7 +1582,12 @@ impl Vm {
     }
 
     fn invoke_instance_slice(
-        &mut self, kind: InvokeKind, receiver: JValue, name: &str, sig: &str, args: &[JValue],
+        &mut self,
+        kind: InvokeKind,
+        receiver: JValue,
+        name: &str,
+        sig: &str,
+        args: &[JValue],
     ) -> Result<JValue, JvmError> {
         let mref = self.named_method(name, sig, None);
         if receiver.is_null() {
@@ -1606,7 +1707,8 @@ impl Vm {
                         self.str_of(key.2)
                     );
                 }
-                let f = self.native_function(key)
+                let f = self
+                    .native_function(key)
                     .ok_or_else(|| JvmError::Fatal(format!("no native for {key:?}")))?;
                 let floor = self.gc_stack.permit.unwrap_or(self.arena.generation);
                 match self.dispatch_native(key, f, &args, floor) {
@@ -1665,13 +1767,17 @@ impl Vm {
     // ---- prototypes/signatures ----
 
     pub fn proto_sig(&self, dex_idx: u32, proto_id: u32) -> String {
-        let p = self.dex_at(dex_idx).protos.at(proto_id as usize);
+        let dex = self.dex_at(dex_idx);
+        Self::prototype_signature(dex, &dex.protos.at(proto_id as usize))
+    }
+
+    fn prototype_signature(dex: &DexFile, p: &crate::dex::ProtoId) -> String {
         let mut s = String::from("(");
         for &t in &p.params {
-            s.push_str(self.dex_at(dex_idx).type_descriptor(t));
+            s.push_str(dex.type_descriptor(t));
         }
         s.push(')');
-        s.push_str(self.dex_at(dex_idx).type_descriptor(p.return_type));
+        s.push_str(dex.type_descriptor(p.return_type));
         s
     }
 
@@ -1679,27 +1785,21 @@ impl Vm {
         if let Some(mr) = self.method_refs.get(&(dex_idx, method_idx)) {
             return Ok(mr.clone());
         }
-        let m = self
-            .dex_at(dex_idx)
+        let dex = self.dexes[dex_idx as usize].clone();
+        let m = dex
             .methods
             .get(method_idx as usize)
             .ok_or_else(|| JvmError::Resolution(format!("bad method idx {method_idx}")))?;
-        let m_name = self.dex_at(dex_idx).strings[m.name as usize].to_owned();
-        let name = self.intern(&m_name);
-        let sig = self.intern(&self.proto_sig(dex_idx, m.proto));
-        let ret_desc = self
-            .dex_at(dex_idx)
-            .type_descriptor(self.dex_at(dex_idx).protos.at(m.proto as usize).return_type)
-            .to_string();
-        let ret = self.intern(&ret_desc);
-        let arg_descs: Vec<String> = self.dex_at(dex_idx).protos.at(m.proto as usize)
+        let name = self.intern(&dex.strings[m.name as usize]);
+        let proto = dex.protos.at(m.proto as usize);
+        let sig = self.intern(&Self::prototype_signature(&dex, &proto));
+        let ret = self.intern(dex.type_descriptor(proto.return_type));
+        let args = proto
             .params
             .iter()
-            .map(|&t| self.dex_at(dex_idx).type_descriptor(t).to_string())
+            .map(|&ty| self.intern(dex.type_descriptor(ty)))
             .collect();
-        let args: Vec<u32> = arg_descs.iter().map(|d| self.intern(d)).collect();
-        let class_desc_s = self.dex_at(dex_idx).type_descriptor(m.class).to_owned();
-        let class_desc = self.intern(&class_desc_s);
+        let class_desc = self.intern(dex.type_descriptor(m.class));
         let mr = MethodRef {
             name,
             sig,
@@ -1759,7 +1859,9 @@ impl Vm {
             let object = self.ensure_class_by_desc_id(self.hot.object)?;
             (c, slot) = self.hierarchy_slot(object, &key)?;
         }
-        let slot = slot.map(|slot| (c, slot)).or_else(|| self.search_interfaces(c0, &key, false));
+        let slot = slot
+            .map(|slot| (c, slot))
+            .or_else(|| self.search_interfaces(c0, &key, false));
         let (found_class, slot) = slot.ok_or_else(|| {
             JvmError::MissingMethod(format!(
                 "no method {} {} found (on {} starting from {})",
@@ -1799,7 +1901,12 @@ impl Vm {
         })
     }
 
-    fn search_interfaces(&self, class_id: u32, key: &(u32, u32), allow_declarations: bool) -> Option<(u32, u32)> {
+    fn search_interfaces(
+        &self,
+        class_id: u32,
+        key: &(u32, u32),
+        allow_declarations: bool,
+    ) -> Option<(u32, u32)> {
         let mut queue = self.classes[class_id as usize].interfaces.clone();
         let mut seen: Vec<u32> = Vec::new();
         while let Some(iface) = queue.pop() {
@@ -1839,12 +1946,21 @@ impl Vm {
     pub fn instance_field_id(&self, obj: u32, name: &str) -> Option<(usize, JValue)> {
         let object = self.arena.get(obj)?;
         let slot = self.class_field_offset(object.class, name)? as usize;
-        Some((slot, object.fields.get(slot).copied().unwrap_or(JValue::Null)))
+        Some((
+            slot,
+            object.fields.get(slot).copied().unwrap_or(JValue::Null),
+        ))
     }
 
     pub fn instance_field_set(&mut self, obj: u32, name: &str, v: JValue) -> bool {
-        let Some((index, _)) = self.instance_field_id(obj, name) else { return false };
-        let Some(slot) = self.arena.get_mut(obj).and_then(|o| o.fields.get_mut(index)) else {
+        let Some((index, _)) = self.instance_field_id(obj, name) else {
+            return false;
+        };
+        let Some(slot) = self
+            .arena
+            .get_mut(obj)
+            .and_then(|o| o.fields.get_mut(index))
+        else {
             return false;
         };
         *slot = v;
@@ -1931,7 +2047,8 @@ impl Vm {
         let key = <RandomState as BuildHasher>::hash_one(self.runtime_strings.hasher(), s);
         if let Some(ids) = self.runtime_strings.get(&key) {
             for &id in ids {
-                if matches!(&self.arena.objects[id as usize].native, Some(Native::Str(text)) if text == s) {
+                if matches!(&self.arena.objects[id as usize].native, Some(Native::Str(text)) if text == s)
+                {
                     if self.arena.root_allocations {
                         self.arena.native_roots.push(id);
                     }
@@ -1939,7 +2056,11 @@ impl Vm {
                 }
             }
         }
-        let id = self.arena.alloc(self.hot.string, Vec::new(), Some(Native::Str(text.into_owned())));
+        let id = self.arena.alloc(
+            self.hot.string,
+            Vec::new(),
+            Some(Native::Str(text.into_owned())),
+        );
         self.runtime_strings.entry(key).or_default().push(id);
         JValue::Obj(id)
     }
@@ -1964,7 +2085,9 @@ impl Vm {
 
     pub fn class_obj(&mut self, class_id: u32) -> Result<JValue, JvmError> {
         let desc = self.str_of(self.classes[class_id as usize].descriptor);
-        if let [code @ (b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'V' | b'Z')] = desc.as_bytes() {
+        if let [code @ (b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'V' | b'Z')] =
+            desc.as_bytes()
+        {
             return self.primitive_class_obj(*code);
         }
         if let Some(o) = self.classes[class_id as usize].class_obj {
@@ -1982,7 +2105,11 @@ impl Vm {
             return Ok(JValue::Obj(object));
         }
         let class = self.ensure_class_by_desc("Ljava/lang/Class;")?;
-        let object = self.arena.alloc(class, Vec::new(), Some(Native::ClassObj(ClassOrPrim::Primitive(code))));
+        let object = self.arena.alloc(
+            class,
+            Vec::new(),
+            Some(Native::ClassObj(ClassOrPrim::Primitive(code))),
+        );
         self.primitive_class_objects.insert(code, object);
         Ok(JValue::Obj(object))
     }
@@ -2089,6 +2216,11 @@ impl Vm {
         }
         let source = self.str_of(self.classes[obj_class as usize].descriptor);
         let destination = self.str_of(self.classes[target as usize].descriptor);
+        // A reference interface has no superclass, but is assignable to Object.
+        // Array covariance reaches the same check for reference component types.
+        if destination == "Ljava/lang/Object;" && (source.starts_with('L') || source.starts_with('[')) {
+            return Ok(true);
+        }
         if let Some(target_component) = destination.strip_prefix('[') {
             let Some(source_component) = source.strip_prefix('[') else {
                 return Ok(false);
@@ -2173,7 +2305,8 @@ impl Vm {
         let (class, name, signature) = key;
         // Overrides are already in the VM map. Among built-ins the last entry wins.
         let function = native::entries_for_class(self.str_of(class))
-            .iter().rev()
+            .iter()
+            .rev()
             .find(|entry| entry.name == self.str_of(name) && entry.sig == self.str_of(signature))?
             .f;
         self.natives.insert(key, function);
@@ -2244,8 +2377,14 @@ impl Vm {
 
     /// Register a package-referenced platform method without leaking its
     /// descriptor strings. The class must already be defined by the host.
-    pub fn register_platform_method(&mut self, descriptor: &str, name: &str, signature: &str,
-        instance: bool, function: NativeFn) -> Result<(), JvmError> {
+    pub fn register_platform_method(
+        &mut self,
+        descriptor: &str,
+        name: &str,
+        signature: &str,
+        instance: bool,
+        function: NativeFn,
+    ) -> Result<(), JvmError> {
         let cid = self.ensure_class_by_desc(descriptor)?;
         let class = self.intern(descriptor);
         let name = self.intern(name);
@@ -2257,12 +2396,23 @@ impl Vm {
         let args = parameters.iter().map(|value| self.intern(value)).collect();
         let slot = self.classes[cid as usize].methods.len() as u32;
         self.classes[cid as usize].methods.push(Method {
-            slot, class: cid, name, sig, ret, args,
+            slot,
+            class: cid,
+            name,
+            sig,
+            ret,
+            args,
             access_flags: class::ACC_PUBLIC | if instance { 0 } else { ACC_STATIC },
-            static_method: !instance, dex_idx: 0, native_key: Some(key), native_decl: false, code: None,
+            static_method: !instance,
+            dex_idx: 0,
+            native_key: Some(key),
+            native_decl: false,
+            code: None,
         });
         self.dispatch_cache.clear();
-        self.classes[cid as usize].dispatch.insert((name, sig), slot);
+        self.classes[cid as usize]
+            .dispatch
+            .insert((name, sig), slot);
         Ok(())
     }
 
@@ -2318,14 +2468,63 @@ mod tests {
         let class = vm.ensure_class_by_desc("Ljava/lang/Object;").unwrap();
         let key = (vm.intern("fixtureMethod"), vm.intern("()V"));
         for _ in 0..2 {
-            vm.register_platform_method("Ljava/lang/Object;", "fixtureMethod", "()V", true,
-                |_, _| Ok(JValue::Null)).unwrap();
+            vm.register_platform_method(
+                "Ljava/lang/Object;",
+                "fixtureMethod",
+                "()V",
+                true,
+                |_, _| Ok(JValue::Null),
+            )
+            .unwrap();
             let expected = vm.hierarchy_slot(class, &key).unwrap();
             assert!(expected.1.is_some());
             assert_eq!(vm.dispatch_slot(class, &key).unwrap(), expected);
             assert_eq!(vm.dispatch_slot(class, &key).unwrap(), expected);
-            assert_eq!(vm.dispatch_slot(class, &(key.0, key.1 ^ (1 << 30))).unwrap().1, None);
+            assert_eq!(
+                vm.dispatch_slot(class, &(key.0, key.1 ^ (1 << 30)))
+                    .unwrap()
+                    .1,
+                None
+            );
         }
+    }
+
+    #[test]
+    fn method_ref_preserves_dex_descriptors_on_cold_and_cached_lookups() {
+        let dex = Arc::new(DexFile::parse(&crate::test_fixture()).unwrap());
+        let mut vm = Vm::new_shared(vec![dex.clone()], Box::new(std::io::sink())).unwrap();
+        for (index, method) in dex.methods.iter().enumerate() {
+            let proto = dex.protos.at(method.proto as usize);
+            let args: Vec<_> = proto
+                .params
+                .iter()
+                .map(|&ty| dex.type_descriptor(ty))
+                .collect();
+            let ret = dex.type_descriptor(proto.return_type);
+            let sig = format!("({}){ret}", args.concat());
+            for _ in 0..2 {
+                let reference = vm.method_ref(0, index as u32).unwrap();
+                assert_eq!(
+                    vm.str_of(reference.name),
+                    &dex.strings[method.name as usize]
+                );
+                assert_eq!(
+                    vm.str_of(reference.class_desc),
+                    dex.type_descriptor(method.class)
+                );
+                assert_eq!(vm.str_of(reference.sig), sig);
+                assert_eq!(vm.str_of(reference.ret), ret);
+                assert!(reference
+                    .args
+                    .iter()
+                    .map(|&id| vm.str_of(id))
+                    .eq(args.iter().copied()));
+            }
+        }
+        let past_end = dex.methods.len() as u32;
+        assert!(
+            matches!(vm.method_ref(0, past_end), Err(JvmError::Resolution(message)) if message == format!("bad method idx {past_end}"))
+        );
     }
 
     #[test]
@@ -2353,7 +2552,11 @@ mod tests {
         ] {
             let source = vm.ensure_class_by_desc(from).unwrap();
             let target = vm.ensure_class_by_desc(to).unwrap();
-            assert_eq!(vm.is_assignable(source, target).unwrap(), expected, "{from} -> {to}");
+            assert_eq!(
+                vm.is_assignable(source, target).unwrap(),
+                expected,
+                "{from} -> {to}"
+            );
         }
     }
 
@@ -2362,8 +2565,12 @@ mod tests {
     fn iv_parameter_spec_is_an_algorithm_parameter_not_a_key() {
         let dex = DexFile::parse(&hello_dex()).unwrap();
         let mut vm = Vm::new(vec![dex], Box::new(std::io::sink())).unwrap();
-        let iv = vm.ensure_class_by_desc("Ljavax/crypto/spec/IvParameterSpec;").unwrap();
-        let spec = vm.ensure_class_by_desc("Ljava/security/spec/AlgorithmParameterSpec;").unwrap();
+        let iv = vm
+            .ensure_class_by_desc("Ljavax/crypto/spec/IvParameterSpec;")
+            .unwrap();
+        let spec = vm
+            .ensure_class_by_desc("Ljava/security/spec/AlgorithmParameterSpec;")
+            .unwrap();
         let key = vm.ensure_class_by_desc("Ljava/security/Key;").unwrap();
         assert!(vm.is_assignable(iv, spec).unwrap());
         assert!(!vm.is_assignable(iv, key).unwrap());
@@ -2380,8 +2587,14 @@ mod tests {
             ("Ljava/util/zip/GZIPInputStream;", "Ljava/io/InputStream;"),
             ("Ljava/util/zip/ZipInputStream;", "Ljava/io/Closeable;"),
             ("Ljava/net/ServerSocket;", "Ljava/io/Closeable;"),
-            ("Ljavax/crypto/spec/PBEKeySpec;", "Ljava/security/spec/KeySpec;"),
-            ("Ljava/security/spec/X509EncodedKeySpec;", "Ljava/security/spec/KeySpec;"),
+            (
+                "Ljavax/crypto/spec/PBEKeySpec;",
+                "Ljava/security/spec/KeySpec;",
+            ),
+            (
+                "Ljava/security/spec/X509EncodedKeySpec;",
+                "Ljava/security/spec/KeySpec;",
+            ),
             #[cfg(feature = "android")]
             ("Landroid/util/JsonReader;", "Ljava/io/Closeable;"),
             #[cfg(feature = "android")]
@@ -2402,13 +2615,25 @@ mod tests {
         let descriptor = "Ljava/lang/Math;";
         let key = (vm.intern(descriptor), vm.intern("abs"), vm.intern("(I)I"));
         assert!(vm.natives.is_empty());
-        assert_eq!(vm.invoke_static(descriptor, "abs", "(I)I", vec![JValue::Int(-7)]).unwrap(), JValue::Int(7));
+        assert_eq!(
+            vm.invoke_static(descriptor, "abs", "(I)I", vec![JValue::Int(-7)])
+                .unwrap(),
+            JValue::Int(7)
+        );
         assert!(vm.natives.contains_key(&key));
         vm.register_native(NativeEntry {
-            class: descriptor, name: "abs", sig: "(I)I", instance: false,
+            class: descriptor,
+            name: "abs",
+            sig: "(I)I",
+            instance: false,
             f: |_, _| Ok(JValue::Int(42)),
-        }).unwrap();
-        assert_eq!(vm.invoke_static(descriptor, "abs", "(I)I", vec![JValue::Int(-7)]).unwrap(), JValue::Int(42));
+        })
+        .unwrap();
+        assert_eq!(
+            vm.invoke_static(descriptor, "abs", "(I)I", vec![JValue::Int(-7)])
+                .unwrap(),
+            JValue::Int(42)
+        );
     }
 
     #[test]
@@ -2789,12 +3014,18 @@ mod tests {
         assert!(vm.classes[cid as usize].methods[g_slot as usize].native_decl);
         let reference = vm.method_ref(0, 0).unwrap();
         let linkage = vm.ensure_class_by_desc("Ljava/lang/LinkageError;").unwrap();
-        let missing = vm.ensure_class_by_desc("Ljava/lang/UnsatisfiedLinkError;").unwrap();
+        let missing = vm
+            .ensure_class_by_desc("Ljava/lang/UnsatisfiedLinkError;")
+            .unwrap();
         for err in [
             interpret::run(&mut vm, cid, g_slot, vec![]).unwrap_err(),
-            vm.resolve_target(InvokeKind::Static, &reference, None, cid).err().unwrap(),
+            vm.resolve_target(InvokeKind::Static, &reference, None, cid)
+                .err()
+                .unwrap(),
         ] {
-            let JvmError::Uncaught(id) = err else { panic!("unexpected error: {err}") };
+            let JvmError::Uncaught(id) = err else {
+                panic!("unexpected error: {err}")
+            };
             assert_eq!(vm.arena.get(id).unwrap().class, missing);
             assert!(vm.is_assignable(missing, linkage).unwrap());
             assert!(matches!(vm.payload_of(JValue::Obj(id)),
