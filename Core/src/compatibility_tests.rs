@@ -562,7 +562,10 @@ fn bundled_browser_glue_uses_host_facade_without_android_initializers() {
         .class_data(class)
         .unwrap()
         .is_some_and(|data| !data.direct_methods.is_empty()));
-    dex.strings.replace(dex.types[type_id as usize] as usize, "Landroidx/webkit/WebViewFeature;".into());
+    dex.strings.replace(
+        dex.types[type_id as usize] as usize,
+        "Landroidx/webkit/WebViewFeature;".into(),
+    );
     for by_type in [false, true] {
         let mut vm = Vm::new(vec![dex.clone()], Box::new(std::io::sink())).unwrap();
         let class = if by_type {
@@ -717,7 +720,16 @@ fn browser_dialog_cancel_dismisses_once_and_releases_callback_graph() {
     vm.gc(&[]);
     assert!(vm.arena.get(dialog.as_obj()).is_none());
     // An open WebView still owns its containing ViewGroup after the dialog is dismissed.
-    assert_eq!(call(&mut vm, browser, "getParent", "()Landroid/view/ViewParent;", vec![]), root);
+    assert_eq!(
+        call(
+            &mut vm,
+            browser,
+            "getParent",
+            "()Landroid/view/ViewParent;",
+            vec![]
+        ),
+        root
+    );
     call(&mut vm, browser, "destroy", "()V", vec![]);
     assert!(vm.browser_views.is_empty());
     vm.gc(&[]);
@@ -1558,8 +1570,16 @@ fn dynamic_strings_are_reclaimed_unless_reachable() {
         .arena
         .alloc(cid, vec![], Some(Native::List(vec![retained])));
     assert!(vm.gc(&[root]) > 0);
-    assert!(!vm.runtime_strings.values().flatten().any(|&id| JValue::Obj(id) == discarded));
-    assert!(vm.runtime_strings.values().flatten().any(|&id| JValue::Obj(id) == retained));
+    assert!(!vm
+        .runtime_strings
+        .values()
+        .flatten()
+        .any(|&id| JValue::Obj(id) == discarded));
+    assert!(vm
+        .runtime_strings
+        .values()
+        .flatten()
+        .any(|&id| JValue::Obj(id) == retained));
     assert_eq!(vm.alloc_string("retained by a collection"), retained);
     assert!(matches!(discarded, JValue::Obj(id) if vm.arena.objects[id as usize].native.is_none()));
     let replacement = vm.alloc_string("temporary response body");
@@ -1656,9 +1676,14 @@ fn monotonic_marks_report_elapsed_time_on_the_vm_clock() {
             vec![mark],
         )
         .unwrap();
-    let millis = vm.invoke_static(
-        "Lkotlin/time/Duration;", "getInWholeMilliseconds-impl", "(J)J", vec![elapsed],
-    ).unwrap();
+    let millis = vm
+        .invoke_static(
+            "Lkotlin/time/Duration;",
+            "getInWholeMilliseconds-impl",
+            "(J)J",
+            vec![elapsed],
+        )
+        .unwrap();
     assert!(matches!(millis, JValue::Long(value) if (3000..3100).contains(&value)));
 }
 
@@ -1698,11 +1723,21 @@ fn headless_contexts_do_not_gain_androidx_activity_capabilities() {
 fn string_value_of_object_distinguishes_null_from_numeric_zero() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     for (signature, value, expected) in [
-        ("(Ljava/lang/Object;)Ljava/lang/String;", JValue::Int(0), "null"),
-        ("(Ljava/lang/Object;)Ljava/lang/String;", JValue::Null, "null"),
+        (
+            "(Ljava/lang/Object;)Ljava/lang/String;",
+            JValue::Int(0),
+            "null",
+        ),
+        (
+            "(Ljava/lang/Object;)Ljava/lang/String;",
+            JValue::Null,
+            "null",
+        ),
         ("(I)Ljava/lang/String;", JValue::Int(0), "0"),
     ] {
-        let result = vm.invoke_static("Ljava/lang/String;", "valueOf", signature, vec![value]).unwrap();
+        let result = vm
+            .invoke_static("Ljava/lang/String;", "valueOf", signature, vec![value])
+            .unwrap();
         assert_eq!(vm.str_of_jvalue(result).as_deref(), Some(expected));
     }
 }
@@ -1710,19 +1745,48 @@ fn string_value_of_object_distinguishes_null_from_numeric_zero() {
 #[test]
 fn kotlin_double_extrema_handle_empty_nan_and_signed_zero() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    for numbers in [vec![], vec![-3.5, 6.25, 1.0], vec![1.0, f64::NAN], vec![0.0, -0.0], vec![-0.0, 0.0]] {
+    for numbers in [
+        vec![],
+        vec![-3.5, 6.25, 1.0],
+        vec![1.0, f64::NAN],
+        vec![0.0, -0.0],
+        vec![-0.0, 0.0],
+    ] {
         let cid = vm.ensure_class_by_desc("Ljava/lang/Double;").unwrap();
-        let values = numbers.iter().map(|n| JValue::Obj(vm.arena.alloc(cid, vec![], Some(Native::DoubleBox(*n))))).collect();
+        let values = numbers
+            .iter()
+            .map(|n| JValue::Obj(vm.arena.alloc(cid, vec![], Some(Native::DoubleBox(*n)))))
+            .collect();
         let cid = vm.ensure_class_by_desc("Ljava/util/ArrayList;").unwrap();
         let list = JValue::Obj(vm.arena.alloc(cid, vec![], Some(Native::List(values))));
         for (name, expected) in [("minOrThrow", -3.5), ("maxOrThrow", 6.25)] {
-            let result = vm.invoke_static("Lkotlin/collections/CollectionsKt;", name, "(Ljava/lang/Iterable;)D", vec![list]);
-            if numbers.is_empty() { assert!(matches!(result, Err(JvmError::Uncaught(_)))); continue; }
-            let JValue::Double(value) = result.unwrap() else { panic!("expected a double"); };
-            if numbers.iter().any(|n| n.is_nan()) { assert!(value.is_nan()); }
-            else if numbers.iter().all(|n| *n == 0.0) {
-                assert_eq!(value.to_bits(), if name == "minOrThrow" { (-0.0f64).to_bits() } else { 0 });
-            } else { assert_eq!(value, expected); }
+            let result = vm.invoke_static(
+                "Lkotlin/collections/CollectionsKt;",
+                name,
+                "(Ljava/lang/Iterable;)D",
+                vec![list],
+            );
+            if numbers.is_empty() {
+                assert!(matches!(result, Err(JvmError::Uncaught(_))));
+                continue;
+            }
+            let JValue::Double(value) = result.unwrap() else {
+                panic!("expected a double");
+            };
+            if numbers.iter().any(|n| n.is_nan()) {
+                assert!(value.is_nan());
+            } else if numbers.iter().all(|n| *n == 0.0) {
+                assert_eq!(
+                    value.to_bits(),
+                    if name == "minOrThrow" {
+                        (-0.0f64).to_bits()
+                    } else {
+                        0
+                    }
+                );
+            } else {
+                assert_eq!(value, expected);
+            }
         }
     }
 }
@@ -1730,12 +1794,26 @@ fn kotlin_double_extrema_handle_empty_nan_and_signed_zero() {
 #[test]
 fn sdk_failure_handler_can_check_guest_exception_types() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    let argument = vm.ensure_class_by_desc("Ljava/lang/IllegalArgumentException;").unwrap();
+    let argument = vm
+        .ensure_class_by_desc("Ljava/lang/IllegalArgumentException;")
+        .unwrap();
     for (exception, parent) in [
-        ("Ljava/lang/NoSuchFieldException;", "Ljava/lang/ReflectiveOperationException;"),
-        ("Ljava/lang/NoSuchFieldError;", "Ljava/lang/IncompatibleClassChangeError;"),
-        ("Lkotlin/reflect/full/NoSuchPropertyException;", "Ljava/lang/Exception;"),
-        ("Ljavax/net/ssl/SSLHandshakeException;", "Ljavax/net/ssl/SSLException;"),
+        (
+            "Ljava/lang/NoSuchFieldException;",
+            "Ljava/lang/ReflectiveOperationException;",
+        ),
+        (
+            "Ljava/lang/NoSuchFieldError;",
+            "Ljava/lang/IncompatibleClassChangeError;",
+        ),
+        (
+            "Lkotlin/reflect/full/NoSuchPropertyException;",
+            "Ljava/lang/Exception;",
+        ),
+        (
+            "Ljavax/net/ssl/SSLHandshakeException;",
+            "Ljavax/net/ssl/SSLException;",
+        ),
     ] {
         let exception = vm.ensure_class_by_desc(exception).unwrap();
         let parent = vm.ensure_class_by_desc(parent).unwrap();

@@ -168,31 +168,50 @@ fn connection_output_is_isolated_and_sent_once_per_response() {
         HttpResp::ok("done")
     }));
     let output = |vm: &mut Vm, receiver| {
-        vm.invoke_virtual_args(receiver, "getOutputStream", "()Ljava/io/OutputStream;", vec![])
+        vm.invoke_virtual_args(
+            receiver,
+            "getOutputStream",
+            "()Ljava/io/OutputStream;",
+            vec![],
+        )
     };
     assert!(output(&mut vm, first).is_err());
     let put = vm.alloc_string("PUT");
-    vm.invoke_virtual_args(second, "setRequestMethod", "(Ljava/lang/String;)V", vec![put]).unwrap();
+    vm.invoke_virtual_args(
+        second,
+        "setRequestMethod",
+        "(Ljava/lang/String;)V",
+        vec![put],
+    )
+    .unwrap();
     for receiver in [first, second] {
-        vm.invoke_virtual_args(receiver, "setDoOutput", "(Z)V", vec![JValue::Int(1)]).unwrap();
+        vm.invoke_virtual_args(receiver, "setDoOutput", "(Z)V", vec![JValue::Int(1)])
+            .unwrap();
     }
     let a = output(&mut vm, first).unwrap();
     let b = output(&mut vm, second).unwrap();
     assert_ne!(a, b);
     assert_eq!(output(&mut vm, first).unwrap(), a);
     for (stream, value) in [(a, 65), (b, 255), (a, 0)] {
-        vm.invoke_virtual_args(stream, "write", "(I)V", vec![JValue::Int(value)]).unwrap();
+        vm.invoke_virtual_args(stream, "write", "(I)V", vec![JValue::Int(value)])
+            .unwrap();
     }
     assert!(requests.borrow().is_empty());
-    assert!(vm.invoke_virtual_args(first, "setDoOutput", "(Z)V", vec![JValue::Int(0)]).is_err());
+    assert!(vm
+        .invoke_virtual_args(first, "setDoOutput", "(Z)V", vec![JValue::Int(0)])
+        .is_err());
     for receiver in [second, first] {
         for _ in 0..2 {
-            let code = vm.invoke_virtual_args(receiver, "getResponseCode", "()I", vec![]).unwrap();
+            let code = vm
+                .invoke_virtual_args(receiver, "getResponseCode", "()I", vec![])
+                .unwrap();
             assert_eq!(code, JValue::Int(200));
         }
         assert!(output(&mut vm, receiver).is_err());
     }
-    assert!(vm.invoke_virtual_args(a, "write", "(I)V", vec![JValue::Int(42)]).is_err());
+    assert!(vm
+        .invoke_virtual_args(a, "write", "(I)V", vec![JValue::Int(42)])
+        .is_err());
     let captured = requests.borrow();
     assert_eq!(captured.len(), 2);
     assert_eq!(captured[0].method, "PUT");
@@ -213,10 +232,19 @@ fn failed_upload_is_not_implicitly_replayed() {
         response.code = 599;
         response
     }));
-    vm.invoke_virtual_args(receiver, "setDoOutput", "(Z)V", vec![JValue::Int(1)]).unwrap();
-    vm.invoke_virtual_args(receiver, "getOutputStream", "()Ljava/io/OutputStream;", vec![]).unwrap();
+    vm.invoke_virtual_args(receiver, "setDoOutput", "(Z)V", vec![JValue::Int(1)])
+        .unwrap();
+    vm.invoke_virtual_args(
+        receiver,
+        "getOutputStream",
+        "()Ljava/io/OutputStream;",
+        vec![],
+    )
+    .unwrap();
     for _ in 0..2 {
-        assert!(vm.invoke_virtual_args(receiver, "getResponseCode", "()I", vec![]).is_err());
+        assert!(vm
+            .invoke_virtual_args(receiver, "getResponseCode", "()I", vec![])
+            .is_err());
     }
     assert_eq!(calls.get(), 1);
 }
