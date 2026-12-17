@@ -4,53 +4,103 @@
   "type": "object",
   "required": ["schemaVersion", "pluginClass", "operation"],
   "properties": {
-    "adapter": {"const": "cloudstream"},
-    "schemaVersion": {"const": 1},
-    "pluginClass": {"type": "string", "pattern": "^L[^.;]+;$"},
-    "operation": {"enum": ["discover", "describe", "sources", "home", "search", "details", "seasonDetails", "streams", "preferences"]},
-    "provider": {"type": "integer", "minimum": 0},
-    "query": {"type": ["string", "null"]},
-    "page": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
-    "preferredSeason": {"type": ["integer", "null"]},
-    "firstLink": {"type": "boolean"},
-    "reportLinks": {"type": "boolean"},
-    "reportHome": {"type": "boolean"},
-    "reportDetails": {"type": "boolean"},
-    "parallelSources": {"type": "boolean"},
-    "guestMedia": {"enum": ["plan", "serve", null]},
+    "adapter": { "const": "cloudstream" },
+    "schemaVersion": { "const": 1 },
+    "pluginClass": { "type": "string", "pattern": "^L[^.;]+;$" },
+    "operation": {
+      "enum": [
+        "discover",
+        "describe",
+        "sources",
+        "home",
+        "search",
+        "details",
+        "seasonDetails",
+        "streams",
+        "preferences"
+      ]
+    },
+    "provider": { "type": "integer", "minimum": 0 },
+    "query": { "type": ["string", "null"] },
+    "page": {
+      "type": "integer",
+      "minimum": -2147483648,
+      "maximum": 2147483647
+    },
+    "preferredSeason": { "type": ["integer", "null"] },
+    "firstLink": { "type": "boolean" },
+    "reportLinks": { "type": "boolean" },
+    "reportHome": { "type": "boolean" },
+    "reportDetails": { "type": "boolean" },
+    "parallelSources": { "type": "boolean" },
+    "guestMedia": { "enum": ["plan", "serve", null] },
     "guestPlan": {
       "type": "object",
       "required": ["token", "count"],
       "properties": {
-        "token": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
-        "count": {"type": "integer", "minimum": 1, "maximum": 4096}
+        "token": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+        "count": { "type": "integer", "minimum": 1, "maximum": 4096 }
       }
     },
-    "preferences": {"$ref": "#/$defs/files"},
-    "discoveryManifest": {"type": "object", "required": ["name", "version", "pluginClassName", "requiresResources"]},
-    "expectedFingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-    "useBundledSDK": {"type": "boolean"},
-    "executionTimeoutMillis": {"type": "integer", "minimum": 1000, "maximum": 180000},
-    "diagnostics": {"type": "boolean"},
-    "sourceOverrides": {"type": "array", "items": {"$ref": "#/$defs/source"}}
+    "preferences": { "$ref": "#/$defs/files" },
+    "discoveryManifest": {
+      "type": "object",
+      "required": ["name", "version", "pluginClassName", "requiresResources"]
+    },
+    "expectedFingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "useBundledSDK": { "type": "boolean" },
+    "executionTimeoutMillis": {
+      "type": "integer",
+      "minimum": 1000,
+      "maximum": 180000
+    },
+    "diagnostics": { "type": "boolean" },
+    "sourceOverrides": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/source" }
+    }
   },
   "allOf": [
     {
-      "if": {"required": ["guestMedia"], "properties": {"guestMedia": {"const": "serve"}}},
-      "then": {"required": ["guestPlan"], "properties": {"operation": {"const": "streams"}}}
+      "if": {
+        "required": ["guestMedia"],
+        "properties": { "guestMedia": { "const": "serve" } }
+      },
+      "then": {
+        "required": ["guestPlan"],
+        "properties": { "operation": { "const": "streams" } }
+      }
     },
     {
-      "if": {"required": ["discoveryManifest"]},
-      "then": {"required": ["expectedFingerprint"], "properties": {"operation": {"const": "discover"}}}
-    },
-    {"if": {"properties": {"operation": {"enum": ["home", "search"]}}}, "then": {"required": ["page"]}},
-    {
-      "if": {"properties": {"operation": {"enum": ["search", "details", "seasonDetails", "streams"]}}},
-      "then": {"required": ["query"], "properties": {"query": {"type": "string"}}}
+      "if": { "required": ["discoveryManifest"] },
+      "then": {
+        "required": ["expectedFingerprint"],
+        "properties": { "operation": { "const": "discover" } }
+      }
     },
     {
-      "if": {"properties": {"operation": {"const": "seasonDetails"}}},
-      "then": {"required": ["page"], "properties": {"page": {"minimum": -2, "maximum": 2147483647}}}
+      "if": { "properties": { "operation": { "enum": ["home", "search"] } } },
+      "then": { "required": ["page"] }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "enum": ["search", "details", "seasonDetails", "streams"]
+          }
+        }
+      },
+      "then": {
+        "required": ["query"],
+        "properties": { "query": { "type": "string" } }
+      }
+    },
+    {
+      "if": { "properties": { "operation": { "const": "seasonDetails" } } },
+      "then": {
+        "required": ["page"],
+        "properties": { "page": { "minimum": -2, "maximum": 2147483647 } }
+      }
     }
   ],
   "$defs": {
@@ -58,29 +108,32 @@
       "type": "object",
       "required": ["key", "name", "isEnabled"],
       "properties": {
-        "key": {"type": "string"},
-        "name": {"type": "string"},
-        "isEnabled": {"type": "boolean"},
-        "primaryURL": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-        "backupURLs": {"type": "array", "items": {"type": "string"}},
-        "supportsBackupURLs": {"type": "boolean"},
-        "isRegisteredProvider": {"type": "boolean"}
+        "key": { "type": "string" },
+        "name": { "type": "string" },
+        "isEnabled": { "type": "boolean" },
+        "primaryURL": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "backupURLs": { "type": "array", "items": { "type": "string" } },
+        "supportsBackupURLs": { "type": "boolean" },
+        "isRegisteredProvider": { "type": "boolean" }
       }
     },
     "settingValue": {
       "type": "object",
       "required": ["kind"],
       "properties": {
-        "kind": {"enum": ["boolean", "string", "integer", "long", "float"]},
-        "text": {"type": "string"},
-        "integer": {"type": "integer"},
-        "decimal": {"type": "number"},
-        "boolean": {"type": "boolean"}
+        "kind": { "enum": ["boolean", "string", "integer", "long", "float"] },
+        "text": { "type": "string" },
+        "integer": { "type": "integer" },
+        "decimal": { "type": "number" },
+        "boolean": { "type": "boolean" }
       }
     },
     "files": {
       "type": "object",
-      "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/settingValue"}}
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": { "$ref": "#/$defs/settingValue" }
+      }
     }
   }
 }

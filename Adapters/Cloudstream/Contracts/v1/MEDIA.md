@@ -10,15 +10,15 @@ at `#/$defs/streams`. A preview contains new links only. The final result is
 authoritative, including subtitles. If one callback is malformed, reject that
 candidate independently. Distinguish an all-invalid batch from zero results.
 
-| Field | Consumer rule |
-|---|---|
-| url, type | Preserve signed URL bytes. DASH or .mpd selects DASH; M3U8 or .m3u8 selects HLS. Otherwise probe supported direct media; never assume a decoder exists. Reject unsupported delivery types such as TORRENT/MAGNET rather than treating them as progressive. |
-| name, source, quality | Display metadata, not media identity. Missing quality means unknown. |
-| headers | Resource-scoped media headers, including Referer. Preserve signed values. Validate destinations on redirects and segment loads. Do not copy cookies or credentials to unrelated origins. |
-| extractorData | Opaque context bound to the extractor and delivery; do not infer a URL. |
-| audioTracks | External audio resources with independent headers. Preserve each alternative. Only offer combinations the host can synchronize. |
-| subtitles | lang is a display label; langTag is optional. Match resolvedSource against lowercased source; absent owner means shared on the complete result. Honor each track's headers. |
-| guestPlaylists, guestMedia | In-memory manifests and an optional token/count plan. Implement the [guest media exchange](../../../../Contracts/v1/README.md) before advertising support. Do not navigate to guest-local routes. |
+| Field                      | Consumer rule                                                                                                                                                                                                                                              |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| url, type                  | Preserve signed URL bytes. DASH or .mpd selects DASH; M3U8 or .m3u8 selects HLS. Otherwise probe supported direct media; never assume a decoder exists. Reject unsupported delivery types such as TORRENT/MAGNET rather than treating them as progressive. |
+| name, source, quality      | Display metadata, not media identity. Missing quality means unknown.                                                                                                                                                                                       |
+| headers                    | Resource-scoped media headers, including Referer. Preserve signed values. Validate destinations on redirects and segment loads. Do not copy cookies or credentials to unrelated origins.                                                                   |
+| extractorData              | Opaque context bound to the extractor and delivery; do not infer a URL.                                                                                                                                                                                    |
+| audioTracks                | External audio resources with independent headers. Preserve each alternative. Only offer combinations the host can synchronize.                                                                                                                            |
+| subtitles                  | lang is a display label; langTag is optional. Match resolvedSource against lowercased source; absent owner means shared on the complete result. Honor each track's headers.                                                                                |
+| guestPlaylists, guestMedia | In-memory manifests and an optional token/count plan. Implement the [guest media exchange](../../../../Contracts/v1/README.md) before advertising support. Do not navigate to guest-local routes.                                                          |
 
 Do not deduplicate on URL alone. Distinguish format, headers, extractor,
 external audio and protection identity. Keep the original callback order for
@@ -30,12 +30,12 @@ The protection fields are **flat on each link**, not under a nested drm object.
 Treat any non-null protection field as a protected candidate. Normalize a
 UUID string or urn:uuid: prefix for comparison. Common identifiers:
 
-| System | UUID | Named aliases |
-|---|---|---|
-| ClearKey | e2719d58-a985-b3c9-781a-b030af78d30e | org.w3.clearkey |
-| Widevine | edef8ba9-79d6-4ace-a3c8-27dcd51d21ed | com.widevine.alpha, com.widevine |
-| PlayReady | 9a04f079-9840-4286-ab92-e65be0885f95 | com.microsoft.playready |
-| FairPlay | 94ce86fb-07ff-4f43-adb8-93d2fa968ca2 | com.apple.streamingkeydelivery, com.apple.fps |
+| System    | UUID                                 | Named aliases                                 |
+| --------- | ------------------------------------ | --------------------------------------------- |
+| ClearKey  | e2719d58-a985-b3c9-781a-b030af78d30e | org.w3.clearkey                               |
+| Widevine  | edef8ba9-79d6-4ace-a3c8-27dcd51d21ed | com.widevine.alpha, com.widevine              |
+| PlayReady | 9a04f079-9840-4286-ab92-e65be0885f95 | com.microsoft.playready                       |
+| FairPlay  | 94ce86fb-07ff-4f43-adb8-93d2fa968ca2 | com.apple.streamingkeydelivery, com.apple.fps |
 
 Keep uuid, kid, key, kty, licenseUrl and keyRequestParameters ephemeral.
 Never merge license parameters into media headers or log raw descriptors.

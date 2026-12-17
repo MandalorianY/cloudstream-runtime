@@ -1,28 +1,28 @@
-pub mod canonical;
-mod presentations;
-mod delivery;
 mod annotations;
 mod bitset;
+pub mod canonical;
 mod continuations;
-mod discovery_metadata;
-mod provider_discovery;
-mod edit_distance;
-mod web_resolver;
-mod newpipe;
-mod jsoncodec;
-mod home_pages;
-mod kotlin_types;
+mod custom_settings;
+mod delivery;
 pub mod dependency_preflight;
+mod detail_callbacks;
+mod discovery_metadata;
+mod edit_distance;
+mod guest_playlists;
+mod home_pages;
+mod jsoncodec;
+mod kotlin_types;
+mod newpipe;
 pub mod operations;
 pub mod package;
 mod parallel_sources;
 mod plugin_settings;
-mod custom_settings;
+mod presentations;
+mod provider_discovery;
 mod services;
 pub mod source_settings;
-mod guest_playlists;
 mod stream_callbacks;
-mod detail_callbacks;
+mod web_resolver;
 
 mod assets;
 mod ktor_urls;
@@ -101,22 +101,33 @@ fn initialization_error(vm: &mut Vm, error: JvmError, diagnostics: bool) -> Stri
         if let JvmError::Uncaught(id) = error {
             let _ = diagnostic_error(vm, &[JValue::Obj(id)]);
         }
-        let trace = format!("Initialization failed; recent methods: {:?}", vm.recent_methods());
+        let trace = format!(
+            "Initialization failed; recent methods: {:?}",
+            vm.recent_methods()
+        );
         let value = vm.alloc_string(&trace);
         let _ = diagnostic_log(vm, &[JValue::Null, value]);
     }
     if let JvmError::Uncaught(id) = error {
         if let Some(object) = vm.arena.get(id) {
-            if let Some(dexvm::vm::object::Native::Throwable { message: Some(message), .. }) = &object.native {
+            if let Some(dexvm::vm::object::Native::Throwable {
+                message: Some(message),
+                ..
+            }) = &object.native
+            {
                 let class = vm.str_of(vm.classes[object.class as usize].descriptor);
                 match class {
-                    "Ljava/lang/NoClassDefFoundError;" if message.starts_with('L') && message.ends_with(';') => {
+                    "Ljava/lang/NoClassDefFoundError;"
+                        if message.starts_with('L') && message.ends_with(';') =>
+                    {
                         return JvmError::MissingClass(message.clone()).to_string();
                     }
                     "Ljava/lang/NoSuchMethodError;" if message.starts_with("no ") => {
                         return JvmError::MissingMethod(message.clone()).to_string();
                     }
-                    "Ljava/lang/OutOfMemoryError;" if message == "guest JavaScript heap reservation denied" => {
+                    "Ljava/lang/OutOfMemoryError;"
+                        if message == "guest JavaScript heap reservation denied" =>
+                    {
                         return message.clone();
                     }
                     _ => {}
@@ -127,7 +138,9 @@ fn initialization_error(vm: &mut Vm, error: JvmError, diagnostics: bool) -> Stri
     error.to_string()
 }
 fn browser_activity(vm: &mut Vm, _: &[JValue]) -> Result<JValue, NatErr> {
-    custom_settings::installed_activity(vm).map(Ok).unwrap_or_else(|| dexvm::vm::browser::activity(vm))
+    custom_settings::installed_activity(vm)
+        .map(Ok)
+        .unwrap_or_else(|| dexvm::vm::browser::activity(vm))
 }
 static NATIVES: &[NativeEntry] = &[
     NativeEntry {
@@ -277,10 +290,18 @@ impl Runtime {
             .collect();
         if self.diagnostics_enabled {
             if let Some(failures) = self.context.vm().child_failures.as_mut() {
-                output.extend(failures.drain(..).map(|error| format!("Guest child failed: {error}")));
+                output.extend(
+                    failures
+                        .drain(..)
+                        .map(|error| format!("Guest child failed: {error}")),
+                );
             }
             if let Some(failures) = self.context.vm().caught_failures.as_mut() {
-                output.extend(failures.drain(..).map(|error| format!("Guest compatibility failure: {error}")));
+                output.extend(
+                    failures
+                        .drain(..)
+                        .map(|error| format!("Guest compatibility failure: {error}")),
+                );
             }
             if let Some(events) = self.context.vm().http_diagnostics.as_mut() {
                 output.append(events);
@@ -332,8 +353,13 @@ impl Runtime {
             let string = vm.alloc_string(&text);
             let _ = diagnostic_log(vm, &[JValue::Null, string]);
         }
-        if matches!(error, JvmError::Uncaught(_)) && self.context.vm().execution.denied_http_bodies > 0 {
-            return format!("{}; {error}", dexvm::vm::native::http::RESPONSE_MEMORY_PRESSURE);
+        if matches!(error, JvmError::Uncaught(_))
+            && self.context.vm().execution.denied_http_bodies > 0
+        {
+            return format!(
+                "{}; {error}",
+                dexvm::vm::native::http::RESPONSE_MEMORY_PRESSURE
+            );
         }
         error.to_string()
     }
@@ -372,7 +398,9 @@ impl Runtime {
             model: "Cloudstream Runtime",
             fingerprint: "cloudstream/runtime/headless:7.0/SDK-24/bridge:userdebug/test-keys",
         };
-        context.install_native_rhino().map_err(|error| error.to_string())?;
+        context
+            .install_native_rhino()
+            .map_err(|error| error.to_string())?;
         context
             .register_natives(&[
                 NATIVES,
@@ -460,7 +488,9 @@ impl Runtime {
             .map_err(|error| initialization_error(context.vm(), error, diagnostics))?;
         let plugin = context.last_instance().ok_or("missing plugin instance")?;
         self.plugin = Some(plugin);
-        let facade = custom_settings::installed_activity(context.vm()).map(Ok).unwrap_or_else(|| dexvm::vm::browser::activity(context.vm()))
+        let facade = custom_settings::installed_activity(context.vm())
+            .map(Ok)
+            .unwrap_or_else(|| dexvm::vm::browser::activity(context.vm()))
             .map_err(|error| format!("browser context: {error:?}"))?;
         let android = if let JValue::Obj(id) = facade {
             id
@@ -551,7 +581,11 @@ impl Runtime {
         // Nested interpreters can spend many DEX instructions on ordinary work.
         // The VM checks the host deadline, cancellation, and memory throughout execution.
         let vm = self.context.vm();
-        vm.budget = if vm.execution.deadline.is_some() { i64::MAX } else { 120_000_000 };
+        vm.budget = if vm.execution.deadline.is_some() {
+            i64::MAX
+        } else {
+            120_000_000
+        };
         vm.execution.denied_http_bodies = 0;
         self.collect_idle();
     }
@@ -584,9 +618,14 @@ impl Runtime {
         self.details_with_transport(index, url, None, false, None, None, || {})
     }
     fn details_with_transport(
-        &mut self, index: usize, url: &str,
-        transport: Option<dexvm::vm::scheduler::Transport>, report_details: bool, preferred_season: Option<i32>,
-        scoped_season: Option<i32>, cancel: impl Fn(),
+        &mut self,
+        index: usize,
+        url: &str,
+        transport: Option<dexvm::vm::scheduler::Transport>,
+        report_details: bool,
+        preferred_season: Option<i32>,
+        scoped_season: Option<i32>,
+        cancel: impl Fn(),
     ) -> Result<Value, String> {
         let object = *self.providers.get(index).ok_or("provider unavailable")?;
         self.begin_provider_operation();
@@ -601,11 +640,19 @@ impl Runtime {
             if !self.supports_scoped_details(object) {
                 return Ok(Value::Null);
             }
-            (detail_callbacks::SCOPED_METHOD, detail_callbacks::SCOPED_SIGNATURE, vec![url, JValue::Int(season), JValue::Null])
+            (
+                detail_callbacks::SCOPED_METHOD,
+                detail_callbacks::SCOPED_SIGNATURE,
+                vec![url, JValue::Int(season), JValue::Null],
+            )
         } else if let Some((signature, args)) = preview {
             (detail_callbacks::METHOD, signature, args)
         } else {
-            ("load", "(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;", vec![url, JValue::Null])
+            (
+                "load",
+                "(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                vec![url, JValue::Null],
+            )
         };
         let execution = if let Some(transport) = transport {
             dexvm::vm::scheduler::run(self.context.vm(), transport, cancel, move |vm| {
@@ -620,13 +667,21 @@ impl Runtime {
         Ok(response)
     }
     fn supports_scoped_details(&mut self, object: u32) -> bool {
-        detail_callbacks::supports(self.context.vm(), object, detail_callbacks::SCOPED_METHOD, detail_callbacks::SCOPED_SIGNATURE)
+        detail_callbacks::supports(
+            self.context.vm(),
+            object,
+            detail_callbacks::SCOPED_METHOD,
+            detail_callbacks::SCOPED_SIGNATURE,
+        )
     }
     fn initialize_extractors(&mut self) -> Result<(), String> {
         if self.extractors_registered {
             return Ok(());
         }
-        let roots = self.context.vm().ensure_class_by_desc("Lapp/cloudstream/ExtractorRoots;")
+        let roots = self
+            .context
+            .vm()
+            .ensure_class_by_desc("Lapp/cloudstream/ExtractorRoots;")
             .map_err(|e| e.to_string())?;
         let custom = self.context.vm().classes[roots as usize].statics.clone();
         if custom.is_empty() {
@@ -672,7 +727,8 @@ impl Runtime {
         self.context.vm().budget = 30_000_000;
         self.collect_idle();
         let (subtitles, links) =
-            stream_callbacks::collectors(self.context.vm(), Default::default()).map_err(|e| format!("{e:?}"))?;
+            stream_callbacks::collectors(self.context.vm(), Default::default())
+                .map_err(|e| format!("{e:?}"))?;
         let url = self.context.vm().alloc_string(url);
         let referer = self.context.vm().alloc_string(referer);
         self.context.vm().invoke_static("Lcom/lagradost/cloudstream3/utils/ExtractorApiKt;", "loadExtractor",
@@ -680,18 +736,30 @@ impl Runtime {
             vec![url, referer, subtitles, links, JValue::Null]).map_err(|e|e.to_string())?;
         stream_callbacks::output(self.context.vm()).map_err(|e| format!("{e:?}"))
     }
-    pub fn streams(&mut self, index: usize, data: &str, transport: dexvm::vm::scheduler::Transport) -> Result<Value, String> {
+    pub fn streams(
+        &mut self,
+        index: usize,
+        data: &str,
+        transport: dexvm::vm::scheduler::Transport,
+    ) -> Result<Value, String> {
         self.streams_with_transport(index, data, Some(transport), Default::default(), || {})
     }
-    fn streams_with_transport(&mut self, index: usize, data: &str, transport: Option<dexvm::vm::scheduler::Transport>, link_options: stream_callbacks::LinkOptions, cancel: impl Fn()) -> Result<Value, String> {
+    fn streams_with_transport(
+        &mut self,
+        index: usize,
+        data: &str,
+        transport: Option<dexvm::vm::scheduler::Transport>,
+        link_options: stream_callbacks::LinkOptions,
+        cancel: impl Fn(),
+    ) -> Result<Value, String> {
         let object = *self.providers.get(index).ok_or("provider unavailable")?;
         self.initialize_extractors()?;
         // The scheduler protects objects that predate the lookup. Release
         // setup temporaries before its first guest job takes that snapshot.
         self.begin_provider_operation();
         let mode = link_options.guest_mode;
-        let (subtitles, links) =
-            stream_callbacks::collectors(self.context.vm(), link_options).map_err(|e| format!("{e:?}"))?;
+        let (subtitles, links) = stream_callbacks::collectors(self.context.vm(), link_options)
+            .map_err(|e| format!("{e:?}"))?;
         let data = self.context.vm().alloc_string(data);
         let args = vec![data, JValue::Int(0), subtitles, links, JValue::Null];
         let signature = "(Ljava/lang/String;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;";
@@ -699,14 +767,20 @@ impl Runtime {
             let vm = self.context.vm();
             vm.enable_guest_loopback();
             dexvm::vm::scheduler::run(vm, transport, cancel, move |vm| {
-                let result = vm.invoke_virtual_args(JValue::Obj(object), "loadLinks", signature, args);
-                if matches!(mode, guest_playlists::Mode::Serve { .. } | guest_playlists::Mode::Probe) && result.is_ok() {
+                let result =
+                    vm.invoke_virtual_args(JValue::Obj(object), "loadLinks", signature, args);
+                if matches!(
+                    mode,
+                    guest_playlists::Mode::Serve { .. } | guest_playlists::Mode::Probe
+                ) && result.is_ok()
+                {
                     stream_callbacks::serve_after_load(vm, mode);
                 }
                 result
             })
         } else {
-            self.context.invoke_on(object, "loadLinks", signature, &args)
+            self.context
+                .invoke_on(object, "loadLinks", signature, &args)
         };
         let error = execution.err().map(|error| self.execution_error(error));
         self.collect_idle();
@@ -831,12 +905,32 @@ fn reading_diagnostics_keeps_collecting_later_guest_failures() {
     let mut runtime = Runtime::prepare(package, &[sdk]).unwrap();
     runtime.enable_diagnostics().unwrap();
     let _ = runtime.diagnostics().unwrap();
-    runtime.context.vm().caught_failures.as_mut().unwrap().push("later failure".into());
-    runtime.context.vm().child_failures.as_mut().unwrap().push("later child failure".into());
+    runtime
+        .context
+        .vm()
+        .caught_failures
+        .as_mut()
+        .unwrap()
+        .push("later failure".into());
+    runtime
+        .context
+        .vm()
+        .child_failures
+        .as_mut()
+        .unwrap()
+        .push("later child failure".into());
     let diagnostics = runtime.diagnostics().unwrap();
-    assert!(diagnostics.iter().any(|entry| entry == "Guest compatibility failure: later failure"));
-    assert!(diagnostics.iter().any(|entry| entry == "Guest child failed: later child failure"));
-    assert!(!runtime.diagnostics().unwrap().iter().any(|entry| entry.contains("later")));
+    assert!(diagnostics
+        .iter()
+        .any(|entry| entry == "Guest compatibility failure: later failure"));
+    assert!(diagnostics
+        .iter()
+        .any(|entry| entry == "Guest child failed: later child failure"));
+    assert!(!runtime
+        .diagnostics()
+        .unwrap()
+        .iter()
+        .any(|entry| entry.contains("later")));
 }
 
 #[cfg(test)]
