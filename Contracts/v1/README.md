@@ -38,14 +38,14 @@ by Rust and C contract discovery. It describes **supported vocabulary**, not
 permissions. A host grants services for each invocation, not globally. A
 callback must reject unsupported commands, not silently report success.
 
-| Group | Host responsibilities |
-|---|---|
-| Transport | HTTP, redirects, cookies and WebSockets. The optional Rust `websocket` broker accepts `capability: "websocket"` without a browser. |
-| Browser | Use a real renderer only when the extension requests one. Own pages, scripts, dialogs, resource interception and cleanup. |
+| Group       | Host responsibilities                                                                                                                                                                                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Transport   | HTTP, redirects, cookies and WebSockets. The optional Rust `websocket` broker accepts `capability: "websocket"` without a browser.                                                                                                                                                                                  |
+| Browser     | Use a real renderer only when the extension requests one. Own pages, scripts, dialogs, resource interception and cleanup.                                                                                                                                                                                           |
 | Environment | Set `device.television` and `device.touchscreen` independently. The Rust `environment` broker handles display and connectivity without a renderer. `timezone_offset` maps an epoch in milliseconds to a signed UTC offset in milliseconds; the default is UTC everywhere. Apple explicitly selects the system zone. |
-| Storage | Immutable packages, per-user private files and preference snapshots. Use `er_runtime_fingerprint` to compute an owned lowercase digest, not as proof of trust. |
-| Resources | Cancellation, memory checks, request limits and scheduling at the host. The helper footprint limit is not a general default. |
-| Events | `events` delivers one-way updates. `guest_media` handles separate request/reply exchanges for guest-backed playback without a WebView. |
+| Storage     | Immutable packages, per-user private files and preference snapshots. Use `er_runtime_fingerprint` to compute an owned lowercase digest, not as proof of trust.                                                                                                                                                      |
+| Resources   | Cancellation, memory checks, request limits and scheduling at the host. The helper footprint limit is not a general default.                                                                                                                                                                                        |
+| Events      | `events` delivers one-way updates. `guest_media` handles separate request/reply exchanges for guest-backed playback without a WebView.                                                                                                                                                                              |
 
 Rust callers supply optional `HostCapabilities` fields with `..Default::default()`.
 Native hosts can use `er_runtime_admits_request` with pre-admission counts
@@ -71,6 +71,7 @@ Example v1 exchange, with a host-generated session scoped to this invocation:
 ```json
 {"capability":"browser","version":1,"timeoutMillis":5000,"command":{"op":"create","initiallyVisible":false}}
 ```
+
 ```json
 {"session":"page-1","userAgent":"ExampleHost","networkOnly":true}
 ```
@@ -109,18 +110,18 @@ All grants below are optional for the offline example. Implement the ones
 required by the extensions you advertise. Unsupported capabilities must fail
 explicitly. Never silently substitute a successful response.
 
-| Service | Rust interface | ABI 2 binding | Consumer responsibility |
-|---|---|---|---|
-| Package and SDK | `Invocation` | `ERRuntimePackage` and `ERRuntimeBuffer` libraries | Transfer immutable package bytes and borrow ordered libraries. |
-| HTTP | `http: HTTPTransport` | `ERSubmitV1` with `ERHTTPRequestV1` | Enforce allowed destinations, redirects, cookies, timeouts and byte limits. Preserve repeated headers and raw bodies. |
-| Browser or other commands | `browser: BrowserTransport` | `ERSubmitV1` with `capability`, `version`, `command`, `timeoutMillis` | Dispatch supported commands to a scoped broker. Reject unknown capabilities and versions. Browser automation is not required for all extensions. |
-| Partial results | `events: EventSink` | `ERSubmitV1` with `runtimeEvent` | Forward only to the requesting operation. The final result is authoritative. |
-| Cancellation | `cancelled`, `cancel_http` | Poll callback; empty one-way command | Stop only this invocation's work, including pending HTTP. Don't free state early. |
-| Resource budgets | `memory_pressure`, `exact_memory_pressure` | `memoryPressure`, `exactMemoryPressure` | Nonzero rejects an upcoming allocation. Apply limits appropriate to this host, not another platform's helper. |
-| Private files | `private_files` | `privateFiles` | Trusted absolute package-private path, never a guest-selected path. Omit to deny. |
-| Preferences | Adapter request/reply | Same JSON | Scope by package and user. Merge changed keys against the submitted snapshot so concurrent replies do not erase unrelated edits. |
-| Display and playback | Outside the VM | No renderer ABI | Translate catalog, settings, media, subtitles and errors. A headless host needs no player. |
-| Isolation | Outside the VM | Optional host IPC | Choose in-process or a separate worker; own startup, shutdown, job admission and crash recovery. |
+| Service                   | Rust interface                             | ABI 2 binding                                                         | Consumer responsibility                                                                                                                          |
+| ------------------------- | ------------------------------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Package and SDK           | `Invocation`                               | `ERRuntimePackage` and `ERRuntimeBuffer` libraries                    | Transfer immutable package bytes and borrow ordered libraries.                                                                                   |
+| HTTP                      | `http: HTTPTransport`                      | `ERSubmitV1` with `ERHTTPRequestV1`                                   | Enforce allowed destinations, redirects, cookies, timeouts and byte limits. Preserve repeated headers and raw bodies.                            |
+| Browser or other commands | `browser: BrowserTransport`                | `ERSubmitV1` with `capability`, `version`, `command`, `timeoutMillis` | Dispatch supported commands to a scoped broker. Reject unknown capabilities and versions. Browser automation is not required for all extensions. |
+| Partial results           | `events: EventSink`                        | `ERSubmitV1` with `runtimeEvent`                                      | Forward only to the requesting operation. The final result is authoritative.                                                                     |
+| Cancellation              | `cancelled`, `cancel_http`                 | Poll callback; empty one-way command                                  | Stop only this invocation's work, including pending HTTP. Don't free state early.                                                                |
+| Resource budgets          | `memory_pressure`, `exact_memory_pressure` | `memoryPressure`, `exactMemoryPressure`                               | Nonzero rejects an upcoming allocation. Apply limits appropriate to this host, not another platform's helper.                                    |
+| Private files             | `private_files`                            | `privateFiles`                                                        | Trusted absolute package-private path, never a guest-selected path. Omit to deny.                                                                |
+| Preferences               | Adapter request/reply                      | Same JSON                                                             | Scope by package and user. Merge changed keys against the submitted snapshot so concurrent replies do not erase unrelated edits.                 |
+| Display and playback      | Outside the VM                             | No renderer ABI                                                       | Translate catalog, settings, media, subtitles and errors. A headless host needs no player.                                                       |
+| Isolation                 | Outside the VM                             | Optional host IPC                                                     | Choose in-process or a separate worker; own startup, shutdown, job admission and crash recovery.                                                 |
 
 ### Policy and contract generation
 
@@ -218,13 +219,13 @@ These describe availability, not authority to invoke a service.
 
 These are implementation requirements, **not shipped ports**.
 
-| Consumer | Binding and scheduling | Services to provide for a full client |
-|---|---|---|
-| Cloudstream iOS / tvOS (first consumer) | Existing Swift exports and C library; in-process by default | App HTTP, scoped storage, cancellation, UI and player; optional signed isolation on iOS. [Apple build guide](../../Hosts/Apple/README.md) |
-| Android | Cross-build the native library, wrap it in JNI or another native binding, manage callback thread attachment and reference lifetime | App network policy, cancellation, private storage, optional browser broker, settings renderer and player. Guest Android compatibility is not an Android host. |
-| Desktop / server | Link Rust or C in a worker or process pool | Per-user storage and network policy, job cancellation and limits. No renderer for a service. Verify native dependencies on each target. |
-| Browser frontend | Use a separately hosted runtime behind an authenticated, bounded application API | Server owns execution, package policy and network access. The browser handles rendering, playback and cancellation. Do not expose a raw arbitrary-request proxy. |
-| Browser-local execution | **Not supported yet.** Requires a separate feasibility port for native dependencies, threads, non-suspendable VM frames, filesystem and scheduling | Design worker messaging, asynchronous transport, browser-origin restrictions and storage. No WebAssembly artifact is provided. |
+| Consumer                                | Binding and scheduling                                                                                                                             | Services to provide for a full client                                                                                                                            |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cloudstream iOS / tvOS (first consumer) | Existing Swift exports and C library; in-process by default                                                                                        | App HTTP, scoped storage, cancellation, UI and player; optional signed isolation on iOS. [Apple build guide](../../Hosts/Apple/README.md)                        |
+| Android                                 | Cross-build the native library, wrap it in JNI or another native binding, manage callback thread attachment and reference lifetime                 | App network policy, cancellation, private storage, optional browser broker, settings renderer and player. Guest Android compatibility is not an Android host.    |
+| Desktop / server                        | Link Rust or C in a worker or process pool                                                                                                         | Per-user storage and network policy, job cancellation and limits. No renderer for a service. Verify native dependencies on each target.                          |
+| Browser frontend                        | Use a separately hosted runtime behind an authenticated, bounded application API                                                                   | Server owns execution, package policy and network access. The browser handles rendering, playback and cancellation. Do not expose a raw arbitrary-request proxy. |
+| Browser-local execution                 | **Not supported yet.** Requires a separate feasibility port for native dependencies, threads, non-suspendable VM frames, filesystem and scheduling | Design worker messaging, asynchronous transport, browser-origin restrictions and storage. No WebAssembly artifact is provided.                                   |
 
 ## Acceptance checklist for a binding
 
@@ -250,6 +251,7 @@ Choose one owner for each invocation:
   invocation including parked stacks. It excludes guest stacks, heaps and
   buffers. Each lane queues at most another lane's capacity. Saturation returns
   a resource error through the same terminal callback, potentially inline.
+  The worker verifies the owned package before dispatch, once the job can run.
   The Apple hosts use two lanes and a 32 MiB invocation stack budget. Use
   `er_executor_submit` and an invocation-local cancellation predicate. Destroying
   a pool closes admission but does not revoke accepted callbacks.

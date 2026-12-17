@@ -6,68 +6,95 @@
       "type": "object",
       "required": ["version", "capability", "timeoutMillis", "command"],
       "properties": {
-        "version": {"const": 1},
-        "capability": {"const": "browser"},
-        "timeoutMillis": {"type": "integer", "minimum": 0},
-        "command": {"$ref": "#/$defs/browser"}
+        "version": { "const": 1 },
+        "capability": { "const": "browser" },
+        "timeoutMillis": { "type": "integer", "minimum": 0 },
+        "command": { "$ref": "#/$defs/browser" }
       }
     },
     {
       "type": "object",
       "required": ["version", "capability", "timeoutMillis", "command"],
       "properties": {
-        "version": {"const": 1},
-        "capability": {"const": "websocket"},
-        "timeoutMillis": {"type": "integer", "minimum": 0},
-        "command": {"$ref": "#/$defs/websocket"}
+        "version": { "const": 1 },
+        "capability": { "const": "websocket" },
+        "timeoutMillis": { "type": "integer", "minimum": 0 },
+        "command": { "$ref": "#/$defs/websocket" }
       }
     }
   ],
   "$defs": {
-    "pairs": {"type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string"}}},
+    "pairs": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": { "type": "string" }
+      }
+    },
     "event": {
       "type": "object",
       "required": ["kind"],
       "properties": {
-        "kind": {"enum": ["started", "finished", "message", "request", "dialogAction", "cancel"]},
-        "url": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-        "method": {"type": "string"},
-        "nativeMedia": {"type": "boolean"},
-        "headers": {"$ref": "#/$defs/pairs"},
-        "requestID": {"type": "string"},
-        "args": {"type": "array", "items": {}},
-        "mainFrame": {"type": "boolean"},
-        "name": {"type": "string"}
+        "kind": {
+          "enum": [
+            "started",
+            "finished",
+            "message",
+            "request",
+            "dialogAction",
+            "cancel"
+          ]
+        },
+        "url": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "method": { "type": "string" },
+        "nativeMedia": { "type": "boolean" },
+        "headers": { "$ref": "#/$defs/pairs" },
+        "requestID": { "type": "string" },
+        "args": { "type": "array", "items": {} },
+        "mainFrame": { "type": "boolean" },
+        "name": { "type": "string" }
       }
     },
     "socketEvent": {
       "type": "object",
       "required": ["kind"],
       "properties": {
-        "kind": {"enum": ["open", "text", "binary", "closed", "pending", "failure", "connecting"]},
-        "id": {"type": "string"},
-        "text": {"type": "string"},
-        "bytes": {"type": "string"},
-        "code": {"type": "integer"}
+        "kind": {
+          "enum": [
+            "open",
+            "text",
+            "binary",
+            "closed",
+            "pending",
+            "failure",
+            "connecting"
+          ]
+        },
+        "id": { "type": "string" },
+        "text": { "type": "string" },
+        "bytes": { "type": "string" },
+        "code": { "type": "integer" }
       }
     },
     "reply": {
       "type": "object",
       "properties": {
-        "available": {"type": "boolean"},
-        "session": {"type": "string"},
-        "userAgent": {"type": "string"},
-        "networkOnly": {"type": "boolean"},
-        "events": {"type": "array", "items": {"$ref": "#/$defs/event"}},
-        "error": {"type": "string"},
+        "available": { "type": "boolean" },
+        "session": { "type": "string" },
+        "userAgent": { "type": "string" },
+        "networkOnly": { "type": "boolean" },
+        "events": { "type": "array", "items": { "$ref": "#/$defs/event" } },
+        "error": { "type": "string" },
         "value": {},
         "id": {},
         "cookies": {},
-        "widthPixels": {"type": "number"},
-        "heightPixels": {"type": "number"},
-        "density": {"type": "number"},
-        "accepted": {"type": "boolean"},
-        "removed": {"type": "boolean"}
+        "widthPixels": { "type": "number" },
+        "heightPixels": { "type": "number" },
+        "density": { "type": "number" },
+        "accepted": { "type": "boolean" },
+        "removed": { "type": "boolean" }
       },
       "description": "Response fields depend on the command. WebSocket events use socketEvent; an error string indicates rejection."
     },
@@ -75,85 +102,225 @@
       "type": "object",
       "required": ["op"],
       "properties": {
-        "session": {"type": "string"},
-        "method": {"enum": ["GET", "POST"]},
-        "headers": {"$ref": "#/$defs/pairs"},
-        "waitMillis": {"type": "integer", "minimum": 0},
-        "enabled": {"type": "boolean"},
-        "script": {"type": "string"},
-        "html": {"type": "string"},
-        "body": {"type": "string"},
-        "visible": {"type": "boolean"},
-        "text": {"type": "string"},
-        "bytes": {"type": "string"},
-        "name": {"type": "string"}
+        "session": { "type": "string" },
+        "method": { "enum": ["GET", "POST"] },
+        "headers": { "$ref": "#/$defs/pairs" },
+        "waitMillis": { "type": "integer", "minimum": 0 },
+        "enabled": { "type": "boolean" },
+        "script": { "type": "string" },
+        "html": { "type": "string" },
+        "body": { "type": "string" },
+        "visible": { "type": "boolean" },
+        "text": { "type": "string" },
+        "bytes": { "type": "string" },
+        "name": { "type": "string" }
       },
       "oneOf": [
-        {"type": "object", "required": ["op"], "properties": {"op": {"const": "available"}}},
-        {"type": "object", "required": ["op"], "properties": {"op": {"const": "defaultUserAgent"}}},
-        {"type": "object", "required": ["op"], "properties": {"op": {"const": "create"}}},
-        {"type": "object", "required": ["op", "session"], "properties": {"op": {"const": "destroy"}}},
-        {"type": "object", "required": ["op", "name", "session"], "properties": {"op": {"const": "settings"}}},
-        {"type": "object", "required": ["op", "session"], "properties": {"op": {"const": "currentURL"}}},
-        {"type": "object", "required": ["op", "session"], "properties": {"op": {"const": "canGoBack"}}},
-        {"type": "object", "required": ["op", "session"], "properties": {"op": {"const": "goBack"}}},
-        {"type": "object", "required": ["op", "session"], "properties": {"op": {"const": "clearHistory"}}},
-        {"type": "object", "required": ["op", "session"], "properties": {"op": {"const": "reload"}}},
-        {"type": "object", "required": ["op", "session"], "properties": {"op": {"const": "stop"}}},
-        {"type": "object", "required": ["op", "value", "session"], "properties": {"op": {"const": "userAgent"}}},
+        {
+          "type": "object",
+          "required": ["op"],
+          "properties": { "op": { "const": "available" } }
+        },
+        {
+          "type": "object",
+          "required": ["op"],
+          "properties": { "op": { "const": "defaultUserAgent" } }
+        },
+        {
+          "type": "object",
+          "required": ["op"],
+          "properties": { "op": { "const": "create" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session"],
+          "properties": { "op": { "const": "destroy" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "name", "session"],
+          "properties": { "op": { "const": "settings" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session"],
+          "properties": { "op": { "const": "currentURL" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session"],
+          "properties": { "op": { "const": "canGoBack" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session"],
+          "properties": { "op": { "const": "goBack" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session"],
+          "properties": { "op": { "const": "clearHistory" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session"],
+          "properties": { "op": { "const": "reload" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session"],
+          "properties": { "op": { "const": "stop" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "value", "session"],
+          "properties": { "op": { "const": "userAgent" } }
+        },
         {
           "type": "object",
           "required": ["op", "url", "method", "headers", "session"],
-          "properties": {"op": {"const": "load"}}
+          "properties": { "op": { "const": "load" } }
         },
-        {"type": "object", "required": ["op", "html", "session"], "properties": {"op": {"const": "html"}}},
-        {"type": "object", "required": ["op", "script", "session"], "properties": {"op": {"const": "evaluate"}}},
-        {"type": "object", "required": ["op", "enabled", "session"], "properties": {"op": {"const": "javascript"}}},
-        {"type": "object", "required": ["op", "enabled", "session"], "properties": {"op": {"const": "interception"}}},
+        {
+          "type": "object",
+          "required": ["op", "html", "session"],
+          "properties": { "op": { "const": "html" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "script", "session"],
+          "properties": { "op": { "const": "evaluate" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "enabled", "session"],
+          "properties": { "op": { "const": "javascript" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "enabled", "session"],
+          "properties": { "op": { "const": "interception" } }
+        },
         {
           "type": "object",
           "required": ["op", "id", "response", "session"],
-          "properties": {"op": {"const": "resourceResponse"}}
+          "properties": { "op": { "const": "resourceResponse" } }
         },
-        {"type": "object", "required": ["op", "script", "origins", "session"], "properties": {"op": {"const": "script"}}},
-        {"type": "object", "required": ["op", "id", "session"], "properties": {"op": {"const": "removeScript"}}},
-        {"type": "object", "required": ["op", "name", "methods", "session"], "properties": {"op": {"const": "interface"}}},
-        {"type": "object", "required": ["op", "name", "session"], "properties": {"op": {"const": "removeInterface"}}},
-        {"type": "object", "required": ["op", "session"], "properties": {"op": {"const": "poll"}}},
-        {"type": "object", "required": ["op", "visible", "session"], "properties": {"op": {"const": "dialog"}}},
-        {"type": "object", "required": ["op", "session"], "properties": {"op": {"const": "dialogTitle"}}},
-        {"type": "object", "required": ["op", "url"], "properties": {"op": {"const": "cookies"}}},
-        {"type": "object", "required": ["op", "url", "value"], "properties": {"op": {"const": "setCookie"}}},
-        {"type": "object", "required": ["op"], "properties": {"op": {"const": "removeCookies"}}},
-        {"type": "object", "required": ["op"], "properties": {"op": {"const": "syncCookies"}}},
-        {"type": "object", "required": ["op"], "properties": {"op": {"const": "displayMetrics"}}},
-        {"type": "object", "required": ["op"], "properties": {"op": {"const": "networkPaths"}}}
+        {
+          "type": "object",
+          "required": ["op", "script", "origins", "session"],
+          "properties": { "op": { "const": "script" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "id", "session"],
+          "properties": { "op": { "const": "removeScript" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "name", "methods", "session"],
+          "properties": { "op": { "const": "interface" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "name", "session"],
+          "properties": { "op": { "const": "removeInterface" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session"],
+          "properties": { "op": { "const": "poll" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "visible", "session"],
+          "properties": { "op": { "const": "dialog" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session"],
+          "properties": { "op": { "const": "dialogTitle" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "url"],
+          "properties": { "op": { "const": "cookies" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "url", "value"],
+          "properties": { "op": { "const": "setCookie" } }
+        },
+        {
+          "type": "object",
+          "required": ["op"],
+          "properties": { "op": { "const": "removeCookies" } }
+        },
+        {
+          "type": "object",
+          "required": ["op"],
+          "properties": { "op": { "const": "syncCookies" } }
+        },
+        {
+          "type": "object",
+          "required": ["op"],
+          "properties": { "op": { "const": "displayMetrics" } }
+        },
+        {
+          "type": "object",
+          "required": ["op"],
+          "properties": { "op": { "const": "networkPaths" } }
+        }
       ]
     },
     "websocket": {
       "type": "object",
       "required": ["op"],
       "properties": {
-        "session": {"type": "string"},
-        "method": {"enum": ["GET", "POST"]},
-        "headers": {"$ref": "#/$defs/pairs"},
-        "waitMillis": {"type": "integer", "minimum": 0},
-        "enabled": {"type": "boolean"},
-        "script": {"type": "string"},
-        "html": {"type": "string"},
-        "body": {"type": "string"},
-        "visible": {"type": "boolean"},
-        "text": {"type": "string"},
-        "bytes": {"type": "string"},
-        "name": {"type": "string"}
+        "session": { "type": "string" },
+        "method": { "enum": ["GET", "POST"] },
+        "headers": { "$ref": "#/$defs/pairs" },
+        "waitMillis": { "type": "integer", "minimum": 0 },
+        "enabled": { "type": "boolean" },
+        "script": { "type": "string" },
+        "html": { "type": "string" },
+        "body": { "type": "string" },
+        "visible": { "type": "boolean" },
+        "text": { "type": "string" },
+        "bytes": { "type": "string" },
+        "name": { "type": "string" }
       },
       "oneOf": [
-        {"type": "object", "required": ["op", "url", "headers"], "properties": {"op": {"const": "connect"}}},
-        {"type": "object", "required": ["op", "id"], "properties": {"op": {"const": "poll"}}},
-        {"type": "object", "required": ["op", "text", "id"], "properties": {"op": {"const": "text"}}},
-        {"type": "object", "required": ["op", "bytes", "id"], "properties": {"op": {"const": "binary"}}},
-        {"type": "object", "required": ["op", "code", "id"], "properties": {"op": {"const": "close"}}},
-        {"type": "object", "required": ["op", "id"], "properties": {"op": {"const": "cancel"}}}
+        {
+          "type": "object",
+          "required": ["op", "url", "headers"],
+          "properties": { "op": { "const": "connect" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "id"],
+          "properties": { "op": { "const": "poll" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "text", "id"],
+          "properties": { "op": { "const": "text" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "bytes", "id"],
+          "properties": { "op": { "const": "binary" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "code", "id"],
+          "properties": { "op": { "const": "close" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "id"],
+          "properties": { "op": { "const": "cancel" } }
+        }
       ]
     }
   }
