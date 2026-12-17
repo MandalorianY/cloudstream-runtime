@@ -1,0 +1,35 @@
+[package]
+name = "cloudstream-runtime"
+version = "0.1.0"
+edition = "2021"
+description = "Run Cloudstream CS3 extensions without Android or a UI. This Rust runtime interprets DEX bytecode and exposes Rust, C and Swift interfaces."
+keywords = ["cloudstream", "cs3", "dex", "dalvik", "ffi"]
+readme = "../README.md"
+publish = false
+license = "GPL-3.0-only"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+subtitles = ["dep:subtitle-sync"]
+default = ["native-graphics", "native-crypto", "system-timezone"]
+native-graphics = ["dexvm/native-graphics"]
+native-crypto = ["dexvm/native-crypto"]
+system-timezone = ["dexvm/system-timezone"]
+
+[dependencies]
+subtitle-sync = { path = "../Media/Subtitles", optional = true }
+extension-runtime-core = { path = "../Core" }
+cloudstream-adapter = { path = "../Adapters/Cloudstream" }
+dexvm = { path = "../Vendor/dexvm", default-features = false }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+base64 = "0.23.1"
+
+[[bin]]
+name = "runtime-probe"
+path = "src/probe.rs"
+
+[[example]]
+name = "reference"
+path = "../Hosts/Reference/main.rs"

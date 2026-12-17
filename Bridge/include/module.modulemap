@@ -1,0 +1,8 @@
+module CloudstreamRuntime {
+    header "CloudstreamRuntime.h"
+    export *
+}
+module ExtensionRuntime {
+    header "ExtensionRuntime.h"
+    export *
+}
