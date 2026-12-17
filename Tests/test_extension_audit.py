@@ -1,4 +1,5 @@
 """Network-free tests for the standalone compatibility workflow."""
+
 import copy
 from hashlib import sha256
 import json
@@ -6,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from typing import TypedDict, NotRequired
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools/Compatibility"))
@@ -17,17 +19,49 @@ from extension_audit import run
 PACKAGE = Path(__file__).parent / "Fixtures/concurrent-lookup.cs3"
 
 
+class PackageRow(TypedDict):
+    name: str
+    version: int
+    sha256: str
+    offline_verdict: str
+    providers: list[dict]
+    gaps: list[dict]
+    phases: list[dict]
+    probe_error: NotRequired[str]
+    playback_probes: NotRequired[list[dict]]
+    settings: NotRequired[dict]
+
+
+class Scan(TypedDict):
+    packages: list[PackageRow]
+    feature_requirements: dict[str, list[dict]]
+    scanned_at: str
+    probe_sha256: str
+
+
 class AuditTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
-        self.row = dict(name="Test", version=1, sha256="d" * 64, offline_verdict="ready_for_live_test",
-                        providers=[dict(index=0, name="A"), dict(index=1, name="B")], gaps=[],
-                        phases=[dict(phase="discover", output_count=2),
-                                dict(phase="home", provider_index=1, output_count=3)])
-        self.scan = dict(packages=[self.row], feature_requirements={"targets": []},
-                         scanned_at="today", probe_sha256="b" * 64)
+        self.row = PackageRow(
+            name="Test",
+            version=1,
+            sha256="d" * 64,
+            offline_verdict="ready_for_live_test",
+            providers=[dict(index=0, name="A"), dict(index=1, name="B")],
+            gaps=[],
+            phases=[
+                dict(phase="discover", output_count=2),
+                dict(phase="home", provider_index=1, output_count=3),
+            ],
+        )
+        self.scan = Scan(
+            packages=[self.row],
+            feature_requirements={"targets": []},
+            scanned_at="today",
+            probe_sha256="b" * 64,
+        )
 
     def test_exact_local_bytes_and_tamper_detection(self):
         folder = self.folder / "snapshot"
@@ -38,24 +72,45 @@ class AuditTests(unittest.TestCase):
         fixture = self.folder / "cases.json"
         snapshot.write_json(fixture, report.cases(self.scan))
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
-            run("regression-check", {"CASES": str(fixture), "OUT": str(self.folder / "test")})
+            run(
+                "regression-check",
+                {"CASES": str(fixture), "OUT": str(self.folder / "test")},
+            )
 
     def test_all_catalogs_and_invalid_packages(self):
         repo = "https://example.org/repo.json"
         body = PACKAGE.read_bytes()
         digest = sha256(body).hexdigest()
         urls = [f"https://example.org/{i}" for i in range(3)]
-        data = {repo: json.dumps(dict(manifestVersion=1, pluginLists=[repo + "1", repo + "2"])).encode()}
-        plugins = [dict(internalName=str(i), url=url, version=1, fileSize=len(body), fileHash="sha256-" + digest)
-                   for i, url in enumerate(urls)]
+        data = {
+            repo: json.dumps(
+                dict(manifestVersion=1, pluginLists=[repo + "1", repo + "2"])
+            ).encode()
+        }
+        plugins = [
+            dict(
+                internalName=str(i),
+                url=url,
+                version=1,
+                fileSize=len(body),
+                fileHash="sha256-" + digest,
+            )
+            for i, url in enumerate(urls)
+        ]
         plugins[1]["fileHash"] = "sha256-" + "0" * 64
-        plugins[2]["fileSize"] += 1
+        plugins[2]["fileSize"] = len(body) + 1
         data[repo + "1"] = json.dumps(plugins[:1]).encode()
         data[repo + "2"] = json.dumps(plugins[1:]).encode()
-        with patch.object(snapshot, "fetch", side_effect=lambda url, limit: data.get(url, body)):
+        with patch.object(
+            snapshot, "fetch", side_effect=lambda url, limit: data.get(url, body)
+        ):
             rows = snapshot.snapshot(self.folder, 3, repo=repo)
-        self.assertEqual([x["status"] for x in rows], ["downloaded", "failed", "failed"])
-        self.assertEqual([p.stem for p in (self.folder / "packages").iterdir()], [digest])
+        self.assertEqual(
+            [x["status"] for x in rows], ["downloaded", "failed", "failed"]
+        )
+        self.assertEqual(
+            [p.stem for p in (self.folder / "packages").iterdir()], [digest]
+        )
 
     def test_public_ci_requires_a_publisher_digest_and_rechecks_bytes(self):
         [row] = snapshot.snapshot(self.folder, 1, package=PACKAGE)
@@ -70,14 +125,14 @@ class AuditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             public_ci.verified(self.folder)
 
-    def test_public_ci_reports_counts_and_rejects_partial_scans(self):
+    def test_public_ci_rejects_partial_or_duplicate_scans(self):
         expected = {self.row["sha256"]}
-        self.row["name"] = "::error::untrusted"
-        self.assertEqual(public_ci.summarize(expected, self.scan), (1, 2, 1, 0))
-        self.row.update(offline_verdict="probe_unavailable", probe_error="private")
-        self.assertEqual(public_ci.summarize(expected, self.scan), (1, 2, 0, 1))
+        public_ci.check_coverage(expected, self.scan)
         with self.assertRaisesRegex(ValueError, "Incomplete"):
-            public_ci.summarize(expected | {"f" * 64}, self.scan)
+            public_ci.check_coverage(expected | {"f" * 64}, self.scan)
+        self.scan["packages"].append(self.row)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            public_ci.check_coverage(expected, self.scan)
 
     def test_regression_and_missing_digest_are_not_passes(self):
         baseline = report.cases(self.scan)
@@ -90,9 +145,18 @@ class AuditTests(unittest.TestCase):
 
     def test_failure_is_a_repair_case_not_a_new_regression(self):
         before = report.cases(self.scan)
-        self.row["gaps"] = [dict(origin="offline", after_stubbed_io=False, symbol="Lexample/Api;",
-                                 phase="search", provider_index=1)]
-        self.row["phases"].append(dict(phase="search", provider_index=1, error="missing"))
+        self.row["gaps"] = [
+            dict(
+                origin="offline",
+                after_stubbed_io=False,
+                symbol="Lexample/Api;",
+                phase="search",
+                provider_index=1,
+            )
+        ]
+        self.row["phases"].append(
+            dict(phase="search", provider_index=1, error="missing")
+        )
         self.assertTrue(report.compare(before, self.scan))
         fixture = report.cases(self.scan)
         self.assertFalse(report.compare(fixture, self.scan))
@@ -103,21 +167,34 @@ class AuditTests(unittest.TestCase):
         self.assertFalse(report.compare(fixture, self.scan, repair=True))
 
     def test_http_and_placeholders_are_not_passes(self):
-        self.assertEqual(report.state({"output_count": 1, "input": "placeholder"}), "placeholder")
+        self.assertEqual(
+            report.state({"output_count": 1, "input": "placeholder"}), "placeholder"
+        )
         self.assertEqual(report.state({"http_attempts": 2}), "HTTP required")
-        self.assertEqual(report.state({"browser_content_attempts": 1}), "browser required")
+        self.assertEqual(
+            report.state({"browser_content_attempts": 1}), "browser required"
+        )
 
     def test_prioritize_by_unique_observed_packages(self):
         evidence = {"source": "offline", "sha256": "hash"}
         static = dict(route="unresolved", symbol="static", packages=10, evidence=[])
-        observed = dict(route="vm_review", symbol="observed", packages=1, evidence=[evidence, evidence])
+        observed = dict(
+            route="vm_review",
+            symbol="observed",
+            packages=1,
+            evidence=[evidence, evidence],
+        )
         self.scan["feature_requirements"]["targets"] = [static, observed]
         first, second = report.priorities(self.scan)
-        self.assertEqual((first["symbol"], first["observed"], second["observed"]), ("observed", 1, 0))
+        self.assertEqual(
+            (first["symbol"], first["observed"], second["observed"]), ("observed", 1, 0)
+        )
 
     def test_report_escapes_guest_text_and_marks_provider_specific_risks(self):
         self.row["providers"][1]["name"] = "<script>bad()</script>"
-        self.row["playback_probes"] = [dict(phase="streams", provider_index=1, browser_content_attempts=1)]
+        self.row["playback_probes"] = [
+            dict(phase="streams", provider_index=1, browser_content_attempts=1)
+        ]
         self.row["settings"] = dict(phase="settings", http_attempts=1)
         original = copy.deepcopy(self.scan)
         report.dashboard(self.folder, self.scan, [], [])

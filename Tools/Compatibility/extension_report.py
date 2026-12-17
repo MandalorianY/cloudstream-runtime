@@ -1,13 +1,11 @@
 """Portable offline regression cases and a standalone, script-free report."""
+
 from collections import defaultdict
 from html import escape
 import sys
 
 from compatibility_scan import ROOT, read_json
 from catalog_snapshot import write_json
-
-sys.path.insert(0, str(ROOT / "Tests"))
-from Conformance.Runner import matrix
 
 
 def phases(row):
@@ -38,7 +36,9 @@ def state(phase):
 
 
 def failures(row):
-    return [g for g in row["gaps"] if g["origin"] == "offline" and not g["after_stubbed_io"]]
+    return [
+        g for g in row["gaps"] if g["origin"] == "offline" and not g["after_stubbed_io"]
+    ]
 
 
 def cases(report):
@@ -47,14 +47,32 @@ def cases(report):
     for row in report["packages"]:
         required = []
         for (index, name), phase in phases(row).items():
-            if state(phase) in ("output", "opened", "HTTP required", "browser required"):
-                required.append(dict(provider_index=index, phase=name, expect=state(phase)))
+            if state(phase) in (
+                "output",
+                "opened",
+                "HTTP required",
+                "browser required",
+            ):
+                required.append(
+                    dict(provider_index=index, phase=name, expect=state(phase))
+                )
         for gap in failures(row):
-            required.append(dict(provider_index=gap.get("provider_index"), phase=gap["phase"],
-                                 expect="no linkage error", symbol=gap["symbol"]))
-        tests.append(dict(sha256=row["sha256"], checks=required,
-                          providers=[p["name"] for p in row.get("providers", [])],
-                          expect_registration=row["offline_verdict"] == "ready_for_live_test"))
+            required.append(
+                dict(
+                    provider_index=gap.get("provider_index"),
+                    phase=gap["phase"],
+                    expect="no linkage error",
+                    symbol=gap["symbol"],
+                )
+            )
+        tests.append(
+            dict(
+                sha256=row["sha256"],
+                checks=required,
+                providers=[p["name"] for p in row.get("providers", [])],
+                expect_registration=row["offline_verdict"] == "ready_for_live_test",
+            )
+        )
     return {"schema": 1, "cases": tests}
 
 
@@ -68,9 +86,13 @@ def compare(previous, current, repair=False):
         if not row:
             issues.append(f"{digest}: package absent or changed; cannot compare")
             continue
-        if (case["expect_registration"] or repair) and row["offline_verdict"] != "ready_for_live_test":
+        if (case["expect_registration"] or repair) and row[
+            "offline_verdict"
+        ] != "ready_for_live_test":
             issues.append(f"{digest}: no longer ready for live testing")
-        if [p["name"] for p in row.get("providers", [])][:len(case["providers"])] != case["providers"]:
+        if [p["name"] for p in row.get("providers", [])][
+            : len(case["providers"])
+        ] != case["providers"]:
             issues.append(f"{digest}: provider removed, reordered or renamed")
         observed = phases(row)
         old = set()
@@ -83,9 +105,13 @@ def compare(previous, current, repair=False):
                     continue
                 if actual in ("output", "empty", "opened"):
                     continue
-            elif actual == check["expect"] or (check["expect"].endswith(" required") and actual in ("output", "opened")):
+            elif actual == check["expect"] or (
+                check["expect"].endswith(" required") and actual in ("output", "opened")
+            ):
                 continue
-            issues.append(f"{digest} {key}: expected {check['expect']} {check.get('symbol', '')}, saw {actual}")
+            issues.append(
+                f"{digest} {key}: expected {check['expect']} {check.get('symbol', '')}, saw {actual}"
+            )
         for gap in failures(row):
             marker = (gap.get("provider_index"), gap["phase"], gap["symbol"])
             if repair or marker not in old:
@@ -98,22 +124,46 @@ def priorities(report):
     for target in report["feature_requirements"]["targets"]:
         if target["route"] == "reference_only":
             continue
-        observed = {e["sha256"] for e in target["evidence"] if e["source"] in ("device", "bridge", "offline")}
-        ranked.append(dict(symbol=target["symbol"], route=target["route"], observed=len(observed),
-                           candidates=target["packages"]))
+        observed = {
+            e["sha256"]
+            for e in target["evidence"]
+            if e["source"] in ("device", "bridge", "offline")
+        }
+        ranked.append(
+            dict(
+                symbol=target["symbol"],
+                route=target["route"],
+                observed=len(observed),
+                candidates=target["packages"],
+            )
+        )
     return sorted(ranked, key=lambda x: (-x["observed"], -x["candidates"], x["symbol"]))
 
 
 def table(headers, rows):
     def record(values):
-        return "<tr>" + "".join(
-            f'<td data-label="{escape(label)}">{escape(str(value))}</td>'
-            for label, value in zip(headers, values, strict=True)) + "</tr>"
-    return ("<div><table><thead><tr>" + "".join(f'<th scope="col">{escape(h)}</th>' for h in headers)
-            + "</tr></thead><tbody>" + "".join(record(row) for row in rows) + "</tbody></table></div>")
+        return (
+            "<tr>"
+            + "".join(
+                f'<td data-label="{escape(label)}">{escape(str(value))}</td>'
+                for label, value in zip(headers, values, strict=True)
+            )
+            + "</tr>"
+        )
+
+    return (
+        "<div><table><thead><tr>"
+        + "".join(f'<th scope="col">{escape(h)}</th>' for h in headers)
+        + "</tr></thead><tbody>"
+        + "".join(record(row) for row in rows)
+        + "</tbody></table></div>"
+    )
 
 
 def dashboard(folder, report, issues, downloads, *, generate_cases=True):
+    sys.path.insert(0, str(ROOT / "Tests"))
+    from Conformance.Runner import matrix
+
     manifest = read_json(ROOT / "Tests/Conformance/platforms.json")
     risks = matrix.extension_gaps(report, matrix.declarations(manifest))
     ranked = priorities(report)
@@ -125,19 +175,39 @@ def dashboard(folder, report, issues, downloads, *, generate_cases=True):
     blocked = defaultdict(set)
     for risk in risks:
         for host in risk["platforms"]:
-            blocked[risk["sha256"], risk["provider_index"], host].add(risk["phase"] + ": " + risk["capability"])
+            blocked[risk["sha256"], risk["provider_index"], host].add(
+                risk["phase"] + ": " + risk["capability"]
+            )
     providers = []
     platform_rows = []
     for row in report["packages"]:
         observations = phases(row)
         for provider in row.get("providers") or [{"index": None, "name": "—"}]:
             i = provider["index"]
-            features = [state(observations.get((i, key))) for key in ("home", "search", "details", "streams")]
-            platforms = [", ".join(sorted(blocked[row["sha256"], i, h] | blocked[row["sha256"], None, h])) or "—"
-                         for h in manifest["platforms"]]
+            features = [
+                state(observations.get((i, key)))
+                for key in ("home", "search", "details", "streams")
+            ]
+            platforms = [
+                ", ".join(
+                    sorted(
+                        blocked[row["sha256"], i, h] | blocked[row["sha256"], None, h]
+                    )
+                )
+                or "—"
+                for h in manifest["platforms"]
+            ]
             platform_rows.append([row["name"], provider["name"], *platforms])
-            providers.append([row["name"], row["version"], provider["name"],
-                              row["offline_verdict"].replace("_", " "), *features, state(row.get("settings"))])
+            providers.append(
+                [
+                    row["name"],
+                    row["version"],
+                    provider["name"],
+                    row["offline_verdict"].replace("_", " "),
+                    *features,
+                    state(row.get("settings")),
+                ]
+            )
     html = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Extension compatibility</title><style>
 body{font:15px/1.5 system-ui;background:#f5f7fa;color:#17233b;margin:4%}
@@ -158,16 +228,44 @@ tr+tr{border-top:6px solid #f5f7fa}}tr:hover{background:#eef6fa}h2{margin-top:2r
     html += f"<p>Packages: {len(report['packages'])} · Download failures: {len(downloads)} · Regression issues: {len(issues)}</p>"
     html += '<a href="scan.json">Full observations</a> · <a href="api.md">API details</a> · <a href="live.json">Live cases</a>'
     html += "<p>Offline probes only. Output may use placeholder inputs. Settings are package-wide. Platform columns show potential blockers, not device results. — means no observed gap, not verified support.</p>"
-    html += table(["Extension", "Version", "Provider", "Offline verdict", "Home", "Search",
-                   "Details", "Streams", "Settings"], providers)
+    html += table(
+        [
+            "Extension",
+            "Version",
+            "Provider",
+            "Offline verdict",
+            "Home",
+            "Search",
+            "Details",
+            "Streams",
+            "Settings",
+        ],
+        providers,
+    )
     html += "<h2>Platform risks</h2>"
-    html += table(["Extension", "Provider", *[p["label"] for p in manifest["platforms"].values()]], platform_rows)
-    errors = [f"{row['name']}: {row['probe_error']}" for row in report["packages"] if row.get("probe_error")]
+    html += table(
+        [
+            "Extension",
+            "Provider",
+            *[p["label"] for p in manifest["platforms"].values()],
+        ],
+        platform_rows,
+    )
+    errors = [
+        f"{row['name']}: {row['probe_error']}"
+        for row in report["packages"]
+        if row.get("probe_error")
+    ]
     if issues or downloads or errors:
-        html += "<h2>Needs attention</h2>" + table(["Issue"], [[x] for x in issues + downloads + errors])
+        html += "<h2>Needs attention</h2>" + table(
+            ["Issue"], [[x] for x in issues + downloads + errors]
+        )
     html += "<h2>API priorities</h2><p>Distinct packages with direct evidence first. Candidates are not confirmed failures. Top 100 · <a href='priorities.json'>All targets</a></p>"
     if ranked:
-        html += table(["Symbol", "Route", "Observed", "Candidates"], [list(x.values()) for x in ranked[:100]])
+        html += table(
+            ["Symbol", "Route", "Observed", "Candidates"],
+            [list(x.values()) for x in ranked[:100]],
+        )
     else:
         html += "<p>No actionable API targets identified by this probe.</p>"
     (folder / "index.html").write_text(html + "</html>")

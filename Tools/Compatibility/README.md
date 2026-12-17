@@ -25,6 +25,141 @@ A download failure is recorded in `snapshot/download-index.json` and fails the
 command; successfully verified packages are still scanned. Duplicate bytes
 are probed once. No successful download means no dashboard.
 
+## Resolve explicit samples without an emulator
+
+Build the standalone probe once, then use a pinned local snapshot. Commands
+below are from the Runtime directory. Each selected digest needs an exact
+provider name and either a known title or explicit `null` for the first usable
+Home card. A title never falls back to Home; an explicit Home sample never
+falls back to Search. One title or Home sample per provider per run.
+
+```sh
+cargo build --locked -p cloudstream-runtime --bin runtime-probe
+printf '{"%s":{"Exact Provider Name":"Known Authorized Title"}}\n' "$SHA256" > queries.json
+python3.14 Tools/Compatibility/screen-headless.py --resolve-only \
+  --snapshot /path/to/snapshot --probe target/debug/runtime-probe \
+  --digest "$SHA256" --queries queries.json --output resolution.json \
+  --allow-host catalog.example.org
+```
+
+For a Home-only provider, use `{"full-sha256":{"Exact Provider Name":null}}`.
+For a completely offline run, replace all `--allow-host` flags with
+`--replay-dir /path/to/fixtures`; the probe requires `<sha256>.json` for every
+selected package, with no network fallback. The host allowlist is repeatable and
+matches exact public HTTPS hostnames, including redirects. Use only inputs and
+origins authorized for discovery and source resolution. The guest may request
+these hosts in its normal resolver logic; a resolver run makes no additional
+media-prefix requests. The probe isn't an OS sandbox for untrusted packages.
+
+The JSON records package version and hash, the selected provider/title or
+Home card, season and episode when available, the failing stage or
+`resolution.status=resolved`, and the number of normalized sources returned by
+the Runtime. It does not expose media URLs, headers or credentials. Series use
+the first valid episode with season 1 episode 1 preferred; check the reported
+episode before making a comparison. For an exact episode, replace the title
+string in `--queries` with the same case used by the playback screen:
+`{"targetTitle":"Series","targetEpisode":{"season":1,"number":1}}`.
+`variant` may be `Subbed` or `Dubbed`. A target needs one playable payload
+with the supplied episode number and season (an omitted season means 1).
+Display-only numbers and ambiguous variants do not count. `episode_not_found`
+means the returned Details did not identify a unique matching episode; the
+probe never substitutes another episode or treats this as a Runtime error.
+Unknown packages or missing inputs fail
+before dispatch. Unknown/ambiguous provider names stop that package after
+discovery. Exit 0 means every requested sample resolved sources, exit 1 means
+one or more did not, and exit 2 means invalid input. Keep fixtures and reports
+private; they can still contain provider names and titles.
+
+`media_prefix=not_sampled` and `decoded=not_tested` are intentional in this mode.
+The separate opt-in HTTPS screen can recognise a bounded media prefix, not
+decode it. To test real video frames and PCM on an **owned local sample**:
+
+```sh
+python3.14 Tools/Compatibility/verify-local-media.py /path/to/owned.mp4
+```
+
+That check accepts self-contained MP4/MOV, Matroska/WebM and WAV with an
+installed FFmpeg supporting the `fd:` protocol. It does not access providers
+or decode remote HLS, and it does not prove native iOS playback. Native
+rendering, audio behavior, subtitles, settings and browser flows still need
+their respective host checks.
+
+To run the local decoder tests in a Linux image with Python and FFmpeg already
+installed, build the image from the Runtime directory and test with networking
+disabled. The offline catalog scanner does not need this larger image.
+
+```sh
+docker build -t cloudstream-runtime-media -f Tools/Compatibility/Dockerfile Tools/Compatibility
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+  -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/runtime:ro" -w /runtime \
+  cloudstream-runtime-media python3.14 -m unittest discover -s Tests -p test_verify_local_media.py
+```
+
+### Batch and resume local fixtures
+
+Put the approved full lowercase SHA-256 digests in `sample-shas.txt`, one
+per line, and provide exactly those packages in `queries.json`. Use a separate
+batch for each live host scope; do not combine unrelated authorizations.
+
+```sh
+python3.14 Tools/Compatibility/screen-headless.py --resolve-only \
+  --snapshot /path/to/snapshot --probe target/debug/runtime-probe \
+  --digest-file sample-shas.txt --queries queries.json --jobs 3 \
+  --replay-dir /path/to/fixtures --output batch.json
+```
+
+For the same local replay after an interruption, replace `--output batch.json`
+with `--resume-from batch.json --output next-batch.json`. The output is
+checkpointed atomically after the first result, then at most once per second
+while results arrive, and flushed on exit. Reuse requires an intact completed
+proof for every requested provider in the package, matching package bytes,
+sample, fixture contents, probe, local tools and SDK inputs, and execution
+configuration. Failed, partial, missing and changed rows are retried. Reused
+rows retain their original `observed_at` and show
+`evidence=reused_replay`, not a new observation. Use only a trusted local
+report. Online results are never reused; a fresh HTTPS run is needed to check
+current availability.
+
+Start at three workers. The batch summary counts work run and reused and
+separates direct linkage diagnostics from generic issues that need review and
+source, transport, browser, or sample problems. A URL resolving or a host
+returning HTTP 200 is not a native playback result.
+
+### Run live compatibility batches
+
+Select the exact published packages and providers with a representative sample,
+skip already verified samples, and put the package digests in
+`sample-shas.txt` and targets in `queries.json`. Use the optimized probe and
+run the actual operation directly. No separate reachability request is needed.
+
+```sh
+cargo build --locked --release -p cloudstream-runtime --bin runtime-probe
+python3.14 Tools/Compatibility/screen-headless.py --resolve-only \
+  --snapshot /path/to/snapshot --probe target/release/runtime-probe \
+  --digest-file sample-shas.txt --queries queries.json --jobs 3 \
+  --allow-host catalog.example.org --output live-resolution.json
+```
+
+The probe runs discovery, Home or search, details, and source resolution without
+repeating the separate offline dependency preflight. The normal host follows
+redirects and permits follow-up requests inside the approved
+host scope. An out-of-scope redirect or an exhausted package budget is not a
+Runtime failure. For an Android comparison, use the same package and provider, and call
+Android’s normal Home operation with all shelves, not one selected shelf.
+Capture the responses from that operation and replay the response bodies and
+statuses into the same operation on the Runtime, without network fallback.
+An unmatched fixture request makes the affected operation inconclusive. An
+HTTP 200 alone, or a redirect that left the approved scope, does not establish
+Android success. Verify native Apple playback separately when it is the
+behavior under test.
+
+The separate media-prefix screen keeps its two-source budget. With an explicit
+allowlist, it prefers an eligible second source on a different host and
+reports original source positions. It only checks prefixes on links the guest
+actually emitted; it neither makes the guest try an unreported fallback nor
+proves native playback. `--resolve-only` skips these prefix requests entirely.
+
 ## Read the results
 
 - `index.html`: local dashboard by package, provider and feature. Platform
@@ -66,7 +201,7 @@ The first scan records existing compatibility problems rather than failing
 on every unresolved API. Probe crashes and incomplete downloads fail the run.
 Baseline comparison checks lost providers, lost outputs, missed transport
 boundaries and new observed linkage gaps. Missing or changed package bytes
-fail as *not comparable*, not as a confirmed runtime regression. Repair mode
+fail as _not comparable_, not as a confirmed runtime regression. Repair mode
 also requires registration and resolution of existing direct linkage failures.
 Inspect `regressions.json`. Confirm live behavior separately with the same
 published bytes, including concurrent use and playback where supported.
@@ -74,19 +209,40 @@ published bytes, including concurrent use and playback where supported.
 ## Public CI
 
 The [scheduled workflow](../../.github/workflows/public-compatibility.yml)
-uses the [Eclipsia](https://codefloe.com/eclipsia/cloudstream/raw/branch/main/repo.json)
-and [Phisher](https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/repo.json)
+uses the [Cs-Karma](https://raw.githubusercontent.com/Kraptor123/Cs-Karma/master/repo.json)
+and [Phisher98](https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/repo.json)
 manifests. Each job requires a SHA-256 from the catalog for every download,
 checks supplied sizes, and probes each distinct digest once. Matching a
 publisher's digest checks consistency, not trustworthiness.
 
 Only the download stage needs access to the catalogs. The probe runs without
 network access in a disposable, unprivileged container with read-only inputs.
-Public summaries contain counts only. There are no package or report uploads.
-For local diagnostics, pass the matching manifest URL to `make scan` in an
-isolated environment. Catalog contents can change between runs.
+The job summary shows each extension's version, verdict, provider count and
+phase results. Missing APIs are grouped by affected extension. Only direct
+offline linkage failures count; static candidates, placeholders and failures
+after simulated I/O are not proof of missing APIs. Ready means ready for live
+testing, not verified playback.
 
-Downloads, missing hashes, incomplete scans and probe errors can fail the job.
-A completed scan can still find unsupported features: compare the ready count
-with total packages. Ready means ready for live testing, not verified playback.
-This workflow is independent of required offline checks.
+### Reading changes
+
+- The first successful scan establishes a baseline. Each later run reads the
+  same catalog's report from the last successful workflow on `main`. Failed
+  runs publish diagnostics without replacing that baseline.
+- The catalog's `internalName` identifies an extension. A new ID is **new**.
+  Changed version or SHA-256 is **updated**, even for a same-version rebuild.
+  Removed IDs are listed separately. Catalog changes alone do not fail CI.
+- A lost ready verdict, provider removal, rename or reorder, lost phase output
+  or transport boundary, or new direct linkage failure fails the job. Changed
+  packages are compared too: a regression can be upstream, not necessarily
+  in the runtime. Recheck identical bytes locally before assigning cause.
+- Download, integrity, probe and incomplete coverage failures also fail CI.
+  Existing compatibility gaps alone do not. This workflow is separate from
+  required offline checks.
+
+Download `compatibility-<catalog>` for `report.md` and `report.json`. The latter
+includes full package digests, provider fingerprints and per-provider states.
+No CS3, raw reports, URLs or guest messages are uploaded. Artifacts request
+90 days of retention. If a previous run exists but its report is missing,
+the job fails closed. After review, a manual run with `reset_baseline` starts
+a fresh comparison history for both catalogs. For local diagnostics, pass the
+matching manifest URL to `make scan` in an isolated environment.

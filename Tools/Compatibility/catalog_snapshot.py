@@ -1,4 +1,5 @@
 """Build scanner inputs without trusting server filenames or editing archives."""
+
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from http.client import HTTPException
@@ -19,9 +20,18 @@ def fetch(url, limit):
         host, path = destination(url)
         conn = PublicHTTPS(host, timeout=15, context=ssl.create_default_context())
         try:
-            conn.request("GET", path, headers={"Accept-Encoding": "identity", "User-Agent": "Cloudstream-Compatibility/1.0"})
+            conn.request(
+                "GET",
+                path,
+                headers={
+                    "Accept-Encoding": "identity",
+                    "User-Agent": "Cloudstream-Compatibility/1.0",
+                },
+            )
             response = conn.getresponse()
-            if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
+            if response.status in (301, 302, 303, 307, 308) and response.getheader(
+                "Location"
+            ):
                 url = urljoin(url, response.getheader("Location"))
                 continue
             if response.status != 200:
@@ -40,7 +50,11 @@ def fetch(url, limit):
 def catalog(url, pool):
     manifest = json.loads(fetch(url, LIMIT))
     lists = manifest.get("pluginLists") if isinstance(manifest, dict) else None
-    if not isinstance(lists, list) or not 1 <= len(lists) <= 16 or manifest.get("manifestVersion") != 1:
+    if (
+        not isinstance(lists, list)
+        or not 1 <= len(lists) <= 16
+        or manifest.get("manifestVersion") != 1
+    ):
         raise ValueError("expected a v1 repository with 1–16 pluginLists")
     entries = {}
     seen = set()
@@ -55,16 +69,25 @@ def catalog(url, pool):
             destination(address)
             identity = item.get("internalName")
             size = item.get("fileSize")
-            if size is not None and (type(size) is not int or not 0 < size <= PACKAGE_LIMIT):
+            if size is not None and (
+                type(size) is not int or not 0 < size <= PACKAGE_LIMIT
+            ):
                 raise ValueError("invalid catalog size")
             if not isinstance(identity, str) or not identity or identity in seen:
                 raise ValueError("missing or duplicate internalName")
             seen.add(identity)
-            entries.setdefault(address, []).append({
-                "url": address, "catalog_repo": url, "name": sanitize(str(item.get("name") or identity)),
-                "internalName": identity, "version": item.get("version", 0), "status": item.get("status"),
-                "fileSize": item.get("fileSize"), "fileHash": item.get("fileHash"),
-            })
+            entries.setdefault(address, []).append(
+                {
+                    "url": address,
+                    "catalog_repo": url,
+                    "name": sanitize(str(item.get("name") or identity)),
+                    "internalName": identity,
+                    "version": item.get("version", 0),
+                    "status": item.get("status"),
+                    "fileSize": item.get("fileSize"),
+                    "fileHash": item.get("fileHash"),
+                }
+            )
     if not entries:
         raise ValueError("empty catalog")
     return entries
@@ -78,7 +101,7 @@ def snapshot(folder, jobs, *, package=None, repo=None):
     packages = folder / "packages"
     packages.mkdir(parents=True)
     lock = Lock()
-    remaining = 1024 ** 3
+    remaining = 1024**3
 
     def save(url):
         nonlocal remaining
@@ -86,7 +109,9 @@ def snapshot(folder, jobs, *, package=None, repo=None):
             body = local if package else fetch(url, PACKAGE_LIMIT)
             digest = sha256(body).hexdigest()
             for item in entries[url]:
-                if item.get("fileSize") not in (None, len(body)) or item.get("fileHash") not in (None, "sha256-" + digest):
+                if item.get("fileSize") not in (None, len(body)) or item.get(
+                    "fileHash"
+                ) not in (None, "sha256-" + digest):
                     raise ValueError("catalog size or SHA-256 mismatch")
             filename = digest + ".cs3"
             with lock:
@@ -112,8 +137,16 @@ def snapshot(folder, jobs, *, package=None, repo=None):
             if not isinstance(meta, dict):
                 raise ValueError("invalid package manifest")
             url = "local://snapshot/" + sha256(local).hexdigest()
-            entries = {url: [dict(name=sanitize(str(meta.get("name") or Path(package).stem)),
-                                  version=meta.get("version"), catalog_repo="local", url=url)]}
+            entries = {
+                url: [
+                    dict(
+                        name=sanitize(str(meta.get("name") or Path(package).stem)),
+                        version=meta.get("version"),
+                        catalog_repo="local",
+                        url=url,
+                    )
+                ]
+            }
         else:
             entries = catalog(repo, pool)
         results = list(pool.map(save, entries))

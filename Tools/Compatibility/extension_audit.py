@@ -1,5 +1,7 @@
 """Make entry points for the standalone extension scanner."""
+
 import argparse
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from http.client import HTTPException
 import json
@@ -10,17 +12,29 @@ import sys
 from tempfile import mkdtemp
 from zipfile import BadZipFile
 
-from compatibility_scan import ROOT, archive_for, read_json, sanitize
+from compatibility_scan import ROOT, archive_for, main as scan_packages, read_json, sanitize
 from catalog_snapshot import snapshot
 from extension_report import cases, compare, dashboard
 
 
 def build_probe():
-    command = ["cargo", "build", "--locked", "-p", "cloudstream-runtime", "--bin", "runtime-probe",
-               "--message-format=json-render-diagnostics"]
+    command = [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "cloudstream-runtime",
+        "--bin",
+        "runtime-probe",
+        "--message-format=json-render-diagnostics",
+    ]
     events = subprocess.check_output(command, cwd=ROOT, text=True)
-    return next(e["executable"] for line in events.splitlines()
-                if (e := json.loads(line)).get("executable") and e["target"]["name"] == "runtime-probe")
+    return next(
+        e["executable"]
+        for line in events.splitlines()
+        if (e := json.loads(line)).get("executable")
+        and e["target"]["name"] == "runtime-probe"
+    )
 
 
 def run(action, env):
@@ -47,7 +61,11 @@ def run(action, env):
     else:
         root = ROOT / "build/compatibility"
         root.mkdir(parents=True, exist_ok=True)
-        folder = Path(mkdtemp(prefix=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-"), dir=root))
+        folder = Path(
+            mkdtemp(
+                prefix=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-"), dir=root
+            )
+        )
     print("Output:", folder, flush=True)
     if repair:
         data = Path(source).resolve().parent / "snapshot"
@@ -61,20 +79,33 @@ def run(action, env):
     else:
         data = folder / "snapshot"
         results = snapshot(data, jobs, **{key.lower(): source})
-    failed = [f"Download {i}: {r.get('error', 'unavailable')}" for i, r in enumerate(results, 1)
-              if r["status"] != "downloaded"]
+    failed = [
+        f"Download {i}: {r.get('error', 'unavailable')}"
+        for i, r in enumerate(results, 1)
+        if r["status"] != "downloaded"
+    ]
     if len(failed) == len(results):
         raise ValueError("no verified downloads; see snapshot/download-index.json")
-    subprocess.run([sys.executable, Path(__file__).with_name("compatibility_scan.py"),
-                    "--snapshot", data, "--probe", build_probe(), "--jobs", str(jobs),
-                    "--write-api-report", folder / "api.md", "--write-live-matrix", folder / "live.json",
-                    "--output", folder / "scan.json"], check=True, stdout=subprocess.DEVNULL)
-    report = read_json(folder / "scan.json")
+    with open(os.devnull, "w") as quiet, redirect_stdout(quiet):
+        report = scan_packages(
+            argv=[
+                "--snapshot", str(data),
+                "--probe", str(build_probe()),
+                "--jobs", str(jobs),
+                "--write-api-report", str(folder / "api.md"),
+                "--write-live-matrix", str(folder / "live.json"),
+                "--output", str(folder / "scan.json"),
+            ],
+        )
     issues = compare(previous, report, repair) if previous else []
     dashboard(folder, report, issues, failed, generate_cases=not repair)
-    print(f"{len(report['packages'])} unique packages, {len(failed)} download failures, {len(issues)} regression failures")
+    print(
+        f"{len(report['packages'])} unique packages, {len(failed)} download failures, {len(issues)} regression failures"
+    )
     print("Dashboard:", folder / "index.html")
-    return int(bool(failed or issues or any(p.get("probe_error") for p in report["packages"])))
+    return int(
+        bool(failed or issues or any(p.get("probe_error") for p in report["packages"]))
+    )
 
 
 if __name__ == "__main__":
@@ -82,5 +113,12 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=["scan", "diagnose", "regression-check"])
     try:
         sys.exit(run(parser.parse_args().action, os.environ))
-    except (ValueError, KeyError, BadZipFile, HTTPException, OSError, subprocess.CalledProcessError) as error:
+    except (
+        ValueError,
+        KeyError,
+        BadZipFile,
+        HTTPException,
+        OSError,
+        subprocess.CalledProcessError,
+    ) as error:
         sys.exit(sanitize(str(error)))
