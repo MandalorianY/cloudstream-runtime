@@ -182,7 +182,7 @@ proves native playback. `--resolve-only` skips these prefix requests entirely.
    symbol, stage and declaring owner. If a probe stopped at HTTP or a browser,
    use a controlled [replay or live check](../../README.md#published-package-compatibility-scan)
    instead of inventing a missing API. A placeholder failure is inconclusive.
-2. Follow the [architecture boundaries](../../ARCHITECTURE.md). VM/API behavior
+2. Follow the [architecture boundaries](../../docs/ARCHITECTURE.md). VM/API behavior
    belongs in `Vendor/dexvm/src/vm/native`; Cloudstream registration, settings
    and normalization in `Adapters/Cloudstream/src`; portable execution policy in
    `Core`; wire marshaling in `Bridge`; platform grants and presentation in

@@ -87,4 +87,4 @@ Never post tokens, cookies, private catalogs or raw device captures.
 Maintainers: label reports by type and affected boundary. Ask for the missing
 reproduction before assigning priority. Review changes to permissions,
 cancellation and ownership explicitly. Merge only after required checks and
-review; use the [release checklist](RELEASING.md) before distribution.
+review; use the [release checklist](docs/RELEASING.md) before distribution.

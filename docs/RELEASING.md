@@ -8,10 +8,10 @@ See the [local readiness checklist](READINESS.md) before selecting a candidate.
 
 ## Source and notices
 
-Review [distribution requirements](CONTRIBUTING.md#distribution-review) and
+Review [distribution requirements](../CONTRIBUTING.md#distribution-review) and
 [GPLv3 section 6](https://opensource.org/license/gpl-3.0). The
-[artifact register](distribution.json) pins the binary digests. Ship the
-[source records and conversion instructions](Sources/README.md) with the
+[artifact register](../distribution.json) pins the binary digests. Ship the
+[source records and conversion instructions](../Sources/README.md) with the
 checkout. Keep private packages and live reports out of the release.
 Check upstream revision availability again before release. Offline validation
 does not establish license compliance or a reproducible build.
@@ -40,7 +40,7 @@ Run **Standalone runtime → Run workflow** with the distribution check
 selected for a private candidate. This is a dry run, not a release.
 Use a clean standalone clone. Check out the exact candidate commit. Install
 Python 3.14, Rust stable, cargo-audit, Gitleaks and actionlint in addition
-to the [build prerequisites](README.md#run-without-an-app).
+to the [build prerequisites](../README.md#run-without-an-app).
 
 ```sh
 make repository-check
@@ -52,12 +52,12 @@ make distribution-check
 
 On macOS run `make verify-ios`. For supported-host claims use
 `make platform-report REQUIRE_EVIDENCE=1 EVIDENCE=/path/to/native.json`
-with [current measurements](Tests/Conformance/README.md). Never publish raw
+with [current measurements](../Tests/Conformance/README.md). Never publish raw
 evidence with private data. Repeat verification on a clean export of the exact
 commit, not just a working tree with untracked files.
 
 Choose a prerelease tag such as `v0.1.0-rc.1` only after review. Update the
-[changelog](CHANGELOG.md), document breaking changes and link the exact
+[changelog](../CHANGELOG.md), document breaking changes and link the exact
 commit, SDK inventory, corresponding sources, notices and checksums from
 the draft release. Verify downloads before publishing. If a release is bad,
 mark it withdrawn, explain the affected revisions and recommend the last

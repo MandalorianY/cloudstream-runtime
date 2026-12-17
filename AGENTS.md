@@ -10,7 +10,7 @@ an Apple application. **Fix the runtime, not the published extension.**
    This may be a separate Git repository inside a consumer. Preserve existing
    edits and staging. Check the consumer's status separately if touching it.
 2. Identify the first failing boundary using the table below. Read
-   [ARCHITECTURE.md](ARCHITECTURE.md) before moving responsibilities and
+   [ARCHITECTURE.md](docs/ARCHITECTURE.md) before moving responsibilities and
    [CONTRIBUTING.md](CONTRIBUTING.md) before changing contracts or dependencies.
    For setup see [README.md](README.md#run-without-an-app).
 3. Reproduce the smallest failure. Add a focused regression test that fails for
@@ -44,7 +44,7 @@ downstream symptom.
 
 A new ecosystem implements `ExtensionAdapter` and registers in
 `Bridge/src/adapters.rs`. A new platform implements the [host contract](Contracts/v1/README.md)
-and provides services through composition. Start with [PORTING.md](PORTING.md)
+and provides services through composition. Start with [PORTING.md](docs/PORTING.md)
 and [the reference host](Hosts/Reference/main.rs). Do not fork the VM per host.
 
 ## Diagnose an extension
@@ -177,7 +177,7 @@ Confirm filtered tests actually ran. Then apply the relevant gates:
 | Apple exports or host execution                 | `make verify-ios` on macOS with Xcode; it includes portable verification. Exercise lifecycle behavior on the affected host when needed |
 | Android portability                             | `make check-android` with the NDK and Rust target; this is not Android app parity                                                      |
 | SDK or bundled notices                          | `make sdk-check` with pinned inputs and Android Build Tools, plus `make repository-check`                                              |
-| Dependencies, workflows or release              | `make security-check`; follow [READINESS.md](READINESS.md) and [RELEASING.md](RELEASING.md) on a clean standalone candidate            |
+| Dependencies, workflows or release              | `make security-check`; follow [READINESS.md](docs/READINESS.md) and [RELEASING.md](docs/RELEASING.md) on a clean standalone candidate            |
 
 Use Rust tests alongside their owner, Python `unittest` under `Tests/` and
 Swift Testing under `Tests/Apple/`. Keep portable fixtures offline and

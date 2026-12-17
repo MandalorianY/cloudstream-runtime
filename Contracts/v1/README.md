@@ -210,7 +210,7 @@ hook. A host without a suspension hook should use a dedicated worker.
 
 ## Host readiness
 
-[Porting checklist](../../PORTING.md) · [broker commands and events](broker.schema.json)
+[Porting checklist](../../docs/PORTING.md) · [broker commands and events](broker.schema.json)
 · [optional worker protocol](worker.schema.json). The compiled contract exports
 the broker schema and backend facts; Rust hosts can inspect `host::profile`.
 These describe availability, not authority to invoke a service.

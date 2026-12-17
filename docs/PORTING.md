@@ -1,23 +1,23 @@
 # Implement a host without the Apple app
 
-Start with [the offline reference](Hosts/Reference/main.rs). Run
+Start with [the offline reference](../Hosts/Reference/main.rs). Run
 `cargo run --locked -p cloudstream-runtime --example reference` and
 `make conformance` in this checkout. The fixture makes eight independent HTTP
 requests against an injected mock. It returns **empty search results, null
 details and no playable links**; explicit fixture queries exercise all three
 calls independently. This is not a test of live media, UI, or DRM.
 
-For a native Rust event loop, [start and resume an owned invocation](Contracts/v1/README.md#driving-a-suspended-invocation).
+For a native Rust event loop, [start and resume an owned invocation](../Contracts/v1/README.md#driving-a-suspended-invocation).
 Use `er_executor_submit` for bounded native scheduling with a terminal callback.
 
 ## Choose a boundary
 
 | Target                 | Entry point                                                                                       | What remains to implement                                                                                                                                                                                                |
 | ---------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Linux native or server | Rust `host::Invocation` or [C](Bridge/include/ExtensionRuntime.h)                                 | Bounded worker pool, storage per user, transport and optional renderer. Ubuntu CI runs standalone checks.                                                                                                                |
+| Linux native or server | Rust `host::Invocation` or [C](../Bridge/include/ExtensionRuntime.h)                                 | Bounded worker pool, storage per user, transport and optional renderer. Ubuntu CI runs standalone checks.                                                                                                                |
 | Android                | `make check-android` with `ANDROID_NDK_HOME`, Rust target `aarch64-linux-android`, Clang/libclang | This builds an API 26 arm64 static library and links the C smoke test without running it. Link a JNI library, attach callback threads, retain global references through cancellation, test each packaged ABI on devices. |
-| macOS                  | Rust/C or [shared in-process Swift sources](Hosts/Apple/README.md)                                | Build and link the appropriate architecture, inject device policy and app services. Do not copy iOS helper entitlements.                                                                                                 |
-| Browser client         | Authenticated application service with native runtime workers                                     | Map authorized catalog operations, not arbitrary package paths, HTTP requests or VM commands. Use the optional [worker message contract](Contracts/v1/worker.schema.json) internally.                                    |
+| macOS                  | Rust/C or [shared in-process Swift sources](../Hosts/Apple/README.md)                                | Build and link the appropriate architecture, inject device policy and app services. Do not copy iOS helper entitlements.                                                                                                 |
+| Browser client         | Authenticated application service with native runtime workers                                     | Map authorized catalog operations, not arbitrary package paths, HTTP requests or VM commands. Use the optional [worker message contract](../Contracts/v1/worker.schema.json) internally.                                    |
 | Browser-local WASM     | No executable binding yet                                                                         | Independently port native QuickJS/build tooling, blocking frames, threading, clocks, randomness, storage and browser-origin transport. The C ABI contains native pointers, not serializable messages.                    |
 
 ## Implementation order and acceptance checks
@@ -27,7 +27,7 @@ Use `er_executor_submit` for bounded native scheduling with a terminal callback.
    support. Rust `host::profile(&host)` reports injected services; C callers know
    the services they expose in `ERHostServices.available`. Pass separate
    `ERExecutionPolicy.granted` and `required` masks. Neither is a player capability.
-   Use [the host conformance probe](Tests/Conformance/README.md) to compare a
+   Use [the host conformance probe](../Tests/Conformance/README.md) to compare a
    binding's observations, not just the shared runtime tests.
    Choose UTC (default), an epoch-offset callback, or an available system zone explicitly.
    Do not assume JPEG encoding, native text or optional cipher support. The
@@ -43,12 +43,12 @@ Use `er_executor_submit` for bounded native scheduling with a terminal callback.
    cache within a host. Never hold the cache or UI lock over callbacks. Test two
    overlapping providers, cancel one, confirm the other completes. Stop network,
    browser and media work and drain outstanding tickets, including late replies.
-   Use [host ownership rules](Contracts/v1/README.md). Independently enforce
+   Use [host ownership rules](../Contracts/v1/README.md). Independently enforce
    resource policy; process isolation and crash recovery are consumer choices.
 4. **Grant only implemented services.** Provide HTTP for connected providers,
    ordered duplicate headers, redirects, cookies scoped to identity, and
    independent cancellation. Browser, environment and sockets are separate.
-   See [broker messages](Contracts/v1/broker.schema.json). Check stale sessions,
+   See [broker messages](../Contracts/v1/broker.schema.json). Check stale sessions,
    event order, cookie synchronization and cleanup after timeout. Do not
    silently turn missing operations into successful empty results.
 5. **Persist.** Bind a trusted private directory per user/package if needed.
@@ -58,11 +58,11 @@ Use `er_executor_submit` for bounded native scheduling with a terminal callback.
    interface, replay actions, and verify a reversible edit after reopening.
    Respect requiresAndroidInterface; an unsupported settings renderer is not
    a successful empty form.
-6. **Browse.** Use [the operation contract](Adapters/Cloudstream/Contracts/v1/README.md).
+6. **Browse.** Use [the operation contract](../Adapters/Cloudstream/Contracts/v1/README.md).
    Map provider capabilities, home shelves, pagination, details, scoped seasons
    and recommendations. Keep opaque title and playback data unchanged.
    Route previews to one invocation; replace them with the authoritative result.
-7. **Play only if needed.** Follow the [media handoff](Adapters/Cloudstream/Contracts/v1/MEDIA.md).
+7. **Play only if needed.** Follow the [media handoff](../Adapters/Cloudstream/Contracts/v1/MEDIA.md).
    A server can stop at link resolution. Measure playback separately from
    resolution: verify advancing clock, decoded audio/video, seek, track changes,
    fresh links and release on cancellation.
@@ -92,8 +92,8 @@ selects a linked implementation only on supported targets. Inspect the returned
 backend facts rather than assuming a requested provider exists. Apple is the
 only linked implementation of these optional backends today.
 
-For event-loop integration see [driver ownership](Contracts/v1/README.md).
-The [playback profile](Adapters/Cloudstream/Contracts/v1/playback.schema.json)
+For event-loop integration see [driver ownership](../Contracts/v1/README.md).
+The [playback profile](../Adapters/Cloudstream/Contracts/v1/playback.schema.json)
 belongs to the consumer, not the VM service grant mask.
 
 ## Consuming normalized media
@@ -126,9 +126,9 @@ can contain credentials; use synthetic fixtures, not production responses.
 
 ## Optional subtitle synchronization
 
-Use [subtitle-sync](Media/Subtitles/) directly from Rust or its C header from
+Use [subtitle-sync](../Media/Subtitles/) directly from Rust or its C header from
 a native player. Supply timed captions, recognized words or speech intervals
-in seconds. Drive the [alignment requests](Media/Subtitles/README.md#automatic-alignment)
+in seconds. Drive the [alignment requests](../Media/Subtitles/README.md#automatic-alignment)
 rather than implementing a fallback order in the player. The native host
 loads only requested resources and supplies a single transcript if requested.
 No extension execution, browser, DRM implementation or Apple

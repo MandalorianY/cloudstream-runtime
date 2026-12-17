@@ -1,6 +1,6 @@
 # Runtime architecture
 
-The repository is the distribution unit. The six [capability groups](Contracts/v1/capabilities.json)
+The repository is the distribution unit. The six [capability groups](../Contracts/v1/capabilities.json)
 are a vocabulary, not six frameworks. The portable core and adapters contain no Swift
 sources or OS selection. C and Rust hosts explicitly supply guest device
 traits independently of the build machine.
@@ -22,8 +22,8 @@ Its Cargo manifests, lockfile, vendored interpreter, SDK assets, test fixtures, 
 | `Hosts/Apple/Browser/`            | iOS WebKit page, navigation policy, interception and scoped session reservations                                                       | Injected URL policy and consumer dialog model; profile storage, proxy and presentation belong to the consumer |
 | `Hosts/Apple/InProcess/`          | Bounded admission and injected async operation handler for consumers without a helper target                                           | Generic contracts and injected HTTP broker                                                                    |
 | `Hosts/Apple/Cloudstream/Shared/` | Bindings for Rust archive inspection and execution shared by Apple hosts                                                               | Generic contracts and C headers                                                                               |
-| [Host v1](Contracts/v1/README.md) | Portable invocation, capability policy and ownership contract                                                                          | No Apple SDK or consumer dependency                                                                           |
-| [Native host](Bridge/src/host.rs) | Shared input limits, adapter dispatch and contract discovery                                                                           | Core capabilities and compiled adapters                                                                       |
+| [Host v1](../Contracts/v1/README.md) | Portable invocation, capability policy and ownership contract                                                                          | No Apple SDK or consumer dependency                                                                           |
+| [Native host](../Bridge/src/host.rs) | Shared input limits, adapter dispatch and contract discovery                                                                           | Core capabilities and compiled adapters                                                                       |
 | `Bridge/`                         | C pointer validation, callback conversion, panic containment and JSON buffer allocation                                                | Core and compiled adapters                                                                                    |
 | `Hosts/Apple/Contracts/`          | Versioned requests, callback wire types, split HTTP replies, bounded packets and reply failures                                        | Foundation                                                                                                    |
 | `Hosts/Apple/iOS/`                | Isolated-only transport packets and memory policy                                                                                      | XPC and Darwin                                                                                                |
@@ -53,15 +53,15 @@ flowchart LR
 The generic API knows nothing about providers, UI, platform bundles or helper
 processes. Rust and C use the same invocation validator and adapter dispatch.
 The bridge validates pointer lengths before constructing slices. A new platform
-implements the [host contract](Contracts/v1/README.md); a new ecosystem
+implements the [host contract](../Contracts/v1/README.md); a new ecosystem
 implements `ExtensionAdapter` and registers its dispatch and contract in
 `Bridge/src/adapters.rs`. Neither requires changes to the interpreter for
-platform policy. [Cloudstream v1](Adapters/Cloudstream/Contracts/v1/README.md)
+platform policy. [Cloudstream v1](../Adapters/Cloudstream/Contracts/v1/README.md)
 owns its wire vocabulary. Swift models are one binding, not the specification.
 
 ## Apple exports
 
-See the [Apple integration guide](Hosts/Apple/README.md). The following describes
+See the [Apple integration guide](../Hosts/Apple/README.md). The following describes
 the first consumer, not prerequisites for running the runtime.
 
 `scripts/apple_exports.py` selects `apple-in-process`, `ios-isolated-client` and
@@ -136,7 +136,7 @@ Swift exports compile into the consumer's existing app/helper targets. They are 
 
 `ExtensionAdapter` identifies and executes an ecosystem contract. `Core::invoke` receives an explicit registry from the caller and rejects unknown or duplicate identifiers. Core tests invoke an unrelated fixture adapter and execute original DEX bytecode without the Cloudstream SDK. New SDK contracts belong under `Adapters/`, and their implementations are composed into the bridge/host rather than added to core execution policy.
 
-The `ExtensionRuntime` module exposes a [single resumable C driver](Contracts/v1/README.md#driving-a-suspended-invocation)
+The `ExtensionRuntime` module exposes a [single resumable C driver](../Contracts/v1/README.md#driving-a-suspended-invocation)
 with manual, bounded executor and synchronous entry points. The host selects the adapter separately from guest
 JSON and frees owned results with `er_runtime_string_free`. The bridge composes
 the Cloudstream adapter. The `CloudstreamRuntime` module adds package inspection
@@ -170,17 +170,17 @@ implementations.
 
 ## Verify and integrate
 
-From the standalone checkout run `make verify` (Rust) or `make verify-ios` (Rust and iOS exports). These commands copy only this directory to a temporary checkout, run export/boundary regression tests, check minimal interpreter features, and test the core independently before the complete workspace (including vendor tests). The iOS check exports both the Cloudstream integration and an unrelated echo handler, then type-checks client/helper sources without any Cloudstream host definitions for the latter. No consumer sources participate. See [README](README.md) for host export/build commands.
+From the standalone checkout run `make verify` (Rust) or `make verify-ios` (Rust and iOS exports). These commands copy only this directory to a temporary checkout, run export/boundary regression tests, check minimal interpreter features, and test the core independently before the complete workspace (including vendor tests). The iOS check exports both the Cloudstream integration and an unrelated echo handler, then type-checks client/helper sources without any Cloudstream host definitions for the latter. No consumer sources participate. See [README](../README.md) for host export/build commands.
 
 The current application's root scripts stage canonical sources/assets and select build outputs. The runtime-owned scripts accept explicit paths and host metadata. A consumer can use a Git subtree, submodule or vendored checkout without changing runtime source.
 
-The root [GNU GPL version 3 only](LICENSE) covers original code. Vendored interpreter and bundled SDK notices retain their respective licenses and provenance under their owning directories.
+The root [GNU GPL version 3 only](../LICENSE) covers original code. Vendored interpreter and bundled SDK notices retain their respective licenses and provenance under their owning directories.
 
 ## Optional subtitle synchronization
 
-[Media/Subtitles](Media/Subtitles/) owns subtitle parsing and clock correction.
+[Media/Subtitles](../Media/Subtitles/) owns subtitle parsing and clock correction.
 It depends on neither Core nor the extension adapter. The native bridge can link
 it with the `subtitles` feature, or a player can link it alone. Audio extraction,
 speech recognition, reference selection, manual offsets and rendering stay with
-the player. The [Swift binding](Hosts/Apple/Media/) only adapts value types and
+the player. The [Swift binding](../Hosts/Apple/Media/) only adapts value types and
 cancellation; the extension host does not need access to the player.
