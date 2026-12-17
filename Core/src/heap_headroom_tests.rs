@@ -40,22 +40,44 @@ fn object_heavy_extension_can_cross_the_old_200000_object_guard() {
 
 #[test]
 fn normal_and_parallel_calls_keep_distinct_byte_limits() {
-    assert_eq!(context(ExecutionPolicy::default()).vm().arena.limits.bytes, 256 * 1024 * 1024);
-    assert_eq!(context(ExecutionPolicy::parallel_worker()).vm().arena.limits.bytes, 128 * 1024 * 1024);
+    assert_eq!(
+        context(ExecutionPolicy::default()).vm().arena.limits.bytes,
+        256 * 1024 * 1024
+    );
+    assert_eq!(
+        context(ExecutionPolicy::parallel_worker())
+            .vm()
+            .arena
+            .limits
+            .bytes,
+        128 * 1024 * 1024
+    );
 }
 
 #[test]
 fn retaining_native_payloads_still_reaches_the_byte_limit() {
     let mut context = context(ExecutionPolicy {
-        heap: HeapLimits { bytes: 4096, objects: 400_000 },
+        heap: HeapLimits {
+            bytes: 4096,
+            objects: 400_000,
+        },
         ..ExecutionPolicy::default()
     });
     let vm = context.vm();
     let class = vm.ensure_class_by_desc("Ljava/lang/Object;").unwrap();
-    vm.arena.alloc(class, vec![], Some(Native::Str(String::with_capacity(2048))));
+    vm.arena.alloc(
+        class,
+        vec![],
+        Some(Native::Str(String::with_capacity(2048))),
+    );
     assert!(catch_unwind(AssertUnwindSafe(|| {
-        vm.arena.alloc(class, vec![], Some(Native::Str(String::with_capacity(2048))));
-    })).is_err());
+        vm.arena.alloc(
+            class,
+            vec![],
+            Some(Native::Str(String::with_capacity(2048))),
+        );
+    }))
+    .is_err());
 }
 
 #[test]

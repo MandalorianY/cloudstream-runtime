@@ -1,6 +1,6 @@
 //! Headless execution policy and host capabilities. No extension ecosystem or UI types.
-pub mod status;
 mod program_cache;
+pub mod status;
 
 /// An adapter may supply a diagnostic envelope on failure, never on success.
 #[derive(Debug)]
@@ -11,22 +11,31 @@ pub struct AdapterFailure {
     pub diagnostics: Option<String>,
 }
 impl From<String> for AdapterFailure {
-    fn from(message:String)->Self { Self::new(status::Status::ProviderFailure,message) }
+    fn from(message: String) -> Self {
+        Self::new(status::Status::ProviderFailure, message)
+    }
 }
 impl From<&str> for AdapterFailure {
-    fn from(message:&str)->Self { Self::from(message.to_owned()) }
+    fn from(message: &str) -> Self {
+        Self::from(message.to_owned())
+    }
 }
 impl AdapterFailure {
     pub fn new(code: status::Status, message: impl Into<String>) -> Self {
-        Self { code, message: message.into(), missing: 0, diagnostics: None }
+        Self {
+            code,
+            message: message.into(),
+            missing: 0,
+            diagnostics: None,
+        }
     }
 }
-pub use program_cache::ProgramCache;
 pub use dexvm::vm::native::http::{HttpData, HttpResp};
 pub use dexvm::vm::object::HeapLimits;
 pub use dexvm::vm::DeviceProfile;
 use dexvm::SandboxOptions;
 pub use dexvm::{Context, PreparedProgram};
+pub use program_cache::ProgramCache;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -171,9 +180,17 @@ pub fn invoke(
     let mut matches = adapters
         .iter()
         .filter(|adapter| adapter.identifier() == identifier);
-    let adapter = matches.next().ok_or_else(|| AdapterFailure::new(status::Status::UnsupportedOperation,"unsupported extension adapter"))?;
+    let adapter = matches.next().ok_or_else(|| {
+        AdapterFailure::new(
+            status::Status::UnsupportedOperation,
+            "unsupported extension adapter",
+        )
+    })?;
     if matches.next().is_some() {
-        return Err(AdapterFailure::new(status::Status::InternalFailure,"ambiguous extension adapter"));
+        return Err(AdapterFailure::new(
+            status::Status::InternalFailure,
+            "ambiguous extension adapter",
+        ));
     }
     adapter.execute(package, libraries, request, host)
 }
@@ -227,9 +244,16 @@ mod tests {
     fn primitive_fixture_runs_without_any_ecosystem_adapter() {
         let package = include_bytes!("../../Tests/Fixtures/runtime-fixture.dex");
         let mut defaults = prepare(package, &[], ExecutionPolicy::evaluation()).unwrap();
-        assert_eq!(defaults.call("Lapp/cloudstream/RuntimeFixture;", "staticDefaults", &[]).unwrap(), dexvm::JValue::Int(1));
         assert_eq!(
-            defaults.call("Lapp/cloudstream/RuntimeFixture;", "missingMetadata", &[]).unwrap(),
+            defaults
+                .call("Lapp/cloudstream/RuntimeFixture;", "staticDefaults", &[])
+                .unwrap(),
+            dexvm::JValue::Int(1)
+        );
+        assert_eq!(
+            defaults
+                .call("Lapp/cloudstream/RuntimeFixture;", "missingMetadata", &[])
+                .unwrap(),
             dexvm::JValue::Null,
         );
         let mut context =
@@ -268,11 +292,17 @@ mod tests {
             invoke(&[&adapter], "fixture", &[], &[], "headless", &host).unwrap(),
             "headless"
         );
-        assert!(invoke(&[&adapter], "unknown", &[], &[], "", &host)
-            .unwrap_err().code == status::Status::UnsupportedOperation);
+        assert!(
+            invoke(&[&adapter], "unknown", &[], &[], "", &host)
+                .unwrap_err()
+                .code
+                == status::Status::UnsupportedOperation
+        );
         assert!(
             invoke(&[&adapter, &adapter], "fixture", &[], &[], "", &host)
-                .unwrap_err().code == status::Status::InternalFailure
+                .unwrap_err()
+                .code
+                == status::Status::InternalFailure
         );
     }
 }
@@ -281,7 +311,11 @@ mod tests {
 pub mod transport_policy {
     include!("../../Contracts/v1/transport.rs");
     pub fn admits(concurrent: bool, total: usize, origin: usize) -> bool {
-        let maximum = if concurrent { CONCURRENT_REQUESTS } else { REQUESTS };
+        let maximum = if concurrent {
+            CONCURRENT_REQUESTS
+        } else {
+            REQUESTS
+        };
         total < maximum && origin < PER_ORIGIN
     }
 
@@ -292,7 +326,10 @@ pub mod transport_policy {
         redirected: bool,
         retry_after: bool,
     ) -> bool {
-        read_only && !redirected && !retry_after && (transient || matches!(status, BAD_GATEWAY | GATEWAY_TIMEOUT))
+        read_only
+            && !redirected
+            && !retry_after
+            && (transient || matches!(status, BAD_GATEWAY | GATEWAY_TIMEOUT))
     }
 
     #[test]
