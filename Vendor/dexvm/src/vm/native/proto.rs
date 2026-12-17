@@ -33,13 +33,21 @@ pub(crate) fn parse_wire(mut bytes: &[u8]) -> Result<Vec<(u32, WireValue)>, Stri
         }
         let value = match key & 7 {
             0 => WireValue::Varint(read_varint(&mut bytes).ok_or("truncated varint")? as i64),
-            1 => WireValue::Fixed64(u64::from_le_bytes(fixed(&mut bytes).ok_or("truncated fixed64")?)),
+            1 => WireValue::Fixed64(u64::from_le_bytes(
+                fixed(&mut bytes).ok_or("truncated fixed64")?,
+            )),
             2 => {
-                let len = read_varint(&mut bytes).and_then(|n| usize::try_from(n).ok()).ok_or("truncated length")?;
-                let data = bytes.split_off(..len).ok_or("truncated length-delimited data")?;
+                let len = read_varint(&mut bytes)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("truncated length")?;
+                let data = bytes
+                    .split_off(..len)
+                    .ok_or("truncated length-delimited data")?;
                 WireValue::Bytes(data.to_vec())
             }
-            5 => WireValue::Fixed32(u32::from_le_bytes(fixed(&mut bytes).ok_or("truncated fixed32")?)),
+            5 => WireValue::Fixed32(u32::from_le_bytes(
+                fixed(&mut bytes).ok_or("truncated fixed32")?,
+            )),
             other => return Err(format!("unsupported wire type {other}")),
         };
         fields.push((field as u32, value));
@@ -51,9 +59,13 @@ fn read_varint(bytes: &mut &[u8]) -> Option<u64> {
     let mut value = 0;
     for shift in (0..64).step_by(7) {
         let byte = *bytes.split_off_first()?;
-        if shift == 63 && byte > 1 { return None; }
+        if shift == 63 && byte > 1 {
+            return None;
+        }
         value |= u64::from(byte & 0x7f) << shift;
-        if byte < 0x80 { return Some(value); }
+        if byte < 0x80 {
+            return Some(value);
+        }
     }
     None
 }
@@ -85,7 +97,9 @@ fn anno_field_number(vm: &Vm, anno: JValue) -> Option<i32> {
 /// 3. otherwise `None` (unknown field — skipped by the decoder).
 fn field_index_for(vm: &Vm, descriptor: JValue, field_no: u32) -> Option<i32> {
     let Some(Native::SerialDescriptor {
-        name, elements, element_annotations,
+        name,
+        elements,
+        element_annotations,
         ..
     }) = payload(vm, descriptor)
     else {
@@ -190,12 +204,18 @@ pub(crate) fn p_decode_element_index(vm: &mut Vm, args: &[JValue]) -> PR {
     let trace = std::env::var("DEXVM_TRACE").is_ok();
     loop {
         require_payload!(mut vm, args[0] => Native::ProtoDecoder { fields, .. });
-        let Some((number, value)) = fields.next() else { return Ok(JValue::Int(-1)); };
+        let Some((number, value)) = fields.next() else {
+            return Ok(JValue::Int(-1));
+        };
         let Some(index) = field_index_for(vm, args[1], number) else {
-            if trace { eprintln!("PROTO decodeElementIndex SKIP unknown field {number}"); }
+            if trace {
+                eprintln!("PROTO decodeElementIndex SKIP unknown field {number}");
+            }
             continue;
         };
-        if trace { eprintln!("PROTO decodeElementIndex field={number} -> idx={index}"); }
+        if trace {
+            eprintln!("PROTO decodeElementIndex field={number} -> idx={index}");
+        }
         require_payload!(mut vm, args[0] => Native::ProtoDecoder { pending, .. });
         *pending = Some((number, value));
         return Ok(JValue::Int(index));
@@ -258,19 +278,30 @@ fn p_decode_bytes_element(vm: &mut Vm, args: &[JValue]) -> PR {
 }
 
 fn new_decoder(vm: &mut Vm, fields: Vec<(u32, WireValue)>) -> PR {
-    alloc(vm, PROTO_DECODER, Native::ProtoDecoder {
-        fields: fields.into_iter(), pending: None,
-    })
+    alloc(
+        vm,
+        PROTO_DECODER,
+        Native::ProtoDecoder {
+            fields: fields.into_iter(),
+            pending: None,
+        },
+    )
 }
 
 /// Public entry used by `ArrayListSerializer.deserialize` when the decoder
 /// is a protobuf decoder: consumes the repeated field's consecutive entries.
 pub(crate) fn proto_list_deserialize(vm: &mut Vm, decoder: JValue, child_serializer: JValue) -> PR {
     require_payload!(mut vm, decoder => Native::ProtoDecoder { fields, pending });
-    let Some((number, first)) = pending else { return Err(npe(vm)); };
+    let Some((number, first)) = pending else {
+        return Err(npe(vm));
+    };
     // Finish advancing the decoder before invoking reentrant guest code.
     // Keep the pending value available for the list serializer's peek semantics.
-    let count = fields.as_slice().iter().take_while(|(tag, _)| tag == number).count();
+    let count = fields
+        .as_slice()
+        .iter()
+        .take_while(|(tag, _)| tag == number)
+        .count();
     let mut items = Vec::with_capacity(count + 1);
     items.push(first.clone());
     items.extend(fields.take(count).map(|(_, value)| value));
@@ -300,7 +331,9 @@ fn wire_value_as(vm: &mut Vm, v: &WireValue, serializer: JValue) -> PR {
     }
 
     // Message-typed field: hand the embedded bytes to the child serializer.
-    let WireValue::Bytes(bytes) = v else { return Err(npe(vm)); };
+    let WireValue::Bytes(bytes) = v else {
+        return Err(npe(vm));
+    };
     let fields = parse_wire(bytes).map_err(|_| npe(vm))?;
     let child_decoder = new_decoder(vm, fields)?;
     invoke_deserialize(vm, serializer, child_decoder)
@@ -332,19 +365,21 @@ pub(crate) fn p_decode_serializable_element(vm: &mut Vm, args: &[JValue]) -> PR 
 // Synthetic default arguments follow the input and never participate in selection.
 fn pb_decode<const BUFFERED: bool>(vm: &mut Vm, args: &[JValue]) -> PR {
     use std::borrow::Cow;
-    let [_, serializer, source, ..] = args else { return Err(npe(vm)); };
+    let [_, serializer, source, ..] = args else {
+        return Err(npe(vm));
+    };
     let data = match unread_bytes(vm, *source) {
         Some(bytes) if BUFFERED => Cow::Borrowed(bytes),
-        _ => Cow::Owned(bytes_of(vm, *source).filter(|b| BUFFERED || !b.is_empty()).ok_or_else(|| npe(vm))?),
+        _ => Cow::Owned(
+            bytes_of(vm, *source)
+                .filter(|b| BUFFERED || !b.is_empty())
+                .ok_or_else(|| npe(vm))?,
+        ),
     };
     let len = data.len();
     let fields = parse_wire(&data).map_err(|e| iae(vm, format!("invalid protobuf: {e}")))?;
     if !BUFFERED && std::env::var("DEXVM_TRACE").is_ok() {
-        eprintln!(
-            "PROTO pb_decode data_len={} fields={}",
-            len,
-            fields.len(),
-        );
+        eprintln!("PROTO pb_decode data_len={} fields={}", len, fields.len(),);
         for (f, v) in &fields {
             let desc = match v {
                 WireValue::Varint(i) => format!("varint({i})"),
@@ -409,26 +444,58 @@ pub(crate) static PROTO_TABLE: &[NativeEntry] = binding_table! {
 #[test]
 fn decode_entry_points_dispatch_to_the_strategy_and_preserve_the_cursor() {
     with_vm(|vm| {
-        vm.register_native(ne!("Ltest/ReadTag;", "deserialize",
-            "(Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;", true, |vm, args| {
+        vm.register_native(ne!(
+            "Ltest/ReadTag;",
+            "deserialize",
+            "(Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;",
+            true,
+            |vm, args| {
                 let decoder = args[1];
-                assert_eq!(p_decode_element_index(vm, &[decoder, JValue::Null])?, JValue::Int(0));
+                assert_eq!(
+                    p_decode_element_index(vm, &[decoder, JValue::Null])?,
+                    JValue::Int(0)
+                );
                 p_decode_int_element(vm, &[decoder])
-            })).unwrap();
+            }
+        ))
+        .unwrap();
         let strategy = opaque_object(vm, "Ltest/ReadTag;").unwrap();
-        let source = alloc(vm, "Lokio/Buffer;", Native::OkioBuf {
-            bytes: vec![0, 8, 42].into(), pos: 1,
-        }).unwrap();
+        let source = alloc(
+            vm,
+            "Lokio/Buffer;",
+            Native::OkioBuf {
+                bytes: vec![0, 8, 42].into(),
+                pos: 1,
+            },
+        )
+        .unwrap();
         let array = byte_array(vm, vec![8, 42]).unwrap();
         let mut tested = 0;
-        for entry in PROTO_TABLE.iter().filter(|e| e.name.starts_with("decodeFrom")) {
-            let input = if entry.name == "decodeFromBufferedSource" { source } else { array };
-            let format = opaque_object(vm, if entry.instance { entry.class } else { PROTO_BUF }).unwrap();
+        for entry in PROTO_TABLE
+            .iter()
+            .filter(|e| e.name.starts_with("decodeFrom"))
+        {
+            let input = if entry.name == "decodeFromBufferedSource" {
+                source
+            } else {
+                array
+            };
+            let format = opaque_object(
+                vm,
+                if entry.instance {
+                    entry.class
+                } else {
+                    PROTO_BUF
+                },
+            )
+            .unwrap();
             let result = if entry.instance {
                 vm.invoke_virtual_args(format, entry.name, entry.sig, vec![strategy, input])
             } else {
                 let mut args = vec![format, strategy, input];
-                if entry.name.ends_with("$default") { args.extend([JValue::Int(0), JValue::Null]); }
+                if entry.name.ends_with("$default") {
+                    args.extend([JValue::Int(0), JValue::Null]);
+                }
                 vm.invoke_static(entry.class, entry.name, entry.sig, args)
             };
             assert_eq!(result.unwrap(), JValue::Int(42));
@@ -442,19 +509,36 @@ fn decode_entry_points_dispatch_to_the_strategy_and_preserve_the_cursor() {
 #[test]
 fn repeated_fields_stop_at_the_next_tag_and_unknown_fields_are_skipped() {
     with_vm(|vm| {
-        let desc = alloc(vm, "Lkotlinx/serialization/descriptors/SerialDescriptor;", Native::SerialDescriptor {
-            name: "Test".into(), elements: vec!["a".into(), "b".into()], element_annotations: vec![vec![], vec![]],
-        }).unwrap();
-        let child = alloc(vm, "Lkotlinx/serialization/internal/IntSerializer;",
-            Native::PrimitiveSerializer(PrimitiveSerializerKind::Int)).unwrap();
+        let desc = alloc(
+            vm,
+            "Lkotlinx/serialization/descriptors/SerialDescriptor;",
+            Native::SerialDescriptor {
+                name: "Test".into(),
+                elements: vec!["a".into(), "b".into()],
+                element_annotations: vec![vec![], vec![]],
+            },
+        )
+        .unwrap();
+        let child = alloc(
+            vm,
+            "Lkotlinx/serialization/internal/IntSerializer;",
+            Native::PrimitiveSerializer(PrimitiveSerializerKind::Int),
+        )
+        .unwrap();
         let fields = parse_wire(&[24, 0, 8, 5, 8, 7, 16, 9, 8, 11]).unwrap();
         let decoder = new_decoder(vm, fields).unwrap();
         let args = [decoder, desc];
         assert_eq!(p_decode_element_index(vm, &args).unwrap(), JValue::Int(0));
         let list = proto_list_deserialize(vm, decoder, child).unwrap();
-        assert_eq!(coll_elems(vm, list).unwrap(), [JValue::Int(5), JValue::Int(7)]);
+        assert_eq!(
+            coll_elems(vm, list).unwrap(),
+            [JValue::Int(5), JValue::Int(7)]
+        );
         for (index, value) in [(1, 9), (0, 11)] {
-            assert_eq!(p_decode_element_index(vm, &args).unwrap(), JValue::Int(index));
+            assert_eq!(
+                p_decode_element_index(vm, &args).unwrap(),
+                JValue::Int(index)
+            );
             assert_eq!(p_decode_int_element(vm, &args).unwrap(), JValue::Int(value));
             assert!(p_decode_int_element(vm, &args).is_err());
         }

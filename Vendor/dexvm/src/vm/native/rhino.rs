@@ -38,9 +38,11 @@ impl ScriptAllocator {
     };
 
     fn admit(&mut self, size: usize, previous: usize) -> bool {
-        if size > MAX_SCRIPT_HEAP || !self.budget.permits_growth(
-            (size.next_multiple_of(Self::ALIGNMENT) + Self::HEADER).saturating_sub(previous),
-        ) {
+        if size > MAX_SCRIPT_HEAP
+            || !self.budget.permits_growth(
+                (size.next_multiple_of(Self::ALIGNMENT) + Self::HEADER).saturating_sub(previous),
+            )
+        {
             self.denied.set(self.denied.get().max(size));
             return false;
         }
@@ -62,7 +64,8 @@ impl ScriptAllocator {
 
     fn record(&self, pointer: *mut u8, previous: usize) -> *mut u8 {
         if !pointer.is_null() {
-            self.budget.resize(previous, unsafe { Self::charged_size(pointer) });
+            self.budget
+                .resize(previous, unsafe { Self::charged_size(pointer) });
         }
         pointer
     }
@@ -247,7 +250,11 @@ fn new_object(vm: &mut Vm, args: &[JValue]) -> R {
     if matches!(representation(vm, args[1]), Some(Representation::Sealed)) {
         vm.execution.check().map_err(nat_fatal)?;
         if !vm.arena.can_reserve_native_object(0) {
-            return Err(guest_exception(vm, "Ljava/lang/OutOfMemoryError;", "guest script heap quota exhausted"));
+            return Err(guest_exception(
+                vm,
+                "Ljava/lang/OutOfMemoryError;",
+                "guest script heap quota exhausted",
+            ));
         }
         let denied = Rc::new(Cell::new(0));
         let runtime = Runtime::new_with_alloc(ScriptAllocator {
@@ -482,9 +489,10 @@ fn from_js(vm: &mut Vm, scope: &Rc<Scope>, value: Value<'_>) -> R {
     if let Some(buffer) = ArrayBuffer::from_value(value.clone()) {
         // SAFETY: only check the allocation budget and copy while borrowing JS memory.
         // Neither operation can execute JS or detach the buffer.
-        let bytes = unsafe { buffer.as_bytes() }
-            .ok_or_else(|| iae(vm, "detached script buffer"))?;
-        vm.check_array_allocation("B", bytes.len()).map_err(nat_fatal)?;
+        let bytes =
+            unsafe { buffer.as_bytes() }.ok_or_else(|| iae(vm, "detached script buffer"))?;
+        vm.check_array_allocation("B", bytes.len())
+            .map_err(nat_fatal)?;
         let bytes = bytes.iter().map(|&byte| byte as i8).collect::<Vec<_>>();
         let value = alloc_arr(vm, "B", bytes.len(), || ArrayData::Byte(bytes))?;
         return stored(vm, BUFFER, Representation::Buffer(value));

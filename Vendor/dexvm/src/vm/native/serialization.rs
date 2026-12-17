@@ -601,9 +601,14 @@ fn object_members(vm: &Vm, element: JValue) -> &[(String, JsonVal)] {
 }
 
 fn member_by_index(vm: &Vm, element: JValue, descriptor: JValue, index: i32) -> Option<&JsonVal> {
-    let Native::SerialDescriptor { elements, .. } = payload(vm, descriptor)? else { return None };
+    let Native::SerialDescriptor { elements, .. } = payload(vm, descriptor)? else {
+        return None;
+    };
     let name = elements.get(index as usize)?;
-    object_members(vm, element).iter().find(|(key, _)| key == name).map(|(_, value)| value)
+    object_members(vm, element)
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value)
 }
 
 // ---------------------------------------------------------------------------
@@ -621,9 +626,14 @@ pub(crate) fn invoke_deserialize(vm: &mut Vm, serializer: JValue, decoder: JValu
             "deserialize: null serializer".into(),
         )));
     };
-    vm.invoke_instance_slice(InvokeKind::Interface, serializer,
-        "deserialize", "(Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;", &[decoder],
-    ).map_err(nat_fatal)
+    vm.invoke_instance_slice(
+        InvokeKind::Interface,
+        serializer,
+        "deserialize",
+        "(Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;",
+        &[decoder],
+    )
+    .map_err(nat_fatal)
 }
 
 /// Invokes the extension's generated `serializer.serialize(encoder, value)`.
@@ -638,9 +648,14 @@ fn invoke_serialize(
             "serialize: null serializer".into(),
         )));
     };
-    vm.invoke_instance_slice(InvokeKind::Interface, serializer,
-        "serialize", "(Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V", &[encoder, value],
-    ).map_err(nat_fatal)?;
+    vm.invoke_instance_slice(
+        InvokeKind::Interface,
+        serializer,
+        "serialize",
+        "(Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V",
+        &[encoder, value],
+    )
+    .map_err(nat_fatal)?;
     Ok(())
 }
 
@@ -839,7 +854,12 @@ pub(crate) fn json_encode_to_json_element(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) fn okio_decode_from_buffered_source(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[2] => Native::OkioBuf { bytes, pos });
     let window = ByteWindow::remaining(bytes, *pos);
-    decode_document(vm, args, &String::from_utf8_lossy(window.slice()), json_module_of(vm, args[0]))
+    decode_document(
+        vm,
+        args,
+        &String::from_utf8_lossy(window.slice()),
+        json_module_of(vm, args[0]),
+    )
 }
 
 /// `OkioStreamsKt.encodeToBufferedSink(json, strategy, value, sink)`.
@@ -865,19 +885,16 @@ pub(crate) fn json_element_companion_serializer(vm: &mut Vm, _args: &[JValue]) -
 
 /// Lazy materializer for the `JsonElement.Companion` static field.
 pub(crate) fn lazy_json_element_companion(vm: &mut Vm) -> JValue {
-    opaque_object(vm, "Lkotlinx/serialization/json/JsonElement$Companion;")
-    .unwrap_or(JValue::Null)
+    opaque_object(vm, "Lkotlinx/serialization/json/JsonElement$Companion;").unwrap_or(JValue::Null)
 }
 
 pub(crate) fn lazy_json_default(vm: &mut Vm) -> JValue {
-    opaque_object(vm, "Lkotlinx/serialization/json/Json$Default;")
-    .unwrap_or(JValue::Null)
+    opaque_object(vm, "Lkotlinx/serialization/json/Json$Default;").unwrap_or(JValue::Null)
 }
 
 /// Lazy materializer for the `JsonObject.Companion` static field.
 pub(crate) fn lazy_json_object_companion(vm: &mut Vm) -> JValue {
-    opaque_object(vm, "Lkotlinx/serialization/json/JsonObject$Companion;")
-    .unwrap_or(JValue::Null)
+    opaque_object(vm, "Lkotlinx/serialization/json/JsonObject$Companion;").unwrap_or(JValue::Null)
 }
 
 // ---------------------------------------------------------------------------
@@ -915,7 +932,11 @@ pub(crate) fn dec_decode_element_index(vm: &mut Vm, args: &[JValue]) -> R {
     let Some(Native::SerialDescriptor { elements, .. }) = payload(vm, args[1]) else {
         return Ok(JValue::Int(-1));
     };
-    let next = members.iter().zip(elements).enumerate().skip(*index as usize)
+    let next = members
+        .iter()
+        .zip(elements)
+        .enumerate()
+        .skip(*index as usize)
         .find(|(_, ((key, _), name))| key == *name);
     if let Some((i, _)) = next {
         require_payload!(mut vm, args[0] => Native::JsonDecoder { index, .. });
@@ -956,16 +977,22 @@ pub(crate) fn dec_decode_int_element(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn decode_integral_member<T: JsonNumber>(vm: &mut Vm, args: &[JValue]) -> R {
-    Ok(member_primitive(vm, args).and_then(|v| T::convert(v, NumberMode::Member))
-        .unwrap_or_default().register())
+    Ok(member_primitive(vm, args)
+        .and_then(|v| T::convert(v, NumberMode::Member))
+        .unwrap_or_default()
+        .register())
 }
 
 fn decode_float(vm: &mut Vm, value: Option<f64>) -> R {
-    value.map(|v| JValue::Float(v as f32)).ok_or_else(|| iae(vm, "Invalid float value"))
+    value
+        .map(|v| JValue::Float(v as f32))
+        .ok_or_else(|| iae(vm, "Invalid float value"))
 }
 
 fn decode_double(vm: &mut Vm, value: Option<f64>) -> R {
-    value.map(JValue::Double).ok_or_else(|| iae(vm, "Invalid double value"))
+    value
+        .map(JValue::Double)
+        .ok_or_else(|| iae(vm, "Invalid double value"))
 }
 
 /// Converts a JSON number or numeric string to a decimal value.
@@ -1019,7 +1046,10 @@ fn decode_member(vm: &mut Vm, args: &[JValue], nullable: bool) -> R {
         return Ok(JValue::Null);
     }
     if vm.trace_enabled {
-        eprintln!("DEXVM_TRACE decodeSerializableElement idx={index} child={:?}", summary_of(&child));
+        eprintln!(
+            "DEXVM_TRACE decodeSerializableElement idx={index} child={:?}",
+            summary_of(&child)
+        );
     }
     let node = alloc_json_node(vm, child)?;
     run_serializer(vm, args[3], node, module)
@@ -1132,13 +1162,21 @@ pub(crate) fn builtin_get_nullable(_vm: &mut Vm, args: &[JValue]) -> R {
     Ok(args[0])
 }
 
-pub(crate) fn lazy_primitive_serializer(vm: &mut Vm, desc: &str, kind: PrimitiveSerializerKind) -> JValue {
+pub(crate) fn lazy_primitive_serializer(
+    vm: &mut Vm,
+    desc: &str,
+    kind: PrimitiveSerializerKind,
+) -> JValue {
     alloc(vm, desc, Native::PrimitiveSerializer(kind)).unwrap_or(JValue::Null)
 }
 
 pub(crate) fn lazy_json_element_serializer(vm: &mut Vm) -> JValue {
-    alloc(vm, "Lkotlinx/serialization/json/JsonElementSerializer;", Native::JsonElementSerializer)
-        .expect("JsonElementSerializer singleton")
+    alloc(
+        vm,
+        "Lkotlinx/serialization/json/JsonElementSerializer;",
+        Native::JsonElementSerializer,
+    )
+    .expect("JsonElementSerializer singleton")
 }
 
 // ---------------------------------------------------------------------------
@@ -1217,7 +1255,8 @@ pub(crate) fn array_list_serializer_deserialize(vm: &mut Vm, args: &[JValue]) ->
         // protobuf: consume the repeated field's consecutive wire entries.
         #[cfg(feature = "proto")]
         Some(Native::ProtoDecoder { .. }) => {
-            let child = require_payload!(vm, args[0] => Native::ArrayListSerializer { child } => *child);
+            let child =
+                require_payload!(vm, args[0] => Native::ArrayListSerializer { child } => *child);
             crate::vm::native::proto::proto_list_deserialize(vm, args[1], child)
         }
         _ => Err(npe(vm)),
@@ -1276,9 +1315,13 @@ fn serializers_module_builder_init(vm: &mut Vm, args: &[JValue]) -> R {
 /// `PolymorphicModuleBuilder.<init>(base, serializer)` — opens one
 /// polymorphic base registration.
 fn polymorphic_module_builder_init(vm: &mut Vm, args: &[JValue]) -> R {
-    initialize_receiver!(vm, args, Native::SerializersModule {
-        polys: vec![(args[1], Vec::new(), None)],
-    })
+    initialize_receiver!(
+        vm,
+        args,
+        Native::SerializersModule {
+            polys: vec![(args[1], Vec::new(), None)],
+        }
+    )
 }
 
 /// `PolymorphicModuleBuilder.subclass(kclass, serializer)` — registers a
@@ -1373,9 +1416,15 @@ fn serializer_descriptor_name(vm: &mut Vm, serializer: JValue) -> Result<String,
     let JValue::Obj(_) = serializer else {
         return Ok(String::new());
     };
-    let desc = vm.invoke_instance_slice(InvokeKind::Interface, serializer,
-        "getDescriptor", "()Lkotlinx/serialization/descriptors/SerialDescriptor;", &[],
-    ).map_err(nat_fatal)?;
+    let desc = vm
+        .invoke_instance_slice(
+            InvokeKind::Interface,
+            serializer,
+            "getDescriptor",
+            "()Lkotlinx/serialization/descriptors/SerialDescriptor;",
+            &[],
+        )
+        .map_err(nat_fatal)?;
     match payload(vm, desc) {
         Some(Native::SerialDescriptor { name, .. }) => Ok(name.clone()),
         _ => Ok(String::new()),
@@ -1519,11 +1568,19 @@ fn json_class_discriminator(vm: &mut Vm, _args: &[JValue]) -> R {
 }
 
 fn descriptor_payload(name: String) -> Native {
-    Native::SerialDescriptor { name, elements: Vec::new(), element_annotations: Vec::new() }
+    Native::SerialDescriptor {
+        name,
+        elements: Vec::new(),
+        element_annotations: Vec::new(),
+    }
 }
 
 fn new_descriptor(vm: &mut Vm, name: String) -> R {
-    alloc(vm, "Lkotlinx/serialization/internal/PluginGeneratedSerialDescriptor;", descriptor_payload(name))
+    alloc(
+        vm,
+        "Lkotlinx/serialization/internal/PluginGeneratedSerialDescriptor;",
+        descriptor_payload(name),
+    )
 }
 
 // Generated serializers populate either descriptor with subsequent addElement calls.
@@ -1563,7 +1620,10 @@ fn list_serializer(vm: &mut Vm, args: &[JValue]) -> R {
 
 /// `BuiltinSerializersKt.MapSerializer(k, v)`.
 fn map_serializer(vm: &mut Vm, _args: &[JValue]) -> R {
-    opaque_object(vm, "Lkotlinx/serialization/internal/LinkedHashMapSerializer;")
+    opaque_object(
+        vm,
+        "Lkotlinx/serialization/internal/LinkedHashMapSerializer;",
+    )
 }
 
 /// `BuiltinSerializersKt.serializer(StringCompanionObject)`.
@@ -1717,8 +1777,12 @@ fn decode_primitive(vm: &mut Vm, kind: PrimitiveSerializerKind, element: JValue)
             box_value(vm, flag)
         }
         PrimitiveSerializerKind::String => Ok(new_str(vm, &jsonval_to_string(value))),
-        PrimitiveSerializerKind::Int => Ok(i32::convert(value, NumberMode::Serializer).unwrap_or_default().register()),
-        PrimitiveSerializerKind::Long => Ok(i64::convert(value, NumberMode::Serializer).unwrap_or_default().register()),
+        PrimitiveSerializerKind::Int => Ok(i32::convert(value, NumberMode::Serializer)
+            .unwrap_or_default()
+            .register()),
+        PrimitiveSerializerKind::Long => Ok(i64::convert(value, NumberMode::Serializer)
+            .unwrap_or_default()
+            .register()),
         PrimitiveSerializerKind::Float => decode_float(vm, decimal_value(value)),
         PrimitiveSerializerKind::Double => decode_double(vm, decimal_value(value)),
     }
@@ -1921,7 +1985,12 @@ fn json_object_entry_set(vm: &mut Vm, args: &[JValue]) -> R {
 
 // A nullable getter rejects booleans. Only non-null integral getters
 // coerce them to zero or one; floating-point getters default to zero.
-enum NumberMode { Primitive, Nullable, Member, Serializer }
+enum NumberMode {
+    Primitive,
+    Nullable,
+    Member,
+    Serializer,
+}
 
 trait JsonNumber: Operand + Default + std::str::FromStr {
     fn convert(value: &JsonVal, mode: NumberMode) -> Option<Self>;
@@ -1931,14 +2000,25 @@ trait JsonNumber: Operand + Default + std::str::FromStr {
 macro_rules! json_number {
     ($ty:ty, $integral:literal, $variant:ident) => {
         impl JsonNumber for $ty {
-            fn encode(self) -> JsonVal { JsonVal::$variant(self.into()) }
+            fn encode(self) -> JsonVal {
+                JsonVal::$variant(self.into())
+            }
 
             fn convert(value: &JsonVal, mode: NumberMode) -> Option<Self> {
                 match value {
                     JsonVal::Int(i) => Some(*i as Self),
                     JsonVal::Double(d) => Some(*d as Self),
-                    JsonVal::Bool(b) if $integral && matches!(mode, NumberMode::Primitive | NumberMode::Member) => Some(u8::from(*b) as Self),
-                    JsonVal::Str(s) if matches!(mode, NumberMode::Member | NumberMode::Serializer) => s.parse().ok(),
+                    JsonVal::Bool(b)
+                        if $integral
+                            && matches!(mode, NumberMode::Primitive | NumberMode::Member) =>
+                    {
+                        Some(u8::from(*b) as Self)
+                    }
+                    JsonVal::Str(s)
+                        if matches!(mode, NumberMode::Member | NumberMode::Serializer) =>
+                    {
+                        s.parse().ok()
+                    }
                     JsonVal::Str(s) => s.trim().parse().ok(),
                     _ => None,
                 }
@@ -1954,7 +2034,9 @@ json_number!(f64, false, Double);
 
 fn json_number<T: JsonNumber>(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::Json(value));
-    Ok(T::convert(value, NumberMode::Primitive).unwrap_or_default().register())
+    Ok(T::convert(value, NumberMode::Primitive)
+        .unwrap_or_default()
+        .register())
 }
 
 fn json_number_or_null<T: JsonNumber>(vm: &mut Vm, args: &[JValue]) -> R {
@@ -2280,32 +2362,60 @@ mod tests {
             let yes = alloc_json_node(vm, JsonVal::Bool(true)).unwrap();
             assert_eq!(json_number::<i32>(vm, &[yes]).unwrap(), JValue::Int(1));
             assert_eq!(json_number::<f64>(vm, &[yes]).unwrap(), JValue::Double(0.0));
-            assert_eq!(json_number_or_null::<i64>(vm, &[yes]).unwrap(), JValue::Null);
+            assert_eq!(
+                json_number_or_null::<i64>(vm, &[yes]).unwrap(),
+                JValue::Null
+            );
             let text = alloc_json_node(vm, JsonVal::Str(" 4294967297 ".into())).unwrap();
             let long = json_number_or_null::<i64>(vm, &[text]).unwrap();
-            assert!(matches!(payload(vm, long), Some(Native::LongBox(4294967297))));
-            assert_eq!(json_number_or_null::<i32>(vm, &[text]).unwrap(), JValue::Null);
+            assert!(matches!(
+                payload(vm, long),
+                Some(Native::LongBox(4294967297))
+            ));
+            assert_eq!(
+                json_number_or_null::<i32>(vm, &[text]).unwrap(),
+                JValue::Null
+            );
         });
     }
 
     #[test]
     fn member_codec_preserves_long_width_and_rejects_padded_numbers() {
         with_vm(|vm| {
-            let descriptor = alloc(vm, "Ljava/lang/Object;", Native::SerialDescriptor {
-                name: "Record".into(), elements: vec!["large".into(), "padded".into()],
-                element_annotations: vec![vec![], vec![]],
-            }).unwrap();
-            let tree = alloc_json_node(vm, JsonVal::Object(vec![
-                ("large".into(), i64::MAX.encode()),
-                ("padded".into(), JsonVal::Str(" 42 ".into())),
-            ])).unwrap();
+            let descriptor = alloc(
+                vm,
+                "Ljava/lang/Object;",
+                Native::SerialDescriptor {
+                    name: "Record".into(),
+                    elements: vec!["large".into(), "padded".into()],
+                    element_annotations: vec![vec![], vec![]],
+                },
+            )
+            .unwrap();
+            let tree = alloc_json_node(
+                vm,
+                JsonVal::Object(vec![
+                    ("large".into(), i64::MAX.encode()),
+                    ("padded".into(), JsonVal::Str(" 42 ".into())),
+                ]),
+            )
+            .unwrap();
             let decoder = json_decoder(vm, tree, None).unwrap();
             let args = [decoder, descriptor];
             assert_eq!(dec_decode_element_index(vm, &args).unwrap(), JValue::Int(0));
-            assert_eq!(decode_integral_member::<i64>(vm, &[decoder, descriptor, JValue::Int(0)]).unwrap(), JValue::Long(i64::MAX));
+            assert_eq!(
+                decode_integral_member::<i64>(vm, &[decoder, descriptor, JValue::Int(0)]).unwrap(),
+                JValue::Long(i64::MAX)
+            );
             assert_eq!(dec_decode_element_index(vm, &args).unwrap(), JValue::Int(1));
-            assert_eq!(dec_decode_int_element(vm, &[decoder, descriptor, JValue::Int(1)]).unwrap(), JValue::Int(0));
-            assert_eq!(dec_decode_element_index(vm, &args).unwrap(), JValue::Int(-1));
+            assert_eq!(
+                dec_decode_int_element(vm, &[decoder, descriptor, JValue::Int(1)]).unwrap(),
+                JValue::Int(0)
+            );
+            assert_eq!(
+                dec_decode_element_index(vm, &args).unwrap(),
+                JValue::Int(-1)
+            );
         });
     }
 
@@ -2313,10 +2423,17 @@ mod tests {
     fn sdk_singletons_preserve_false_and_json_trees() {
         let vm = &mut Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         let tree = alloc_json_node(vm, JsonVal::Bool(false)).unwrap();
-        let boolean = crate::vm::native::test_support::singleton(vm, "Lkotlinx/serialization/internal/BooleanSerializer;", "INSTANCE");
+        let boolean = crate::vm::native::test_support::singleton(
+            vm,
+            "Lkotlinx/serialization/internal/BooleanSerializer;",
+            "INSTANCE",
+        );
         let value = run_serializer(vm, boolean, tree, None).unwrap();
         assert!(matches!(payload(vm, value), Some(Native::BoolBox(false))));
-        assert!(matches!(run_serializer_encode(vm, boolean, value).unwrap(), JsonVal::Bool(false)));
+        assert!(matches!(
+            run_serializer_encode(vm, boolean, value).unwrap(),
+            JsonVal::Bool(false)
+        ));
         let element = lazy_json_element_serializer(vm);
         assert_eq!(run_serializer(vm, element, tree, None).unwrap(), tree);
         let invalid = alloc_json_node(vm, JsonVal::Int(42)).unwrap();

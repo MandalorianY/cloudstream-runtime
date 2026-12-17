@@ -34,7 +34,11 @@ fn quickjs_create(vm: &mut Vm, _args: &[JValue]) -> R {
     let Some(heap_limit) = heap_limits.iter().copied().find(|&bytes| {
         vm.arena.can_reserve_native_object(bytes) && vm.execution.check_allocation(bytes).is_ok()
     }) else {
-        return Err(guest_exception(vm, "Ljava/lang/OutOfMemoryError;", "guest JavaScript heap reservation denied"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/OutOfMemoryError;",
+            "guest JavaScript heap reservation denied",
+        ));
     };
     log::debug!("quickjs: creating engine");
     let rt = Runtime::new().map_err(|e| iae(vm, format!("quickjs runtime: {e}")))?;
@@ -69,7 +73,10 @@ fn quickjs_releases_the_heap_reservation_when_the_engine_is_reclaimed() {
     vm.arena.limits.bytes = 34 * 1024 * 1024;
     vm.arena.enforce_limits = true;
     let engine = quickjs_create(&mut vm, &[]).unwrap();
-    assert!(matches!(quickjs_create(&mut vm, &[]), Err(NatErr::Throw(_))));
+    assert!(matches!(
+        quickjs_create(&mut vm, &[]),
+        Err(NatErr::Throw(_))
+    ));
     assert!(vm.arena.reclaim(engine.as_obj()));
     assert!(quickjs_create(&mut vm, &[]).is_ok());
 }
@@ -122,7 +129,9 @@ fn quickjs_compile(vm: &mut Vm, args: &[JValue]) -> R {
         _ => jstr(vm, args[2]).unwrap_or_default(),
     };
     let host = quickjs_payload(vm, args[0])?;
-    vm.execution.check_allocation(src.capacity().saturating_add(name.capacity())).map_err(nat_fatal)?;
+    vm.execution
+        .check_allocation(src.capacity().saturating_add(name.capacity()))
+        .map_err(nat_fatal)?;
     let mut next = host.next.borrow_mut();
     let token = *next;
     *next += 1;

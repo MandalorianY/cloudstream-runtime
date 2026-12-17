@@ -39,14 +39,11 @@ fn json_to_jvalue(vm: &mut Vm, v: &Json) -> Result<JValue, String> {
         Json::Number(n) => {
             if let Some(i) = n.as_i64() {
                 match i32::try_from(i) {
-                    Ok(i) => box_value::<i32>(vm, i)
-                        .map_err(|e| format!("alloc: {e:?}")),
-                    Err(_) => box_value::<i64>(vm, i)
-                        .map_err(|e| format!("alloc: {e:?}")),
+                    Ok(i) => box_value::<i32>(vm, i).map_err(|e| format!("alloc: {e:?}")),
+                    Err(_) => box_value::<i64>(vm, i).map_err(|e| format!("alloc: {e:?}")),
                 }
             } else if let Some(f) = n.as_f64() {
-                box_value::<f64>(vm, f)
-                    .map_err(|e| format!("alloc: {e:?}"))
+                box_value::<f64>(vm, f).map_err(|e| format!("alloc: {e:?}"))
             } else {
                 Ok(JValue::Null)
             }
@@ -222,7 +219,11 @@ fn next_json(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(mut vm, args[0] => Native::JsonCursor { source, position });
     let mut stream = serde_json::Deserializer::from_str(&source[*position..]).into_iter::<Json>();
     let Some(Ok(value)) = stream.next() else {
-        return Err(guest_exception(vm, "Lorg/json/JSONException;", "Invalid or missing JSON value"));
+        return Err(guest_exception(
+            vm,
+            "Lorg/json/JSONException;",
+            "Invalid or missing JSON value",
+        ));
     };
     *position += stream.byte_offset();
     if value.is_null() {
@@ -258,7 +259,11 @@ fn parse_json_text(vm: &mut Vm, text: &str, want_array: bool) -> R {
         }
         value if !want_array => json_to_jvalue(vm, &value)
             .map_err(|e| nat_fatal(JvmError::Resolution(format!("JSON parse error: {e}")))),
-        _ => Err(guest_exception(vm, "Lorg/json/JSONException;", "JSON parse error: expected array")),
+        _ => Err(guest_exception(
+            vm,
+            "Lorg/json/JSONException;",
+            "JSON parse error: expected array",
+        )),
     }
 }
 
@@ -367,7 +372,10 @@ fn json_opt_string(vm: &mut Vm, args: &[JValue]) -> R {
 // Object and array overloads differ only in how they locate a value.
 fn opt_integer<T: Operand + Default>(vm: &mut Vm, args: &[JValue], lookup: NativeFn) -> R {
     let value = lookup(vm, args)?;
-    let fallback = args.get(2).copied().unwrap_or_else(|| T::default().register());
+    let fallback = args
+        .get(2)
+        .copied()
+        .unwrap_or_else(|| T::default().register());
     Ok(json_integral(vm, value, fallback))
 }
 
@@ -447,7 +455,11 @@ fn json_array_init(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn json_array_init_collection(vm: &mut Vm, args: &[JValue]) -> R {
-    let values = if args[1].is_null_ref() { Vec::new() } else { coll_elems(vm, args[1])? };
+    let values = if args[1].is_null_ref() {
+        Vec::new()
+    } else {
+        coll_elems(vm, args[1])?
+    };
     let mut wrapped = Vec::with_capacity(values.len());
     let mut remaining = 20_000usize;
     for value in values {
@@ -458,14 +470,22 @@ fn json_array_init_collection(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn json_wrap(vm: &mut Vm, value: JValue, depth: usize, remaining: &mut usize) -> R {
     if depth >= 32 || *remaining == 0 {
-        return Err(guest_exception(vm, "Lorg/json/JSONException;", "JSON collection limit"));
+        return Err(guest_exception(
+            vm,
+            "Lorg/json/JSONException;",
+            "JSON collection limit",
+        ));
     }
     *remaining -= 1;
     match payload(vm, value) {
-        Some(Native::List(values) | Native::Set(values) | Native::Array(ArrayData::Obj(values))) => {
+        Some(
+            Native::List(values) | Native::Set(values) | Native::Array(ArrayData::Obj(values)),
+        ) => {
             let values = values.clone();
             let mut array = Vec::with_capacity(values.len());
-            for value in values { array.push(json_wrap(vm, value, depth + 1, remaining)?); }
+            for value in values {
+                array.push(json_wrap(vm, value, depth + 1, remaining)?);
+            }
             alloc(vm, "Lorg/json/JSONArray;", Native::JsonArr(array))
         }
         Some(Native::Map(entries)) => {
@@ -516,7 +536,11 @@ fn json_array_get_int(vm: &mut Vm, args: &[JValue]) -> R {
     let value = json_array_get(vm, args)?;
     let result = json_integral(vm, value, JValue::Null);
     if result.is_null_ref() {
-        return Err(guest_exception(vm, "Lorg/json/JSONException;", "JSONArray value cannot be converted to int"));
+        return Err(guest_exception(
+            vm,
+            "Lorg/json/JSONException;",
+            "JSONArray value cannot be converted to int",
+        ));
     }
     Ok(result)
 }
@@ -548,7 +572,11 @@ fn json_array_put_bool(vm: &mut Vm, args: &[JValue]) -> R {
 fn json_array_put_double(vm: &mut Vm, args: &[JValue]) -> R {
     let number = double_of(vm, args[1]);
     if !number.is_finite() {
-        return Err(guest_exception(vm, "Lorg/json/JSONException;", "Non-finite number"));
+        return Err(guest_exception(
+            vm,
+            "Lorg/json/JSONException;",
+            "Non-finite number",
+        ));
     }
     let value = box_value::<f64>(vm, number)?;
     json_array_put(vm, &[args[0], value])
@@ -697,7 +725,9 @@ fn array_is_null_distinguishes_explicit_null_and_missing_from_text() {
     vm.register_natives();
     let array = json_to_jvalue(&mut vm, &serde_json::json!([null, "null", false])).unwrap();
     for (index, expected) in [(-1, 1), (0, 1), (1, 0), (2, 0), (3, 1)] {
-        let value = vm.invoke_virtual_args(array, "isNull", "(I)Z", vec![JValue::Int(index)]).unwrap();
+        let value = vm
+            .invoke_virtual_args(array, "isNull", "(I)Z", vec![JValue::Int(index)])
+            .unwrap();
         assert_eq!(value, JValue::Int(expected));
     }
 }
@@ -708,10 +738,21 @@ fn array_get_int_coerces_numbers_but_throws_for_missing_and_malformed() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let number = vm.alloc_string("-42.9");
     let bad = vm.alloc_string("not a number");
-    let array = alloc(&mut vm, "Lorg/json/JSONArray;", Native::JsonArr(vec![number, bad])).unwrap();
-    assert_eq!(json_array_get_int(&mut vm, &[array, JValue::Int(0)]).unwrap(), JValue::Int(-42));
+    let array = alloc(
+        &mut vm,
+        "Lorg/json/JSONArray;",
+        Native::JsonArr(vec![number, bad]),
+    )
+    .unwrap();
+    assert_eq!(
+        json_array_get_int(&mut vm, &[array, JValue::Int(0)]).unwrap(),
+        JValue::Int(-42)
+    );
     for index in [-1, 1, 2] {
-        assert!(matches!(json_array_get_int(&mut vm, &[array, JValue::Int(index)]), Err(NatErr::Throw(_))));
+        assert!(matches!(
+            json_array_get_int(&mut vm, &[array, JValue::Int(index)]),
+            Err(NatErr::Throw(_))
+        ));
     }
 }
 
@@ -739,8 +780,20 @@ fn tokener_advances_by_one_value_including_quoted_json() {
 fn array_primitive_put_preserves_types_and_rejects_nonfinite_values() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let array = alloc(&mut vm, "Lorg/json/JSONArray;", Native::JsonArr(vec![])).unwrap();
-    vm.invoke_virtual_args(array, "put", "(Z)Lorg/json/JSONArray;", vec![JValue::Int(1)]).unwrap();
-    vm.invoke_virtual_args(array, "put", "(D)Lorg/json/JSONArray;", vec![JValue::Double(1.25)]).unwrap();
+    vm.invoke_virtual_args(
+        array,
+        "put",
+        "(Z)Lorg/json/JSONArray;",
+        vec![JValue::Int(1)],
+    )
+    .unwrap();
+    vm.invoke_virtual_args(
+        array,
+        "put",
+        "(D)Lorg/json/JSONArray;",
+        vec![JValue::Double(1.25)],
+    )
+    .unwrap();
     assert!(json_array_put_double(&mut vm, &[array, JValue::Double(f64::NAN)]).is_err());
     let encoded = json_array_to_string(&mut vm, &[array]).unwrap();
     assert_eq!(jstr(&mut vm, encoded).unwrap(), "[true,1.25]");
