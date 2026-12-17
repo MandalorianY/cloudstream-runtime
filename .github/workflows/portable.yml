@@ -29,13 +29,17 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.14'
+          python-version: "3.14"
       - run: rustup toolchain install stable --profile minimal
       - name: Require reviewed redistribution records
         if: github.event_name == 'workflow_dispatch' && inputs.distribution
         run: make distribution-check
-      - name: Install native build prerequisites
-        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config
+      - name: Install native build and local media test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev pkg-config ffmpeg
+          # Require seekable local input so the decode test cannot silently skip.
+          ffmpeg -hide_banner -protocols | sed -n '/^Input:/,/^Output:/p' | grep -Ex '[[:space:]]+fd[[:space:]]*'
       - name: Check standalone runtime without an Apple SDK
         run: make verify
       - name: Diagnose and replay an original offline extension fixture
@@ -47,16 +51,15 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           manifest=Tests/Conformance/platforms.json
-          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
-            make platform-report
-          elif ! git rev-parse --verify "$BASE^{commit}" >/dev/null; then
-            exit 1
-          elif ! git cat-file -e "$BASE:$manifest" 2>/dev/null; then
-            make platform-report
-          else
-            git show "$BASE:$manifest" > "$RUNNER_TEMP/base.json"
-            make platform-report BASELINE="$RUNNER_TEMP/base.json"
+          args=()
+          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
+            git rev-parse --verify "$BASE^{commit}" >/dev/null || exit 1
+            if git cat-file -e "$BASE:$manifest" 2>/dev/null; then
+              git show "$BASE:$manifest" > "$RUNNER_TEMP/base.json"
+              args+=(--baseline "$RUNNER_TEMP/base.json")
+            fi
           fi
+          python3.14 Tests/Conformance/Runner/run.py "${args[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -73,7 +76,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.14'
+          python-version: "3.14"
       - run: rustup toolchain install stable --profile minimal
       - name: Check Swift bindings and both iOS host exports
         run: |
