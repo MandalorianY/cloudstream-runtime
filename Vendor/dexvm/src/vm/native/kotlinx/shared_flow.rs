@@ -229,7 +229,11 @@ fn shared_flow_dispatches_to_parked_collectors_and_releases_cancelled_cursors() 
             require_payload!(mut vm, a[0] => Native::List(values));
             values.push(a[1]);
             if values.len() == 2 {
-                return Err(guest_exception(vm, "Ljava/util/concurrent/CancellationException;", "end"));
+                return Err(guest_exception(
+                    vm,
+                    "Ljava/util/concurrent/CancellationException;",
+                    "end",
+                ));
             }
             Ok(lazy_unit_instance(vm))
         },

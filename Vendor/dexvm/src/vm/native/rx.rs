@@ -21,7 +21,11 @@ fn rx_alloc(vm: &mut Vm, class: &str, payload: RxPayload) -> R {
 }
 
 fn observable_values(vm: &mut Vm, values: Vec<JValue>) -> R {
-    rx_alloc(vm, "Lrx/Observable;", (values, JValue::Null, JValue::Null, Vec::new()))
+    rx_alloc(
+        vm,
+        "Lrx/Observable;",
+        (values, JValue::Null, JValue::Null, Vec::new()),
+    )
 }
 
 pub(crate) fn rx_just_value(vm: &mut Vm, value: JValue) -> R {
@@ -29,7 +33,11 @@ pub(crate) fn rx_just_value(vm: &mut Vm, value: JValue) -> R {
 }
 
 pub(crate) fn rx_error_value(vm: &mut Vm, error: JValue) -> R {
-    rx_alloc(vm, "Lrx/Observable;", (Vec::new(), error, JValue::Null, Vec::new()))
+    rx_alloc(
+        vm,
+        "Lrx/Observable;",
+        (Vec::new(), error, JValue::Null, Vec::new()),
+    )
 }
 
 fn rx_payload(vm: &mut Vm, value: JValue) -> Result<RxPayload, NatErr> {

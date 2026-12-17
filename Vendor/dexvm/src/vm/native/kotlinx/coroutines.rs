@@ -37,7 +37,10 @@ pub(crate) fn semaphore_try_acquire(vm: &mut Vm, args: &[JValue]) -> R {
 }
 pub(crate) fn semaphore_acquire(vm: &mut Vm, args: &[JValue]) -> R {
     while semaphore_try_acquire(vm, args)?.as_int() == 0 {
-        if scheduler::active(vm) { scheduler::wait(vm)?; continue; }
+        if scheduler::active(vm) {
+            scheduler::wait(vm)?;
+            continue;
+        }
         return Err(uoe(
             vm,
             "semaphore suspension requires an asynchronous scheduler",
@@ -106,7 +109,9 @@ pub(crate) fn context_job_or_null(vm: &mut Vm, context: JValue) -> R {
 fn context_job(vm: &mut Vm, args: &[JValue]) -> R {
     let job = context_job_or_null(vm, args[0])?;
     if job.is_null_ref() {
-        return Err(NatErr::Throw(vm.err_ise("Current context does not contain a Job")));
+        return Err(NatErr::Throw(
+            vm.err_ise("Current context does not contain a Job"),
+        ));
     }
     Ok(job)
 }
@@ -121,7 +126,11 @@ fn scope_job(vm: &mut Vm, receiver: JValue) -> R {
 pub(crate) fn coroutine_ensure_active(vm: &mut Vm, args: &[JValue]) -> R {
     vm.check_coroutine_deadlines()?;
     let job = scope_job(vm, args[0])?;
-    if let Some(Native::Deferred { error: JValue::Obj(cause), .. }) = payload(vm, job) {
+    if let Some(Native::Deferred {
+        error: JValue::Obj(cause),
+        ..
+    }) = payload(vm, job)
+    {
         return Err(NatErr::Throw(*cause));
     }
     Ok(JValue::Null)
@@ -186,13 +195,18 @@ fn with_timeout_or_null_duration(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) fn coroutines_with_timeout(vm: &mut Vm, args: &[JValue]) -> R {
     let limit = args[0].as_long();
     if limit <= 0 {
-        return Err(guest_exception(vm, "Lkotlinx/coroutines/TimeoutCancellationException;", "coroutine timeout"));
+        return Err(guest_exception(
+            vm,
+            "Lkotlinx/coroutines/TimeoutCancellationException;",
+            "coroutine timeout",
+        ));
     }
     let scope = opaque_object(vm, "Lkotlinx/coroutines/CoroutineScope;")?;
     let start = std::time::Instant::now();
     let previous = vm.execution.coroutine_deadline;
     if let Some(deadline) = start.checked_add(std::time::Duration::from_millis(limit as u64)) {
-        vm.execution.coroutine_deadline = Some(previous.map_or(deadline, |outer| outer.min(deadline)));
+        vm.execution.coroutine_deadline =
+            Some(previous.map_or(deadline, |outer| outer.min(deadline)));
     }
     let result = invoke_two(vm, args[1], scope, args[2]);
     vm.execution.coroutine_deadline = previous;
@@ -201,7 +215,11 @@ pub(crate) fn coroutines_with_timeout(vm: &mut Vm, args: &[JValue]) -> R {
     }
     // HTTP inherits the remaining scope budget; restore an outer deadline on every result.
     if start.elapsed().as_millis() >= limit as u128 {
-        return Err(guest_exception(vm, "Lkotlinx/coroutines/TimeoutCancellationException;", "coroutine timeout"));
+        return Err(guest_exception(
+            vm,
+            "Lkotlinx/coroutines/TimeoutCancellationException;",
+            "coroutine timeout",
+        ));
     }
     result
 }
@@ -241,7 +259,11 @@ fn mutex_owner(args: &[JValue]) -> JValue {
 // Kotlin's static default bridges put the mask immediately before the marker.
 // A continuation is not the owner, even in the short lock(Continuation) form.
 fn default_owner(vm: &Vm, args: &[JValue]) -> JValue {
-    if int_of(vm, args[args.len() - 2]) & 1 != 0 { JValue::Null } else { args[1] }
+    if int_of(vm, args[args.len() - 2]) & 1 != 0 {
+        JValue::Null
+    } else {
+        args[1]
+    }
 }
 
 fn mutex_lock_default(vm: &mut Vm, args: &[JValue]) -> R {
@@ -253,7 +275,10 @@ fn mutex_unlock_default(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) fn mutex_lock(vm: &mut Vm, args: &[JValue]) -> R {
     let lock = if args.len() == 2 { &args[..1] } else { args };
     while mutex_try_lock(vm, lock)?.is_zero() {
-        if scheduler::active(vm) { scheduler::wait(vm)?; continue; }
+        if scheduler::active(vm) {
+            scheduler::wait(vm)?;
+            continue;
+        }
         return Err(nat_fatal(JvmError::Resolution(
             "contended coroutine mutex cannot suspend".into(),
         )));
@@ -306,7 +331,11 @@ fn mutex_holds_lock(vm: &mut Vm, args: &[JValue]) -> R {
 }
 pub(crate) fn coroutines_launch_default(vm: &mut Vm, args: &[JValue]) -> R {
     let job = create_job(vm, args, "Lkotlinx/coroutines/Job;")?;
-    if let Some(Native::Deferred { error: JValue::Obj(cause), .. }) = payload(vm, job) {
+    if let Some(Native::Deferred {
+        error: JValue::Obj(cause),
+        ..
+    }) = payload(vm, job)
+    {
         return Err(NatErr::Throw(*cause));
     }
     Ok(job)
@@ -328,8 +357,15 @@ pub(crate) fn coroutines_delay(vm: &mut Vm, args: &[JValue]) -> R {
     let delay = Duration::from_millis(args[0].as_long().max(0) as u64);
     let start = Instant::now();
     if scheduler::active(vm) {
-        let until = start.checked_add(delay).unwrap_or_else(|| vm.execution.deadline.unwrap_or(start));
-        scheduler::sleep(vm, vm.execution.coroutine_deadline.map_or(until, |d| d.min(until)))?;
+        let until = start
+            .checked_add(delay)
+            .unwrap_or_else(|| vm.execution.deadline.unwrap_or(start));
+        scheduler::sleep(
+            vm,
+            vm.execution
+                .coroutine_deadline
+                .map_or(until, |d| d.min(until)),
+        )?;
         vm.check_coroutine_deadlines()?;
         return Ok(lazy_unit_instance(vm));
     }
@@ -354,13 +390,22 @@ mod delay_tests {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         vm.execution.coroutine_deadline = Some(Instant::now() + Duration::from_secs(1));
         for name in ["delay_VtjQ1oo", "delay-VtjQ1oo"] {
-            vm.invoke_static("Lkotlinx/coroutines/DelayKt;", name,
+            vm.invoke_static(
+                "Lkotlinx/coroutines/DelayKt;",
+                name,
                 "(JLkotlin/coroutines/Continuation;)Ljava/lang/Object;",
-                vec![JValue::Long(2_000_000), JValue::Null]).unwrap();
+                vec![JValue::Long(2_000_000), JValue::Null],
+            )
+            .unwrap();
         }
-        assert!(vm.invoke_static("Lkotlinx/coroutines/DelayKt;", "delay_Unknown",
-            "(JLkotlin/coroutines/Continuation;)Ljava/lang/Object;",
-            vec![JValue::Long(0), JValue::Null]).is_err());
+        assert!(vm
+            .invoke_static(
+                "Lkotlinx/coroutines/DelayKt;",
+                "delay_Unknown",
+                "(JLkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                vec![JValue::Long(0), JValue::Null]
+            )
+            .is_err());
     }
 
     #[test]
@@ -418,7 +463,11 @@ fn coroutine_context_cancel_children(vm: &mut Vm, args: &[JValue]) -> R {
         if let JValue::Obj(job) = context_job_or_null(vm, args[0])? {
             let cause = args[1];
             let default = args.get(2).is_some_and(|mask| mask.as_int() & 1 != 0);
-            let cause = if default || cause.is_null_ref() { scheduler::cancellation_cause(vm) } else { cause };
+            let cause = if default || cause.is_null_ref() {
+                scheduler::cancellation_cause(vm)
+            } else {
+                cause
+            };
             scheduler::cancel_children(vm, job, cause)?;
         }
     }
@@ -426,20 +475,41 @@ fn coroutine_context_cancel_children(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn coroutine_scope_cancel(vm: &mut Vm, args: &[JValue]) -> R {
-    let context = inv_virt(vm, args[0], "getCoroutineContext", "()Lkotlin/coroutines/CoroutineContext;", &[])?;
+    let context = inv_virt(
+        vm,
+        args[0],
+        "getCoroutineContext",
+        "()Lkotlin/coroutines/CoroutineContext;",
+        &[],
+    )?;
     let job = context_job(vm, &[context])?;
     let cause = if args.get(2).is_some_and(|mask| mask.as_int() & 1 != 0) {
         JValue::Null
     } else {
         args[1]
     };
-    inv_virt(vm, job, "cancel", "(Ljava/util/concurrent/CancellationException;)V", &[cause])
+    inv_virt(
+        vm,
+        job,
+        "cancel",
+        "(Ljava/util/concurrent/CancellationException;)V",
+        &[cause],
+    )
 }
 pub(crate) fn coroutines_is_active(vm: &mut Vm, args: &[JValue]) -> R {
     vm.execution.check().map_err(NatErr::Fatal)?;
     let job = scope_job(vm, args[0])?;
-    let expired = vm.execution.coroutine_deadline.is_some_and(|d| d <= std::time::Instant::now());
-    let finished = matches!(payload(vm, job), Some(Native::Deferred { completed: true, .. }));
+    let expired = vm
+        .execution
+        .coroutine_deadline
+        .is_some_and(|d| d <= std::time::Instant::now());
+    let finished = matches!(
+        payload(vm, job),
+        Some(Native::Deferred {
+            completed: true,
+            ..
+        })
+    );
     Ok(JValue::Int(i32::from(!expired && !finished)))
 }
 pub(crate) fn coroutines_supervisor_scope(vm: &mut Vm, args: &[JValue]) -> R {
@@ -447,7 +517,11 @@ pub(crate) fn coroutines_supervisor_scope(vm: &mut Vm, args: &[JValue]) -> R {
     invoke_two(vm, args[0], scope, args[1])
 }
 pub(crate) fn coroutines_scope(vm: &mut Vm, args: &[JValue]) -> R {
-    let job = alloc(vm, "Lkotlinx/coroutines/CompletableJob;", Native::pending_job(None))?;
+    let job = alloc(
+        vm,
+        "Lkotlinx/coroutines/CompletableJob;",
+        Native::pending_job(None),
+    )?;
     let result = coroutines_with_context(vm, &[job, args[0], args[1]]);
     if !scheduler::active(vm) {
         return result;
@@ -549,7 +623,15 @@ fn job_start(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) fn deferred_await(vm: &mut Vm, args: &[JValue]) -> R {
     job_start(vm, args)?;
-    while scheduler::active(vm) && matches!(payload(vm,args[0]),Some(Native::Deferred {completed:false,..})) {
+    while scheduler::active(vm)
+        && matches!(
+            payload(vm, args[0]),
+            Some(Native::Deferred {
+                completed: false,
+                ..
+            })
+        )
+    {
         scheduler::wait_on(vm, args[0].as_obj())?;
     }
     match payload(vm, args[0]) {
@@ -569,9 +651,14 @@ fn deferred_is_completed(vm: &mut Vm, args: &[JValue]) -> R {
 fn job_is_active(vm: &mut Vm, args: &[JValue]) -> R {
     vm.execution.check().map_err(NatErr::Fatal)?;
     match payload(vm, args[0]) {
-        Some(Native::Deferred { lazy, completed, error, .. }) => {
-            Ok(JValue::Int(i32::from(lazy.is_none() && !*completed && error.is_null_ref())))
-        }
+        Some(Native::Deferred {
+            lazy,
+            completed,
+            error,
+            ..
+        }) => Ok(JValue::Int(i32::from(
+            lazy.is_none() && !*completed && error.is_null_ref(),
+        ))),
         _ => Err(npe(vm)),
     }
 }
@@ -584,7 +671,11 @@ fn job_is_cancelled(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn deferred_completion_exception(vm: &mut Vm, args: &[JValue]) -> R {
     match payload(vm, args[0]) {
-        Some(Native::Deferred { completed: true, error, .. }) => Ok(*error),
+        Some(Native::Deferred {
+            completed: true,
+            error,
+            ..
+        }) => Ok(*error),
         Some(Native::Deferred { .. }) => Err(NatErr::Throw(vm.err_ise("deferred is still active"))),
         _ => Err(npe(vm)),
     }
@@ -714,41 +805,63 @@ fn coroutine_scope_waits_for_children_and_propagates_child_failure() {
             let child = alloc(vm, "Lfixture/ScopeChild;", Native::BoolBox(fails))?;
             coroutines_launch_default(vm, &[args[1], JValue::Null, JValue::Null, child])
         },
-    }).unwrap();
+    })
+    .unwrap();
     vm.register_native(NativeEntry {
         class: "Lfixture/ScopeChild;",
         name: "invoke",
         sig: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
         instance: true,
         f: |vm, args| {
-            scheduler::sleep(vm, std::time::Instant::now() + std::time::Duration::from_millis(5))?;
+            scheduler::sleep(
+                vm,
+                std::time::Instant::now() + std::time::Duration::from_millis(5),
+            )?;
             if matches!(payload(vm, args[0]), Some(Native::BoolBox(true))) {
                 Err(NatErr::Throw(vm.err_ise("scope child failed")))
             } else {
                 Ok(JValue::Null)
             }
         },
-    }).unwrap();
+    })
+    .unwrap();
     for fails in [false, true] {
         let body = alloc(&mut vm, "Lfixture/ScopeBody;", Native::BoolBox(fails)).unwrap();
-        scheduler::run(&mut vm, std::sync::Arc::new(|_| unreachable!()), || {}, move |vm| {
-            vm.with_native_roots(&[body], |vm, _| {
-                vm.execution.coroutine_context = Some(alloc(
-                    vm, "Lkotlin/coroutines/CoroutineContext;", Native::CoroutineContext(Vec::new()),
-                )?);
-                let result = coroutines_scope(vm, &[body, JValue::Null]);
-                if fails {
-                    let Err(NatErr::Throw(error)) = result else { panic!("expected scope failure") };
-                    assert_eq!(vm.class_desc_str(vm.arena.objects[error as usize].class), "java.lang.IllegalStateException");
-                } else {
-                    assert_eq!(deferred_is_completed(vm, &[result.unwrap()]).unwrap(), JValue::Int(1));
-                }
-                Ok(JValue::Null)
-            }).map_err(|error| match error {
-                NatErr::Throw(id) => JvmError::Uncaught(id),
-                NatErr::Fatal(error) => error,
-            })
-        }).unwrap();
+        scheduler::run(
+            &mut vm,
+            std::sync::Arc::new(|_| unreachable!()),
+            || {},
+            move |vm| {
+                vm.with_native_roots(&[body], |vm, _| {
+                    vm.execution.coroutine_context = Some(alloc(
+                        vm,
+                        "Lkotlin/coroutines/CoroutineContext;",
+                        Native::CoroutineContext(Vec::new()),
+                    )?);
+                    let result = coroutines_scope(vm, &[body, JValue::Null]);
+                    if fails {
+                        let Err(NatErr::Throw(error)) = result else {
+                            panic!("expected scope failure")
+                        };
+                        assert_eq!(
+                            vm.class_desc_str(vm.arena.objects[error as usize].class),
+                            "java.lang.IllegalStateException"
+                        );
+                    } else {
+                        assert_eq!(
+                            deferred_is_completed(vm, &[result.unwrap()]).unwrap(),
+                            JValue::Int(1)
+                        );
+                    }
+                    Ok(JValue::Null)
+                })
+                .map_err(|error| match error {
+                    NatErr::Throw(id) => JvmError::Uncaught(id),
+                    NatErr::Fatal(error) => error,
+                })
+            },
+        )
+        .unwrap();
     }
 }
 
@@ -883,14 +996,29 @@ pub(crate) fn deferred_await_all(vm: &mut Vm, args: &[JValue]) -> R {
 fn job_join(vm: &mut Vm, args: &[JValue]) -> R {
     vm.execution.check().map_err(nat_fatal)?;
     job_start(vm, args)?;
-    if scheduler::active(vm) && matches!(payload(vm,args[0]), Some(Native::Deferred {..})) {
-        while matches!(payload(vm, args[0]), Some(Native::Deferred { completed: false, .. })) {
+    if scheduler::active(vm) && matches!(payload(vm, args[0]), Some(Native::Deferred { .. })) {
+        while matches!(
+            payload(vm, args[0]),
+            Some(Native::Deferred {
+                completed: false,
+                ..
+            })
+        ) {
             scheduler::wait_on(vm, args[0].as_obj())?;
         }
         return Ok(lazy_unit_instance(vm));
     }
     // launch returns only after the eager guest job has completed.
-    if !matches!(payload(vm, args[0]), Some(Native::Opaque | Native::Deferred { completed: true, .. })) {
+    if !matches!(
+        payload(vm, args[0]),
+        Some(
+            Native::Opaque
+                | Native::Deferred {
+                    completed: true,
+                    ..
+                }
+        )
+    ) {
         return Err(uoe(vm, "job suspension requires an asynchronous scheduler"));
     }
     Ok(lazy_unit_instance(vm))
@@ -1002,11 +1130,27 @@ fn register_clause(vm: &mut Vm, args: &[JValue]) -> R {
 fn select_await(vm: &mut Vm, args: &[JValue]) -> R {
     loop {
         require_payload!(vm, args[0] => Native::SelectClauses(clauses));
-        if let Some((job, block)) = clauses.iter().copied().find(|(job, _)| matches!(payload(vm, *job), Some(Native::Deferred {completed:true,..}))) {
+        if let Some((job, block)) = clauses.iter().copied().find(|(job, _)| {
+            matches!(
+                payload(vm, *job),
+                Some(Native::Deferred {
+                    completed: true,
+                    ..
+                })
+            )
+        }) {
             let value = deferred_await(vm, &[job])?;
-            return inv_virt(vm, block, "invoke", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &[value,args[1]]);
+            return inv_virt(
+                vm,
+                block,
+                "invoke",
+                "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                &[value, args[1]],
+            );
         }
-        if !scheduler::active(vm) { return Err(uoe(vm, "no ready select clause")); }
+        if !scheduler::active(vm) {
+            return Err(uoe(vm, "no ready select clause"));
+        }
         scheduler::wait(vm)?;
     }
 }
@@ -1191,11 +1335,31 @@ mod tests {
         let first_key = vm.alloc_string("first");
         let second_key = vm.alloc_string("second");
         let element = "Lkotlin/coroutines/AbstractCoroutineContextElement;";
-        let first = alloc(&mut vm, element, Native::CoroutineContextElement { key: first_key }).unwrap();
-        let second = alloc(&mut vm, element, Native::CoroutineContextElement { key: second_key }).unwrap();
-        let combined = vm.invoke_virtual_args(first, "plus", "(Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;", vec![second]).unwrap();
+        let first = alloc(
+            &mut vm,
+            element,
+            Native::CoroutineContextElement { key: first_key },
+        )
+        .unwrap();
+        let second = alloc(
+            &mut vm,
+            element,
+            Native::CoroutineContextElement { key: second_key },
+        )
+        .unwrap();
+        let combined = vm
+            .invoke_virtual_args(
+                first,
+                "plus",
+                "(Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;",
+                vec![second],
+            )
+            .unwrap();
         assert_eq!(context_get(&mut vm, &[combined, first_key]).unwrap(), first);
-        assert_eq!(context_get(&mut vm, &[combined, second_key]).unwrap(), second);
+        assert_eq!(
+            context_get(&mut vm, &[combined, second_key]).unwrap(),
+            second
+        );
     }
 
     #[test]
@@ -1221,10 +1385,16 @@ mod tests {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         let dispatcher = coroutines_dispatchers_io(&mut vm, &[]).unwrap();
         let without_job = coroutine_scope_create(&mut vm, &[dispatcher]).unwrap();
-        assert!(matches!(coroutine_scope_cancel(&mut vm, &[without_job, JValue::Null]), Err(NatErr::Throw(_))));
+        assert!(matches!(
+            coroutine_scope_cancel(&mut vm, &[without_job, JValue::Null]),
+            Err(NatErr::Throw(_))
+        ));
         let job = coroutines_supervisor_job_default(&mut vm, &[]).unwrap();
         let combined = context_plus(&mut vm, &[job, dispatcher]).unwrap();
         let with_job = coroutine_scope_create(&mut vm, &[combined]).unwrap();
-        assert_eq!(coroutine_scope_cancel(&mut vm, &[with_job, JValue::Null]).unwrap(), JValue::Null);
+        assert_eq!(
+            coroutine_scope_cancel(&mut vm, &[with_job, JValue::Null]).unwrap(),
+            JValue::Null
+        );
     }
 }

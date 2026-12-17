@@ -176,7 +176,11 @@ mod tests {
         require_payload!(mut vm, args[0] => Native::List(values));
         values.push(args[1]);
         if values.len() == 2 {
-            return Err(guest_exception(vm, "Ljava/util/concurrent/CancellationException;", "finish test collection"));
+            return Err(guest_exception(
+                vm,
+                "Ljava/util/concurrent/CancellationException;",
+                "finish test collection",
+            ));
         }
         Ok(lazy_unit_instance(vm))
     }
