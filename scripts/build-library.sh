@@ -6,8 +6,11 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$runtime_root/target}"
 runtime_output="${RUNTIME_BUILD_OUTPUT_DIR:-$runtime_root/build}"
 runtime_platform="${PLATFORM_NAME:-iphonesimulator}"
 case "$runtime_platform" in
-    iphoneos|iphonesimulator|appletvos|appletvsimulator) ;;
-    *) printf '%s\n' "Unsupported runtime platform: $runtime_platform" >&2; exit 1 ;;
+    iphoneos | iphonesimulator | appletvos | appletvsimulator) ;;
+    *)
+        printf '%s\n' "Unsupported runtime platform: $runtime_platform" >&2
+        exit 1
+        ;;
 esac
 runtime_archs="${ARCHS:-arm64}"
 if [[ "${ONLY_ACTIVE_ARCH:-NO}" == YES ]]; then
@@ -43,7 +46,10 @@ for runtime_arch in $runtime_archs; do
         iphoneos-arm64e) runtime_target=arm64e-apple-ios ;;
         iphonesimulator-arm64) runtime_target=aarch64-apple-ios-sim ;;
         iphonesimulator-x86_64) runtime_target=x86_64-apple-ios ;;
-        *) printf '%s\n' "Unsupported runtime architecture: $runtime_arch" >&2; exit 1 ;;
+        *)
+            printf '%s\n' "Unsupported runtime architecture: $runtime_arch" >&2
+            exit 1
+            ;;
     esac
     if [[ "$runtime_target" == arm64e-apple-ios || "$runtime_target" == x86_64-apple-tvos ]]; then
         runtime_arm64e_toolchain="$(cat "$runtime_root/arm64e-toolchain.txt")"

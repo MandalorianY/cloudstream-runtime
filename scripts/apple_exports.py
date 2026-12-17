@@ -1,4 +1,5 @@
 """Public Apple source profiles and managed resource export."""
+
 from pathlib import Path
 import hashlib
 import json
@@ -8,30 +9,54 @@ import re
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-CLOUDSTREAM = ROOT / 'Hosts/Apple/Cloudstream/host.json'
+CLOUDSTREAM = ROOT / "Hosts/Apple/Cloudstream/host.json"
 
 
 def sources(profile, manifest=CLOUDSTREAM):
     adapter = manifest.resolve().parent
     definition = json.loads(manifest.read_text())
+
     def swift(folder):
-        return sorted((ROOT / folder).glob('*.swift'))
+        return sorted((ROOT / folder).glob("*.swift"))
+
     def specified(key):
         return [adapter / path for path in definition[key]]
-    base = swift('Hosts/Apple/Contracts') + swift('Hosts/Apple/Shared')
-    if profile == 'ios-isolated-helper':
-        result = base + swift('Hosts/Apple/iOS') + swift('Hosts/Apple/iOS/Helper') + specified('helperSources')
-    elif profile == 'ios-isolated-client':
-        result = base + swift('Hosts/Apple/Browser') + swift('Hosts/Apple/iOS') + swift('Hosts/Apple/iOS/Client') + specified('clientSources')
-    elif profile == 'apple-in-process':
-        result = base + swift('Hosts/Apple/Browser') + swift('Hosts/Apple/InProcess') + specified('clientSources') + specified('inProcessSources')
+
+    base = swift("Hosts/Apple/Contracts") + swift("Hosts/Apple/Shared")
+    if profile == "ios-isolated-helper":
+        result = (
+            base
+            + swift("Hosts/Apple/iOS")
+            + swift("Hosts/Apple/iOS/Helper")
+            + specified("helperSources")
+        )
+    elif profile == "ios-isolated-client":
+        result = (
+            base
+            + swift("Hosts/Apple/Browser")
+            + swift("Hosts/Apple/iOS")
+            + swift("Hosts/Apple/iOS/Client")
+            + specified("clientSources")
+        )
+    elif profile == "apple-in-process":
+        result = (
+            base
+            + swift("Hosts/Apple/Browser")
+            + swift("Hosts/Apple/InProcess")
+            + specified("clientSources")
+            + specified("inProcessSources")
+        )
     else:
-        raise ValueError('Unknown Apple host profile: ' + profile)
+        raise ValueError("Unknown Apple host profile: " + profile)
     for path in result:
-        if not path.resolve().is_relative_to(ROOT) or not path.is_file() or path.suffix != '.swift':
-            raise ValueError('Invalid runtime source: ' + str(path))
+        if (
+            not path.resolve().is_relative_to(ROOT)
+            or not path.is_file()
+            or path.suffix != ".swift"
+        ):
+            raise ValueError("Invalid runtime source: " + str(path))
     if len({p.name for p in result}) != len(result):
-        raise ValueError('Duplicate exported runtime source')
+        raise ValueError("Duplicate exported runtime source")
     return result
 
 
@@ -40,29 +65,35 @@ def digest(path):
 
 
 def sdk_resources():
-    return runpy.run_path(str(ROOT / 'scripts/sdk_inventory.py'))['verify']()
+    return runpy.run_path(str(ROOT / "scripts/sdk_inventory.py"))["verify"]()
 
 
 def stage_files(files, destination, *, record=None, generated=False):
     """Retire only unmodified, previously exported files. Never adopt unrelated files."""
     destination.mkdir(parents=True, exist_ok=True)
-    record = record or destination / '.runtime-resources.json'
+    record = record or destination / ".runtime-resources.json"
     record.parent.mkdir(parents=True, exist_ok=True)
     if record.is_symlink():
-        raise ValueError('Invalid export record')
+        raise ValueError("Invalid export record")
     old = json.loads(record.read_text()) if record.exists() else {}
-    if not isinstance(old, dict) or any(Path(n).name != n or not n or n.startswith('.') or '\\' in n for n in old):
-        raise ValueError('Invalid resource name')
+    if not isinstance(old, dict) or any(
+        Path(n).name != n or not n or n.startswith(".") or "\\" in n for n in old
+    ):
+        raise ValueError("Invalid resource name")
     mapping = {p.name: p for p in files}
     if len(mapping) != len(files):
-        raise ValueError('Duplicate exported filename')
+        raise ValueError("Duplicate exported filename")
     current = {name: digest(path) for name, path in mapping.items()}
     for name in old.keys() | current.keys():
         target = destination / name
         if target.is_symlink():
-            raise ValueError('Symlink in resource export: ' + name)
-        if target.exists() and not generated and digest(target) not in (old.get(name), current.get(name)):
-            raise ValueError('Unmanaged resource conflict: ' + name)
+            raise ValueError("Symlink in resource export: " + name)
+        if (
+            target.exists()
+            and not generated
+            and digest(target) not in (old.get(name), current.get(name))
+        ):
+            raise ValueError("Unmanaged resource conflict: " + name)
     for name, path in mapping.items():
         target = destination / name
         if not target.exists() or digest(target) != current[name]:
@@ -77,23 +108,26 @@ def stage_files(files, destination, *, record=None, generated=False):
 
 def stage_fixtures(destination, *, record=None):
     # The certificate is a Rust-only input. Do not copy it over consumer test data.
-    files = [p for p in (ROOT / 'Tests/Fixtures').iterdir()
-             if p.suffix in {'.cs3', '.dex', '.apk'} or p.name.endswith('-LICENSE.txt')]
+    files = [
+        p
+        for p in (ROOT / "Tests/Fixtures").iterdir()
+        if p.suffix in {".cs3", ".dex", ".apk"} or p.name.endswith("-LICENSE.txt")
+    ]
     stage_files(files, destination, record=record)
 
 
 def apple_tests():
-    return sorted((ROOT / 'Tests/Apple').glob('*.swift'))
+    return sorted((ROOT / "Tests/Apple").glob("*.swift"))
 
 
 def stage_apple_tests(destination, *, module, record):
     """Compile the shared helper suites against a consumer's signed test host."""
-    if not re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*', module):
-        raise ValueError('Invalid consumer module')
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", module):
+        raise ValueError("Invalid consumer module")
     with tempfile.TemporaryDirectory() as folder:
         files = []
         for source in apple_tests():
             target = Path(folder) / source.name
-            target.write_text(f'@testable import {module}\n' + source.read_text())
+            target.write_text(f"@testable import {module}\n" + source.read_text())
             files.append(target)
         stage_files(files, destination, record=record, generated=True)
