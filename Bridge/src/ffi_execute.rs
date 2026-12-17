@@ -91,12 +91,50 @@ impl ERResult {
 mod execution;
 pub use execution::*;
 
-unsafe fn prepare(
-    i: &ERInvocation,
+enum PackageCheck {
+    Immediate,
+    OnWorker,
+}
+
+#[cfg(test)]
+thread_local! {
+    static COPIED_LIBRARY_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn integrity_mismatch() -> Failure {
+    Failure::new(Status::IntegrityMismatch, "package integrity mismatch")
+}
+
+fn verified_package(
+    snapshot: dexvm::PackageSnapshot,
+    expected: Option<&str>,
+) -> Result<dexvm::PackageSnapshot, Failure> {
+    match expected {
+        Some(expected) => snapshot.verified(expected).ok_or_else(integrity_mismatch),
+        None => Ok(snapshot),
+    }
+}
+
+struct Captured<'a> {
+    identifier: &'a str,
+    text: &'a str,
+    slices: Vec<&'a [u8]>,
+    host: host::HostCapabilities,
+    snapshot: dexvm::PackageSnapshot,
+    deferred_expected: Option<String>,
+    submit: Option<scheduled::Start>,
+    user_address: usize,
+    enabled: u32,
+    changed: Arc<AtomicBool>,
+}
+
+unsafe fn prepare<'a>(
+    i: &'a ERInvocation,
     package: PackageOwner,
     s: &ERHostServices,
     p: &ERExecutionPolicy,
-) -> Result<Prepared, Failure> {
+    package_check: PackageCheck,
+) -> Result<Captured<'a>, Failure> {
     let (adapter, libraries, count, request_json, expected) =
         (i.adapter, i.libraries, i.count, i.request, i.expected);
     let (device, submit, user, cancelled, memory_pressure, exact_memory_pressure) = (
@@ -121,13 +159,19 @@ unsafe fn prepare(
             "invalid package owner",
         ));
     }
-    let snapshot = dexvm::PackageSnapshot::new(package);
-    let snapshot = if expected.is_null() || *expected == 0 {
-        snapshot
+    let expected = if expected.is_null() || *expected == 0 {
+        None
     } else {
-        snapshot
-            .verified(input(expected)?)
-            .ok_or_else(|| Failure::new(Status::IntegrityMismatch, "package integrity mismatch"))?
+        Some(input(expected)?)
+    };
+    // Only the hexadecimal SHA-256 can match. Bound the digest copied for a queued job.
+    if expected.is_some_and(|value| value.len() != 64) {
+        return Err(integrity_mismatch());
+    }
+    let snapshot = dexvm::PackageSnapshot::new(package);
+    let (snapshot, deferred_expected) = match package_check {
+        PackageCheck::Immediate => (verified_package(snapshot, expected)?, None),
+        PackageCheck::OnWorker => (snapshot, expected.map(str::to_owned)),
     };
     let identifier = input(adapter)?;
     let slices =
@@ -176,7 +220,6 @@ unsafe fn prepare(
         transport_deadline: Some(Arc::default()),
         required_operation,
         state_changed: Some(changed.clone()),
-        package_snapshot: Some(snapshot.clone()),
         private_files: storage,
         ..Default::default()
     };
@@ -231,28 +274,67 @@ unsafe fn prepare(
         }));
     }
     host.submit = Some(scheduled::transport(submit, user_address, enabled));
-    let identifier = identifier.to_owned();
-    let text = text.to_owned();
-    let libraries: Vec<Vec<u8>> = slices.into_iter().map(<[u8]>::to_vec).collect();
-    Ok(Prepared {
-        cancelled: host.cancelled.clone(),
+    Ok(Captured {
+        identifier,
+        text,
+        slices,
+        host,
+        snapshot,
+        deferred_expected,
+        submit,
+        user_address,
+        enabled,
         changed,
-        start: Box::new(move || {
-            crate::pending::Execution::build(host, move |mut host| {
-                if let Some(start) = submit {
-                    scheduled::install(&mut host, start, user_address, enabled);
-                }
-                let slices: Vec<_> = libraries.iter().map(Vec::as_slice).collect();
-                host::Invocation {
-                    adapter: &identifier,
-                    package: snapshot.as_ref(),
-                    libraries: &slices,
-                    request: &text,
-                }
-                .execute(&host)
-            })
-        }),
     })
+}
+
+impl Captured<'_> {
+    fn into_prepared(self) -> Prepared {
+        let Self {
+            identifier,
+            text,
+            slices,
+            mut host,
+            snapshot,
+            deferred_expected,
+            submit,
+            user_address,
+            enabled,
+            changed,
+        } = self;
+        // The FFI caller's borrows never cross to the worker. Take the SDK
+        // copies only once the queue has a slot to hold them.
+        let identifier = identifier.to_owned();
+        let text = text.to_owned();
+        #[cfg(test)]
+        COPIED_LIBRARY_BYTES.with(|copied| {
+            copied.set(copied.get() + slices.iter().map(|bytes| bytes.len()).sum::<usize>())
+        });
+        let libraries: Vec<Vec<u8>> = slices.into_iter().map(<[u8]>::to_vec).collect();
+        Prepared {
+            cancelled: host.cancelled.clone(),
+            changed,
+            snapshot,
+            start: Box::new(move |snapshot| {
+                // Verify before allocating the guest stack or installing callbacks.
+                let snapshot = verified_package(snapshot, deferred_expected.as_deref())?;
+                host.package_snapshot = Some(snapshot.clone());
+                crate::pending::Execution::build(host, move |mut host| {
+                    if let Some(start) = submit {
+                        scheduled::install(&mut host, start, user_address, enabled);
+                    }
+                    let slices: Vec<_> = libraries.iter().map(Vec::as_slice).collect();
+                    host::Invocation {
+                        adapter: &identifier,
+                        package: snapshot.as_ref(),
+                        libraries: &slices,
+                        request: &text,
+                    }
+                    .execute(&host)
+                })
+            }),
+        }
+    }
 }
 
 unsafe fn library_buffers<'a>(

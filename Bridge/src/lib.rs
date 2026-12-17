@@ -1,11 +1,9 @@
 //! C ownership and panic boundary. Ecosystem behavior is provided by composed adapters.
-#[cfg(feature = "subtitles")]
-pub use subtitle_sync;
 pub use cloudstream_adapter::{source_settings, Runtime};
 pub use extension_runtime_core::status;
+#[cfg(feature = "subtitles")]
+pub use subtitle_sync;
 mod adapters;
-#[cfg(test)]
-mod tool_sdk;
 #[cfg(test)]
 #[path = "../../Tests/Conformance/Runner/policy.rs"]
 mod conformance;
@@ -14,7 +12,10 @@ mod ffi_execute;
 pub mod host;
 pub mod pending;
 mod profile;
+#[cfg(test)]
+mod tool_sdk;
 use dexvm::vm::value::JValue;
+use host::{MAX_LIBRARY_BYTES, MAX_PACKAGE_BYTES};
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -23,18 +24,23 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 /// The table must be readable during this call. On success its immutable byte
 /// ranges must remain readable for the process lifetime, including cache evictions.
 #[no_mangle]
-pub unsafe extern "C" fn cs_runtime_install_sdk(files: *const ffi_execute::RuntimeBuffer, count: usize) -> u8 {
+pub unsafe extern "C" fn cs_runtime_install_sdk(
+    files: *const ffi_execute::RuntimeBuffer,
+    count: usize,
+) -> u8 {
     use cloudstream_adapter::operations::{install_sdk, SDK_HASHES};
     if files.is_null() || count != SDK_HASHES.len() {
         return 0;
     }
     catch_unwind(|| {
         let buffers = unsafe { std::slice::from_raw_parts(files, count) };
-        let files = buffers.iter().map(|file| unsafe {
-            ffi_execute::buffer(file.data, file.length, 32 * 1024 * 1024)
-        }).collect::<Result<Vec<_>, _>>();
+        let files = buffers
+            .iter()
+            .map(|file| unsafe { ffi_execute::buffer(file.data, file.length, MAX_LIBRARY_BYTES) })
+            .collect::<Result<Vec<_>, _>>();
         u8::from(files.is_ok_and(install_sdk))
-    }).unwrap_or(0)
+    })
+    .unwrap_or(0)
 }
 
 /// ABI compatibility for independently versioned consumers.
@@ -89,10 +95,7 @@ fn guarded_json(f: impl FnOnce() -> Result<Value, String>) -> *mut c_char {
     guarded_envelope(|| f().map(|value| json!({"value": value})))
 }
 fn guarded_envelope(f: impl FnOnce() -> Result<Value, String>) -> *mut c_char {
-    guarded_output(|| f().map(|value| value.to_string()))
-}
-fn guarded_output(f: impl FnOnce() -> Result<String, String>) -> *mut c_char {
-    match catch_unwind(AssertUnwindSafe(f)) {
+    match catch_unwind(AssertUnwindSafe(|| f().map(|value| value.to_string()))) {
         Ok(Ok(value)) => output_string(value),
         Ok(Err(error)) => {
             output(host::Failure::new(status::Status::ProviderFailure, error).envelope())
@@ -114,7 +117,7 @@ pub unsafe extern "C" fn cs_runtime_evaluate(
     request_json: *const c_char,
 ) -> *mut c_char {
     guarded_json(|| {
-        let bytes = read_bounded(input(package_path)?, 64 * 1024 * 1024)?;
+        let bytes = read_bounded(input(package_path)?, MAX_PACKAGE_BYTES as u64)?;
         let request: Value =
             serde_json::from_str(input(request_json)?).map_err(|_| "invalid invocation")?;
         let class = request
@@ -185,7 +188,7 @@ pub unsafe extern "C" fn cs_runtime_normalize(data: *const u8, length: usize) ->
 #[no_mangle]
 pub unsafe extern "C" fn cs_runtime_archive(package: *const u8, length: usize) -> *mut c_char {
     guarded_envelope(|| {
-        let bytes = ffi_execute::buffer(package, length, host::MAX_PACKAGE_BYTES)?;
+        let bytes = ffi_execute::buffer(package, length, MAX_PACKAGE_BYTES)?;
         let manifest = cloudstream_adapter::package::manifest(bytes)?;
         let descriptor = cloudstream_adapter::package::descriptor(&manifest)?;
         Ok(
@@ -204,9 +207,22 @@ pub unsafe extern "C" fn cs_runtime_inspect_data(
     plugin_class: *const c_char,
 ) -> *mut c_char {
     guarded_json(|| {
-        let package = ffi_execute::buffer(package, length, 64 * 1024 * 1024)?;
-        let sdk = ffi_execute::buffer(sdk, sdk_length, 32 * 1024 * 1024)?;
-        Runtime::open(package, sdk, input(plugin_class)?)?.descriptors()
+        let package = ffi_execute::buffer(package, length, MAX_PACKAGE_BYTES)?;
+        let sdk = ffi_execute::buffer(sdk, sdk_length, MAX_LIBRARY_BYTES)?;
+        let plugin_class = input(plugin_class)?;
+        if let Some(sdk) = cloudstream_adapter::operations::matching_bundled_main_sdk(sdk) {
+            let program = extension_runtime_core::PreparedProgram::load_with_shared_libraries(
+                package,
+                &[],
+                std::slice::from_ref(&sdk),
+            )
+            .map_err(|error| error.to_string())?;
+            let mut runtime = Runtime::prepare_program(&program)?;
+            runtime.initialize_plugin(plugin_class)?;
+            runtime.descriptors()
+        } else {
+            Runtime::open(package, sdk, plugin_class)?.descriptors()
+        }
     })
 }
 
@@ -222,7 +238,7 @@ pub extern "C" fn er_runtime_contract_json() -> *mut c_char {
 #[no_mangle]
 pub unsafe extern "C" fn er_runtime_fingerprint(data: *const u8, length: usize) -> *mut c_char {
     catch_unwind(|| {
-        let bytes = ffi_execute::buffer(data, length, host::MAX_PACKAGE_BYTES).ok()?;
+        let bytes = ffi_execute::buffer(data, length, MAX_PACKAGE_BYTES).ok()?;
         Some(output_string(host::package_fingerprint(bytes)))
     })
     .ok()

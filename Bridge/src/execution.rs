@@ -12,25 +12,33 @@ use std::{
 pub(super) struct Prepared {
     pub cancelled: Option<extension_runtime_core::Cancellation>,
     pub changed: Arc<AtomicBool>,
-    pub start: Box<dyn FnOnce() -> Result<Execution, Failure> + Send>,
+    pub snapshot: dexvm::PackageSnapshot,
+    pub start: Box<dyn FnOnce(dexvm::PackageSnapshot) -> Result<Execution, Failure> + Send>,
 }
 type Input = Result<Prepared, Failure>;
-unsafe fn capture(
-    i: *mut ERInvocation,
+type Borrowed<'a> = Result<Captured<'a>, Failure>;
+unsafe fn capture<'a>(
+    i: Option<&'a mut ERInvocation>,
     s: *const ERHostServices,
     p: *const ERExecutionPolicy,
-) -> Input {
+    package_check: PackageCheck,
+) -> Borrowed<'a> {
     catch_unwind(AssertUnwindSafe(|| {
-        let i = i.as_mut().ok_or("missing invocation")?;
+        let i = i.ok_or("missing invocation")?;
         let owner = PackageOwner(std::mem::take(&mut i.package));
         prepare(
             i,
             owner,
             s.as_ref().ok_or("missing services")?,
             p.as_ref().ok_or("missing policy")?,
+            package_check,
         )
     }))
     .unwrap_or_else(|_| Err(internal()))
+}
+fn materialize(captured: Borrowed<'_>) -> Input {
+    catch_unwind(AssertUnwindSafe(|| captured.map(Captured::into_prepared)))
+        .unwrap_or_else(|_| Err(internal()))
 }
 fn internal() -> Failure {
     Failure::new(Status::InternalFailure, "native execution failure")
@@ -46,9 +54,15 @@ pub struct ERExecution {
 impl ERExecution {
     fn new(input: Input) -> Self {
         match input {
-            Ok(p) => Self {
-                run: (p.start)(),
-                changed: p.changed,
+            Ok(Prepared {
+                snapshot,
+                changed,
+                start,
+                ..
+            }) => Self {
+                run: catch_unwind(AssertUnwindSafe(|| start(snapshot)))
+                    .unwrap_or_else(|_| Err(internal())),
+                changed,
             },
             Err(e) => Self {
                 run: Err(e),
@@ -92,7 +106,12 @@ pub unsafe extern "C" fn er_execution_create(
     s: *const ERHostServices,
     p: *const ERExecutionPolicy,
 ) -> *mut ERExecution {
-    Box::into_raw(Box::new(ERExecution::new(capture(i, s, p))))
+    Box::into_raw(Box::new(ERExecution::new(materialize(capture(
+        i.as_mut(),
+        s,
+        p,
+        PackageCheck::Immediate,
+    )))))
 }
 #[no_mangle]
 pub unsafe extern "C" fn er_execution_resume(handle: &mut ERExecution, out: &mut ERResult) -> i64 {
@@ -125,7 +144,12 @@ pub unsafe extern "C" fn er_runtime_execute(
     s: *const ERHostServices,
     p: *const ERExecutionPolicy,
 ) -> ERResult {
-    let mut handle = ERExecution::new(capture(i, s, p));
+    let mut handle = ERExecution::new(materialize(capture(
+        i.as_mut(),
+        s,
+        p,
+        PackageCheck::Immediate,
+    )));
     let wake = signal();
     loop {
         match handle.poll(&wake) {
@@ -143,9 +167,51 @@ impl Callback {
     }
 }
 type Job = (Input, Callback);
+type Queued = (Job, LanePermit);
+
+struct LaneUsage {
+    pending_slots: AtomicUsize,
+    outstanding: AtomicUsize,
+}
+
+impl LaneUsage {
+    fn reserve(self: &Arc<Self>) -> Option<LanePermit> {
+        self.pending_slots
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .ok()?;
+        self.outstanding.fetch_add(1, Ordering::Relaxed);
+        Some(LanePermit {
+            usage: self.clone(),
+            queued: true,
+        })
+    }
+}
+
+struct LanePermit {
+    usage: Arc<LaneUsage>,
+    queued: bool,
+}
+
+impl LanePermit {
+    fn begin(&mut self) {
+        debug_assert!(self.queued);
+        self.queued = false;
+        self.usage.pending_slots.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl Drop for LanePermit {
+    fn drop(&mut self) {
+        if self.queued {
+            self.usage.pending_slots.fetch_add(1, Ordering::Relaxed);
+        }
+        self.usage.outstanding.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 struct Lane {
-    send: mpsc::SyncSender<Job>,
-    slots: Arc<AtomicUsize>,
+    send: mpsc::SyncSender<Queued>,
+    usage: Arc<LaneUsage>,
     thread: thread::Thread,
 }
 pub struct ERExecutor {
@@ -153,7 +219,7 @@ pub struct ERExecutor {
     next: AtomicUsize,
 }
 
-fn worker(rx: mpsc::Receiver<Job>, limit: usize, slots: Arc<AtomicUsize>) {
+fn worker(rx: mpsc::Receiver<Queued>, limit: usize) {
     let wake = signal();
     let mut active = Vec::new();
     let mut pending = VecDeque::with_capacity(limit);
@@ -166,20 +232,21 @@ fn worker(rx: mpsc::Receiver<Job>, limit: usize, slots: Arc<AtomicUsize>) {
         // the tail for cancellation without allocating another guest stack.
         pending.extend(rx.try_iter());
         for _ in 0..pending.len() {
-            let (input, done) = pending.pop_front().unwrap();
+            let ((input, done), mut permit) = pending.pop_front().unwrap();
             let cancelled = input
                 .as_ref()
                 .is_ok_and(|p| p.cancelled.as_ref().is_some_and(|check| check()));
             if !cancelled && active.len() == limit {
-                pending.push_back((input, done));
+                pending.push_back(((input, done), permit));
                 continue;
             }
-            slots.fetch_add(1, Ordering::Relaxed);
             if cancelled {
                 drop(input);
+                drop(permit);
                 done.finish(failure(Failure::new(Status::Cancelled, "cancelled")));
             } else {
-                active.push((ERExecution::new(input), done));
+                permit.begin();
+                active.push((ERExecution::new(input), done, permit));
             }
         }
         let mut next = Instant::now() + Duration::from_millis(50);
@@ -187,8 +254,9 @@ fn worker(rx: mpsc::Receiver<Job>, limit: usize, slots: Arc<AtomicUsize>) {
         while i < active.len() {
             match active[i].0.poll(&wake) {
                 Ok(result) => {
-                    let (run, done) = active.swap_remove(i);
+                    let (run, done, permit) = active.swap_remove(i);
                     drop(run);
+                    drop(permit);
                     done.finish(result);
                     next = Instant::now();
                 }
@@ -215,17 +283,19 @@ pub extern "C" fn er_executor_create(threads: usize, stack_budget: usize) -> *mu
     let mut lanes = Vec::new();
     for _ in 0..threads {
         let (send, rx) = mpsc::sync_channel(limit);
-        let slots = Arc::new(AtomicUsize::new(limit));
-        let worker_slots = slots.clone();
+        let usage = Arc::new(LaneUsage {
+            pending_slots: AtomicUsize::new(limit),
+            outstanding: AtomicUsize::new(0),
+        });
         let Ok(worker) = thread::Builder::new()
             .name("runtime".into())
-            .spawn(move || worker(rx, limit, worker_slots))
+            .spawn(move || worker(rx, limit))
         else {
             return std::ptr::null_mut();
         };
         lanes.push(Lane {
             send,
-            slots,
+            usage,
             thread: worker.thread().clone(),
         });
     }
@@ -249,33 +319,57 @@ pub unsafe extern "C" fn er_executor_submit(
     finish: Finish,
     context: *mut c_void,
 ) {
-    let mut job = (capture(i, s, p), Callback(finish, context as usize));
+    let mut borrowed = Some(capture(i.as_mut(), s, p, PackageCheck::OnWorker));
+    let mut unsent: Option<Queued> = None;
     let count = pool.lanes.len();
-    let first = pool.next.fetch_add(1, Ordering::Relaxed) % count;
+    let rotation = pool.next.fetch_add(1, Ordering::Relaxed) % count;
+    // Prefer a free worker over queuing behind parked work. Rotating breaks ties;
+    // the load is only a hint, while the independent queue/stack bounds are strict.
+    let first = (0..count)
+        .map(|offset| (rotation + offset) % count)
+        .min_by_key(|&index| pool.lanes[index].usage.outstanding.load(Ordering::Relaxed))
+        .unwrap();
     for offset in 0..count {
         let lane = &pool.lanes[(first + offset) % count];
-        if lane
-            .slots
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-            .is_err()
-        {
+        let Some(permit) = lane.usage.reserve() else {
             continue;
-        }
-        match lane.send.try_send(job) {
+        };
+        let job = if let Some((job, previous)) = unsent.take() {
+            drop(previous);
+            job
+        } else {
+            (
+                materialize(borrowed.take().unwrap()),
+                Callback(finish, context as usize),
+            )
+        };
+        match lane.send.try_send((job, permit)) {
             Ok(()) => {
                 lane.thread.unpark();
                 return;
             }
             Err(mpsc::TrySendError::Full(j) | mpsc::TrySendError::Disconnected(j)) => {
-                lane.slots.fetch_add(1, Ordering::Relaxed);
-                job = j;
+                unsent = Some(j)
             }
         }
     }
-    job.1.finish(failure(Failure::new(
-        Status::ResourceLimit,
-        "executor saturated",
-    )))
+    let rejected = failure(Failure::new(Status::ResourceLimit, "executor saturated"));
+    if let Some(((input, done), permit)) = unsent {
+        // Release already-copied inputs before returning the lane reservation,
+        // but keep the immutable package owner through the terminal callback.
+        let owner = input.ok().map(|Prepared { snapshot, .. }| snapshot);
+        drop(permit);
+        done.finish(rejected);
+        drop(owner);
+    } else {
+        // No slot: discard the borrows without copying. As before, a valid
+        // package owner survives the inline terminal callback.
+        let owner = borrowed
+            .and_then(Result::ok)
+            .map(|Captured { snapshot, host, .. }| (snapshot, host));
+        Callback(finish, context as usize).finish(rejected);
+        drop(owner);
+    }
 }
 
 #[cfg(test)]
@@ -314,6 +408,12 @@ mod tests {
     }
     unsafe extern "C" fn release(_: *mut c_void) {}
     unsafe fn start(pool: *mut ERExecutor) -> (mpsc::Receiver<Event>, Arc<AtomicBool>) {
+        start_operation(pool, "streams")
+    }
+    unsafe fn start_operation(
+        pool: *mut ERExecutor,
+        operation: &str,
+    ) -> (mpsc::Receiver<Event>, Arc<AtomicBool>) {
         let (tx, rx) = mpsc::channel();
         let flag = Arc::new(AtomicBool::new(false));
         let client = Box::into_raw(Box::new(Client {
@@ -321,7 +421,14 @@ mod tests {
             stop: flag.clone(),
         }));
         let data = include_bytes!("../../Tests/Fixtures/concurrent-lookup.cs3");
-        let text=CString::new(r#"{"schemaVersion":1,"operation":"streams","provider":0,"pluginClass":"Lapp/cloudstream/ConcurrentLookupFixture;","useBundledSDK":true,"preferences":{},"page":1,"query":"fixture"}"#).unwrap();
+        let expected = CString::new(crate::host::package_fingerprint(data)).unwrap();
+        let text = CString::new(
+            serde_json::json!({"schemaVersion":1,"operation":operation,"provider":0,
+                "pluginClass":"Lapp/cloudstream/ConcurrentLookupFixture;","useBundledSDK":true,
+                "preferences":{},"page":1,"query":"fixture"})
+            .to_string(),
+        )
+        .unwrap();
         let mut i = ERInvocation {
             adapter: c"cloudstream".as_ptr(),
             package: RuntimePackage {
@@ -334,6 +441,7 @@ mod tests {
                 data: text.as_ptr().cast(),
                 length: text.as_bytes().len(),
             },
+            expected: expected.as_ptr(),
             ..Default::default()
         };
         let services = ERHostServices {
@@ -395,6 +503,230 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn lane_permit_balances_queued_and_running_work_on_unwind() {
+        let usage = Arc::new(LaneUsage {
+            pending_slots: AtomicUsize::new(1),
+            outstanding: AtomicUsize::new(0),
+        });
+        for running in [false, true] {
+            let unwind = catch_unwind(|| {
+                let mut permit = usage.reserve().unwrap();
+                if running {
+                    permit.begin();
+                }
+                assert_eq!(
+                    usage.pending_slots.load(Ordering::Relaxed),
+                    usize::from(running)
+                );
+                assert_eq!(usage.outstanding.load(Ordering::Relaxed), 1);
+                std::panic::resume_unwind(Box::new("fixture"));
+            })
+            .unwrap_err();
+            assert_eq!(unwind.downcast_ref::<&str>(), Some(&"fixture"));
+            assert_eq!(usage.pending_slots.load(Ordering::Relaxed), 1);
+            assert_eq!(usage.outstanding.load(Ordering::Relaxed), 0);
+        }
+    }
+
+    #[test]
+    fn new_discovery_uses_the_idle_lane_while_other_invocations_wait() {
+        unsafe {
+            let pool = er_executor_create(2, 4 * STACK_BYTES);
+            assert!(!pool.is_null());
+            let mut active: Vec<_> = (0..4)
+                .map(|_| {
+                    let (rx, _) = start(pool);
+                    (tickets(&rx), rx)
+                })
+                .collect();
+            // A and C remain parked; the other lane has fully drained B and D.
+            for index in [3, 1] {
+                let (requests, rx) = active.remove(index);
+                deliver(requests);
+                expect_finish(&rx, Status::Success);
+            }
+            let (fast, _) = start_operation(pool, "discover");
+            let terminal_while_parked = fast.recv_timeout(Duration::from_secs(2)).ok();
+            er_executor_destroy(pool);
+            for (requests, rx) in active {
+                deliver(requests);
+                expect_finish(&rx, Status::Success);
+            }
+            let result = terminal_while_parked.unwrap_or_else(|| {
+                expect_finish(&fast, Status::Success);
+                panic!("discovery was queued behind work despite an idle lane");
+            });
+            assert!(matches!(result, Event::Finished(code) if code == Status::Success as u32));
+        }
+    }
+
+    #[test]
+    fn queued_package_integrity_is_checked_after_submission() {
+        unsafe extern "C" fn released(owner: *mut c_void) {
+            let tx = Box::from_raw(owner.cast::<mpsc::Sender<thread::ThreadId>>());
+            let _ = tx.send(thread::current().id());
+        }
+        unsafe extern "C" fn finished(result: ERResult, context: *mut c_void) {
+            let tx = Box::from_raw(context.cast::<mpsc::Sender<u32>>());
+            crate::er_runtime_string_free(result.data);
+            let _ = tx.send(result.code);
+        }
+        unsafe {
+            let pool = er_executor_create(1, STACK_BYTES);
+            assert!(!pool.is_null());
+            let (active, _) = start(pool);
+            let requests = tickets(&active);
+            let (release_tx, release_rx) = mpsc::channel::<thread::ThreadId>();
+            let (finish_tx, finish_rx) = mpsc::channel::<u32>();
+            let mut invocation = ERInvocation {
+                adapter: c"fixture.echo".as_ptr(),
+                package: RuntimePackage {
+                    data: b"package".as_ptr(),
+                    length: b"package".len(),
+                    owner: Box::into_raw(Box::new(release_tx)).cast(),
+                    release: Some(released),
+                },
+                request: RuntimeBuffer {
+                    data: b"{}".as_ptr(),
+                    length: 2,
+                },
+                ..Default::default()
+            };
+            {
+                let expected = CString::new("0".repeat(64)).unwrap();
+                invocation.expected = expected.as_ptr();
+                er_executor_submit(
+                    &*pool,
+                    &mut invocation,
+                    &Default::default(),
+                    &Default::default(),
+                    finished,
+                    Box::into_raw(Box::new(finish_tx)).cast(),
+                );
+            }
+            assert!(invocation.package.owner.is_null());
+            let released_while_queued = release_rx.try_recv().ok();
+            er_executor_destroy(pool);
+            deliver(requests);
+            expect_finish(&active, Status::Success);
+            assert_eq!(
+                finish_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+                Status::IntegrityMismatch as u32
+            );
+            let released_on = released_while_queued
+                .unwrap_or_else(|| release_rx.recv_timeout(Duration::from_secs(2)).unwrap());
+            assert_ne!(released_on, thread::current().id());
+            assert!(released_while_queued.is_none());
+        }
+    }
+
+    #[test]
+    fn direct_drivers_keep_integrity_failure_before_request_validation() {
+        let expected = CString::new("0".repeat(64)).unwrap();
+        let bytes = b"package";
+        for manual in [false, true] {
+            let mut invocation = ERInvocation {
+                adapter: c"fixture.echo".as_ptr(),
+                package: RuntimePackage {
+                    data: bytes.as_ptr(),
+                    length: bytes.len(),
+                    owner: bytes.as_ptr().cast_mut().cast(),
+                    release: Some(release),
+                },
+                request: RuntimeBuffer {
+                    data: b"\xFF".as_ptr(), // Rejected if request validation runs first.
+                    length: 1,
+                },
+                expected: expected.as_ptr(),
+                ..Default::default()
+            };
+            let services = ERHostServices::default();
+            let policy = ERExecutionPolicy::default();
+            let result = unsafe {
+                if manual {
+                    let handle = er_execution_create(&mut invocation, &services, &policy);
+                    let mut result = ERResult::default();
+                    let step = er_execution_resume(&mut *handle, &mut result);
+                    er_execution_destroy(handle);
+                    assert_eq!(step, -1);
+                    result
+                } else {
+                    er_runtime_execute(&mut invocation, &services, &policy)
+                }
+            };
+            unsafe { crate::er_runtime_string_free(result.data) };
+            assert!(invocation.package.owner.is_null());
+            assert_eq!(result.code, Status::IntegrityMismatch as u32);
+        }
+    }
+
+    #[test]
+    fn saturation_does_not_copy_borrowed_libraries_or_lose_the_package_owner() {
+        type Report = (Arc<AtomicUsize>, mpsc::Sender<(u32, usize)>);
+        unsafe extern "C" fn released(owner: *mut c_void) {
+            let count = Box::from_raw(owner.cast::<Arc<AtomicUsize>>());
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+        unsafe extern "C" fn report(result: ERResult, context: *mut c_void) {
+            let state = Box::from_raw(context.cast::<Report>());
+            crate::er_runtime_string_free(result.data);
+            let _ = state.1.send((result.code, state.0.load(Ordering::SeqCst)));
+        }
+        unsafe {
+            let pool = er_executor_create(1, STACK_BYTES);
+            let (active, _) = start(pool);
+            let requests = tickets(&active);
+            let (pending, _) = start(pool);
+            let released_count = Arc::new(AtomicUsize::new(0));
+            let (tx, rx) = mpsc::channel::<(u32, usize)>();
+            let library = include_bytes!("../../Tests/Fixtures/runtime-fixture.dex");
+            let libraries = [RuntimeBuffer {
+                data: library.as_ptr(),
+                length: library.len(),
+            }];
+            let bytes = include_bytes!("../../Tests/Fixtures/catalog.cs3");
+            let mut invocation = ERInvocation {
+                adapter: c"fixture.echo".as_ptr(),
+                package: RuntimePackage {
+                    data: bytes.as_ptr(),
+                    length: bytes.len(),
+                    owner: Box::into_raw(Box::new(released_count.clone())).cast(),
+                    release: Some(released),
+                },
+                libraries: libraries.as_ptr(),
+                count: libraries.len(),
+                request: RuntimeBuffer {
+                    data: b"{}".as_ptr(),
+                    length: 2,
+                },
+                ..Default::default()
+            };
+            let start = COPIED_LIBRARY_BYTES.with(std::cell::Cell::get);
+            er_executor_submit(
+                &*pool,
+                &mut invocation,
+                &Default::default(),
+                &Default::default(),
+                report,
+                Box::into_raw(Box::new((released_count.clone(), tx))).cast(),
+            );
+            let copied_bytes = COPIED_LIBRARY_BYTES.with(std::cell::Cell::get) - start;
+            er_executor_destroy(pool);
+            deliver(requests);
+            expect_finish(&active, Status::Success);
+            deliver(tickets(&pending));
+            expect_finish(&pending, Status::Success);
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+                (Status::ResourceLimit as u32, 0)
+            );
+            assert!(invocation.package.owner.is_null());
+            assert_eq!(released_count.load(Ordering::SeqCst), 1);
+            assert_eq!(copied_bytes, 0);
+        }
+    }
+
     #[test]
     fn cancelled_queue_releases_capacity_while_all_lanes_are_parked() {
         unsafe {
