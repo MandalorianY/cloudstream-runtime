@@ -76,12 +76,10 @@ class HeadlessTests(unittest.TestCase):
             root = Path(directory)
             query_path = root / "queries.json"
             query_path.write_text(json.dumps(queries))
-            digests = root / "digests.txt"
-            digests.write_text("\n".join(queries))
             output = root / "result.json"
             argv = ["screen", "--snapshot", directory, "--audit", "audit.json",
                     "--probe", "probe", "--output", str(output), "--resolve-only",
-                    "--digest-file", str(digests), "--queries", str(query_path),
+                    "--queries", str(query_path),
                     "--allow-host", "catalog.example"]
             with (
                 patch.object(sys, "argv", argv),
@@ -322,8 +320,6 @@ class HeadlessTests(unittest.TestCase):
             common = [
                 "screen-headless.py",
                 "--resolve-only",
-                "--digest",
-                digest,
                 "--snapshot",
                 str(path),
                 "--probe",
@@ -335,6 +331,8 @@ class HeadlessTests(unittest.TestCase):
             ]
             for extra, message in (
                 ([], "exactly one"),
+                (["--digest", digest, "--allow-host", "fixture.example"], "from --queries only"),
+                (["--all", "--allow-host", "fixture.example"], "from --queries only"),
                 (["--replay-dir", directory], "no network fallback"),
                 (
                     ["--replay-dir", directory, "--allow-host", "fixture.example"],

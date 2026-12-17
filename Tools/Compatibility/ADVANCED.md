@@ -36,8 +36,8 @@ exclude packages marked down in the catalog or missing references on that baseli
 ## Resolve explicit samples without an emulator
 
 Build the standalone probe once, then use a pinned local snapshot. Commands
-below are from the Runtime directory. Each selected digest needs an exact
-provider name and either a known title or explicit `null` for the first usable
+below are from the Runtime directory. The full SHA-256 keys in `queries.json`
+are the selected packages. Each needs an exact provider name and either a known title or explicit `null` for the first usable
 Home card. A title never falls back to Home; an explicit Home sample never
 falls back to Search. One title or Home sample per provider per run.
 
@@ -46,7 +46,7 @@ cargo build --locked -p cloudstream-runtime --bin runtime-probe
 printf '{"%s":{"Exact Provider Name":"Known Authorized Title"}}\n' "$SHA256" > queries.json
 python3.14 Tools/Compatibility/screen-headless.py --resolve-only \
   --snapshot /path/to/snapshot --probe target/debug/runtime-probe \
-  --digest "$SHA256" --queries queries.json --output resolution.json \
+  --queries queries.json --output resolution.json \
   --allow-host catalog.example.org
 ```
 
@@ -108,7 +108,7 @@ docker run --rm --read-only --cap-drop ALL \
   -v "$PWD/results:/out" \
   cloudstream-runtime python3.14 Tools/Compatibility/screen-headless.py \
   --resolve-only --snapshot /out/audit/snapshot --probe /usr/local/bin/runtime-probe \
-  --digest "$SHA256" --queries /input/queries.json --output /out/resolution.json \
+  --queries /input/queries.json --output /out/resolution.json \
   --allow-host catalog.example.org
 ```
 
@@ -116,7 +116,7 @@ For offline resolution, add `--network none`, mount your replay directory
 read-only and replace `--allow-host ...` with `--replay-dir /input/replay`.
 The online command reports sources, not decoded playback. To run the existing
 bounded media-prefix check on the links the provider actually returns, replace
-`--resolve-only` with `--audit /out/audit/scan.json` and keep the exact host
+`--resolve-only` with `--audit /out/audit/scan.json --digest "$SHA256"` and keep the exact host
 allowlist, including the authorized media hosts. This is a reachability check
 on resolved media, not a decode test.
 
@@ -137,14 +137,14 @@ login, DRM or native iOS playback. Do not mount credentials or a Docker socket.
 
 ### Batch and resume local fixtures
 
-Put the approved full lowercase SHA-256 digests in `sample-shas.txt`, one
-per line, and provide exactly those packages in `queries.json`. Use a separate
-batch for each live host scope; do not combine unrelated authorizations.
+List only the approved packages in `queries.json`, keyed by their full
+lowercase SHA-256 digests. Use a separate batch for each live host scope;
+do not combine unrelated authorizations.
 
 ```sh
 python3.14 Tools/Compatibility/screen-headless.py --resolve-only \
   --snapshot /path/to/snapshot --probe target/debug/runtime-probe \
-  --digest-file sample-shas.txt --queries queries.json --jobs 3 \
+  --queries queries.json \
   --replay-dir /path/to/fixtures --output batch.json
 ```
 
@@ -168,15 +168,15 @@ returning HTTP 200 is not a native playback result.
 ### Run live compatibility batches
 
 Select the exact published packages and providers with a representative sample,
-skip already verified samples, and put the package digests in
-`sample-shas.txt` and targets in `queries.json`. Use the optimized probe and
+skip already verified samples, and put the package digests and targets in
+`queries.json`. Use the optimized probe and
 run the actual operation directly. No separate reachability request is needed.
 
 ```sh
 cargo build --locked --release -p cloudstream-runtime --bin runtime-probe
 python3.14 Tools/Compatibility/screen-headless.py --resolve-only \
   --snapshot /path/to/snapshot --probe target/release/runtime-probe \
-  --digest-file sample-shas.txt --queries queries.json --jobs 3 \
+  --queries queries.json \
   --allow-host catalog.example.org --output live-resolution.json
 ```
 

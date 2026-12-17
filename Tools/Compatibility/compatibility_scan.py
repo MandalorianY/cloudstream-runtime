@@ -2031,7 +2031,10 @@ def write_report(destination, contents):
         temporary.replace(destination)
 
 
-def main(live_evidence=None, *, build_root=None, argv=None, public_observations=False):
+def main(
+    live_evidence=None, *, build_root=None, argv=None, public_observations=False,
+    api_report=None, live_report=None,
+):
     from extension_dependency_references import DependencyReferences, reference_argument
     from extension_feature_requirements import feature_requirements
     from extension_local_references import LocalDeclarations, installed_android
@@ -2067,16 +2070,6 @@ def main(live_evidence=None, *, build_root=None, argv=None, public_observations=
         default=[],
         metavar="COORDINATE=JAR",
         help="Match missing symbols to a local group:artifact:version JAR (repeatable)",
-    )
-    parser.add_argument(
-        "--write-api-report",
-        type=Path,
-        help="Write a Markdown feature and missing API index",
-    )
-    parser.add_argument(
-        "--write-live-matrix",
-        type=Path,
-        help="Export representative exact-package auto-sample cases; does not launch a device",
     )
     parser.add_argument(
         "--local-references",
@@ -2136,34 +2129,50 @@ def main(live_evidence=None, *, build_root=None, argv=None, public_observations=
         default=[],
         help="Optional native repository-compatibility.json copied from the physical iPhone",
     )
-    parser.add_argument(
-        "--live-matrix",
-        type=Path,
-        help="Require native playback for JSON cases with sha256, extension and query",
-    )
-    parser.add_argument(
-        "--device", help="Simulator UDID for --live-matrix or --android-playback"
-    )
-    parser.add_argument(
-        "--derived-data", type=Path, default=(build_root or ROOT) / "Build/DerivedData"
-    )
-    parser.add_argument(
-        "--skip-live-build",
-        action="store_true",
-        help="Reuse already-built simulator tests",
-    )
-    parser.add_argument(
-        "--strict-preflight",
-        action="store_true",
-        help="Stop before native tests on direct candidate APIs or incomplete scans",
-    )
     parser.add_argument("--jobs", type=int, default=4, choices=range(1, 9))
     parser.add_argument("--limit", type=int, help="Limit packages for a smoke run")
-    parser.add_argument(
-        "--cases-only",
-        action="store_true",
-        help="Scan only packages named in playback cases",
+    parser.set_defaults(
+        write_api_report=api_report, write_live_matrix=live_report,
+        live_matrix=None, device=None, derived_data=None,
+        skip_live_build=False, strict_preflight=False, cases_only=False,
     )
+    if live_evidence is not None:
+        parser.add_argument(
+            "--write-api-report",
+            type=Path,
+            help="Write a Markdown feature and missing API index",
+        )
+        parser.add_argument(
+            "--write-live-matrix",
+            type=Path,
+            help="Export representative exact-package auto-sample cases; does not launch a device",
+        )
+        parser.add_argument(
+            "--live-matrix",
+            type=Path,
+            help="Require native playback for JSON cases with sha256, extension and query",
+        )
+        parser.add_argument(
+            "--device", help="Simulator UDID for --live-matrix or --android-playback"
+        )
+        parser.add_argument(
+            "--derived-data", type=Path, default=(build_root or ROOT) / "Build/DerivedData"
+        )
+        parser.add_argument(
+            "--skip-live-build",
+            action="store_true",
+            help="Reuse already-built simulator tests",
+        )
+        parser.add_argument(
+            "--strict-preflight",
+            action="store_true",
+            help="Stop before native tests on direct candidate APIs or incomplete scans",
+        )
+        parser.add_argument(
+            "--cases-only",
+            action="store_true",
+            help="Scan only packages named in playback cases",
+        )
     parser.add_argument("--output", type=Path, required=not public_observations)
     args = parser.parse_args(argv)
     if public_observations and (
@@ -2174,10 +2183,6 @@ def main(live_evidence=None, *, build_root=None, argv=None, public_observations=
         or args.reuse_scan
     ):
         parser.error("Public observations require a fresh offline scan")
-    if live_evidence is None and (args.device or args.live_matrix):
-        parser.error(
-            "Live device runs require the consuming application's scanner entry point"
-        )
     outputs = [
         path.resolve()
         for path in (args.output, args.write_live_matrix, args.write_api_report)

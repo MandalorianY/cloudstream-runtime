@@ -92,6 +92,8 @@ class AuditTests(unittest.TestCase):
         build_probe.assert_not_called()
         args = scan.call_args.kwargs["argv"]
         self.assertEqual(args[args.index("--probe") + 1], str(binary))
+        self.assertEqual(scan.call_args.kwargs["api_report"], output.resolve() / "api.md")
+        self.assertEqual(scan.call_args.kwargs["live_report"], output.resolve() / "live.json")
 
     def test_all_catalogs_and_invalid_packages(self):
         repo = "https://example.org/repo.json"

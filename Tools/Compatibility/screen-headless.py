@@ -707,24 +707,19 @@ def main():
     parser.add_argument(
         "--replay-dir",
         type=Path,
-        help="With --resolve-only, use only local <sha256>.json responses",
+        help="Resolve mode: use only local <sha256>.json responses",
     )
     parser.add_argument(
         "--resume-from",
         type=Path,
         help="Reuse complete matching proof rows from a prior local fixture replay",
     )
-    select = parser.add_mutually_exclusive_group(required=True)
+    select = parser.add_mutually_exclusive_group()
     select.add_argument(
-        "--digest", action="append", help="Unique published SHA-256 prefix, repeatable"
+        "--digest", action="append", help="Media-prefix screen: select a unique SHA-256 prefix (repeatable)"
     )
     select.add_argument(
-        "--digest-file",
-        type=Path,
-        help="With --resolve-only, one full SHA-256 per line",
-    )
-    select.add_argument(
-        "--all", action="store_true", help="Contact providers in every audited package"
+        "--all", action="store_true", help="Media-prefix screen: select every audited package"
     )
     parser.add_argument(
         "--retry-home",
@@ -734,7 +729,7 @@ def main():
     parser.add_argument(
         "--queries",
         type=Path,
-        help="JSON: {sha256: {provider: known_title}}; in --resolve-only use null for explicit Home",
+        help="Resolve mode selects exactly the full SHA-256 keys in this JSON; use null for Home",
     )
     parser.add_argument(
         "--allow-host",
@@ -750,33 +745,18 @@ def main():
         args.allow_host = sorted({exact_host(host) for host in args.allow_host})
     except ValueError as error:
         parser.error(str(error))
-    if args.digest_file:
-        if not args.resolve_only:
-            parser.error("--digest-file requires --resolve-only")
-        try:
-            args.digest = [
-                line.strip()
-                for line in args.digest_file.read_text().splitlines()
-                if line.strip()
-            ]
-        except (OSError, ValueError):
-            parser.error("could not read digest file")
     if args.resume_from and (not args.resolve_only or not args.replay_dir):
         parser.error("--resume-from requires --resolve-only with local fixture replay")
     if args.resolve_only:
-        if args.all or args.retry_home or not args.digest or not args.queries:
-            parser.error(
-                "--resolve-only requires explicit --digest or --digest-file and --queries; no implicit Home retry"
-            )
-        if not all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in args.digest):
-            parser.error("--resolve-only requires complete lowercase SHA-256 digests")
+        if args.all or args.digest or args.retry_home or not args.queries:
+            parser.error("--resolve-only selects packages from --queries only; no implicit Home retry")
         if bool(args.allow_host) == bool(args.replay_dir):
             parser.error(
                 "--resolve-only requires exactly one of --allow-host or --replay-dir"
             )
-    elif not args.audit or args.replay_dir:
+    elif not args.audit or args.replay_dir or not (args.digest or args.all):
         parser.error(
-            "legacy screen requires --audit; --replay-dir requires --resolve-only"
+            "media-prefix screen requires --audit and --digest or --all; --replay-dir requires --resolve-only"
         )
     try:
         catalog = scan.read_json(args.snapshot / "catalog-index.json")
@@ -803,8 +783,14 @@ def main():
         for sample in providers.values()
     ):
         parser.error("episode cases require --resolve-only")
+    if args.resolve_only and (
+        not isinstance(queries, dict)
+        or not queries
+        or not all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in queries)
+    ):
+        parser.error("--queries must contain complete lowercase SHA-256 keys")
     selected = {row["sha256"]: row for row in packages} if args.all else {}
-    for prefix in args.digest or []:
+    for prefix in queries if args.resolve_only else args.digest or []:
         matches = [row for row in packages if row["sha256"].startswith(prefix)]
         if len(matches) != 1:
             parser.error("each digest must identify one package")

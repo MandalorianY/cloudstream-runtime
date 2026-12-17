@@ -92,10 +92,10 @@ def run(action, env, probe=None):
                 "--snapshot", str(data),
                 "--probe", str(probe or build_probe()),
                 "--jobs", str(jobs),
-                "--write-api-report", str(folder / "api.md"),
-                "--write-live-matrix", str(folder / "live.json"),
                 "--output", str(folder / "scan.json"),
             ],
+            api_report=folder / "api.md",
+            live_report=folder / "live.json",
         )
     issues = compare(previous, report, repair) if previous else []
     dashboard(folder, report, issues, failed, generate_cases=not repair)

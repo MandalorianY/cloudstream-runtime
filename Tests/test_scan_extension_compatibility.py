@@ -1,3 +1,5 @@
+from contextlib import redirect_stdout
+import io
 import importlib.util
 import hashlib
 import json
@@ -20,6 +22,25 @@ def observation(phase, **fields):
 
 
 class ScanTests(unittest.TestCase):
+    def test_device_and_artifact_flags_belong_to_host_entry_point(self):
+        def help_for(live_evidence=None):
+            output = io.StringIO()
+            with redirect_stdout(output), self.assertRaises(SystemExit) as stopped:
+                scan.main(live_evidence, argv=["--help"])
+            self.assertEqual(stopped.exception.code, 0)
+            return output.getvalue()
+
+        standalone = help_for()
+        host = help_for(lambda *args: [])
+        for flag in (
+            "--device", "--live-matrix", "--derived-data", "--skip-live-build",
+            "--strict-preflight", "--cases-only", "--write-api-report", "--write-live-matrix",
+        ):
+            self.assertNotIn(flag, standalone)
+            self.assertIn(flag, host)
+        self.assertIn("--replay-dir", standalone)
+        self.assertIn("--simulator-report", standalone)
+
     def test_provider_matrix_rejects_missing_or_misassigned_stages(self):
         row = {
             "providers": [{"index": 0}, {"index": 1}],
