@@ -1,0 +1,97 @@
+[package]
+name = "dexvm"
+version = "0.2.1"
+edition = "2021"
+description = "Headless DEX interpreter with host-owned capabilities and selectable Java/Kotlin compatibility libraries"
+keywords = ["dex", "dalvik", "android", "vm"]
+categories = ["embedded", "virtualization", "parser-implementations"]
+repository = "https://github.com/tachibana-shin/dexvm"
+readme = "README.md"
+license = "Apache-2.0"
+
+[features]
+native-graphics = []
+native-crypto = []
+system-timezone = []
+default = [
+    "native-graphics",
+    "native-crypto",
+    "system-timezone",
+    "java",
+    "kotlin",
+    "injekt",
+    "jsoup",
+    "android",
+    "okhttp",
+    "serialization",
+    "proto",
+    "rx",
+    "quickjs",
+]
+# Java standard library host shims (java.*)
+java = ["dep:x509-cert"]
+# Kotlin stdlib host shims (kotlin.*)
+kotlin = []
+# koan / injekt DI shims (injekt.*)
+injekt = []
+# org.jsoup host shims (parsed via dom_query)
+jsoup = ["dep:dom_query"]
+# host shim classes for the Android framework (android.*)
+android = ["dep:png", "dep:zune-jpeg", "dep:raqote"]
+# host shim classes for OkHttp (okhttp3.*)
+okhttp = []
+# app.cash.quickjs host shims (real QuickJS via rquickjs)
+quickjs = ["dep:rquickjs"]
+# Optional language-level serialization, protobuf and reactive libraries.
+serialization = []
+proto = ["serialization"]
+rx = []
+
+[lib]
+name = "dexvm"
+
+[[bin]]
+name = "dexcli"
+path = "src/bin/dexcli.rs"
+
+[dependencies]
+fancy-regex = "0.21.0"
+# Keep guest ZIP decoders, but skip Zopfli encoding and unused time conversions.
+zip = { version = "9.9.0", default-features = false, features = [
+    "aes-crypto", "bzip2", "deflate64", "deflate-flate2-zlib-rs",
+    "lzma", "ppmd", "zstd", "xz",
+] }
+dom_query = { version = "0.30.0", optional = true }
+md-5 = "0.11.0"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+hmac = "0.13.0"
+pbkdf2 = "0.13.0"
+miniz_oxide = "0.9.1"
+aes = "0.9.4"
+base64 = "0.23.1"
+percent-encoding = "2.3.2"
+time = { version = "0.3.55", default-features = false }
+log = "0.4.35"
+png = { version = "0.18.1", optional = true }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+# QuickJS does not ship bindings for all cross-compilation targets.
+rquickjs = { version = "0.15.0", optional = true, features = ["bindgen"] }
+zune-jpeg = { version = "0.5.17", default-features = false, optional = true }
+raqote = { version = "0.8.5", default-features = false, optional = true }
+num-bigint = "0.5.1"
+p256 = { version = "=0.14.0", default-features = false, features = [
+    "ecdsa",
+    "pkcs8",
+    "std",
+] }
+x509-cert = { version = "0.3.2", optional = true }
+getrandom = "0.4.4"
+num-traits = "0.2.19"
+unicode-normalization = "0.1.26"
+unicode-general-category = "=1.1.0"
+corosensei = "=0.3.4"
+
+[dev-dependencies]
+# Reference implementation for the cryptography interoperability test.
+aes-gcm = "0.11.1"

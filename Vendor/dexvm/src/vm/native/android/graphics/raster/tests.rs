@@ -1,0 +1,348 @@
+use super::*;
+use JValue::{Float as F, Int as I, Null};
+
+fn new(vm: &mut Vm, class: &str, sig: &str, args: Vec<JValue>) -> JValue {
+    let cls = vm.ensure_class_by_desc(class).unwrap();
+    let value = JValue::Obj(vm.alloc_instance(cls).unwrap());
+    vm.invoke_virtual_args(value, "<init>", sig, args).unwrap();
+    value
+}
+fn setup(w: i32, h: i32) -> (Vm, JValue, JValue, JValue) {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let bitmap = bitmap_alloc(&mut vm, w, h, vec![0; (w * h) as usize]).unwrap();
+    let canvas = new(
+        &mut vm,
+        CANVAS,
+        "(Landroid/graphics/Bitmap;)V",
+        vec![bitmap],
+    );
+    let paint = new(&mut vm, PAINT, "(I)V", vec![I(1)]);
+    (vm, bitmap, canvas, paint)
+}
+fn pixel(vm: &Vm, b: JValue, x: usize, y: usize) -> u32 {
+    let Some(Native::Bitmap { pixels, width, .. }) = payload(vm, b) else {
+        panic!("bitmap")
+    };
+    pixels[y * *width as usize + x]
+}
+fn mode(vm: &mut Vm) -> JValue {
+    alloc(
+        vm,
+        "Landroid/graphics/Shader$TileMode;",
+        Native::Enum {
+            name: "CLAMP".into(),
+            ordinal: 0,
+        },
+    )
+    .unwrap()
+}
+fn fill(vm: &mut Vm, canvas: JValue, paint: JValue, w: f32, h: f32) {
+    vm.invoke_virtual_args(
+        canvas,
+        "drawRect",
+        "(FFFFLandroid/graphics/Paint;)V",
+        vec![F(0.), F(0.), F(w), F(h), paint],
+    )
+    .unwrap();
+}
+#[test]
+fn scaled_crop_and_alpha_respect_canvas_stack_and_tile_boundary() {
+    let (mut vm, b, c, p) = setup(140, 12);
+    let src = bitmap_alloc(&mut vm, 2, 1, vec![0xffff0000, 0x800000ff]).unwrap();
+    let r = new(
+        &mut vm,
+        "Landroid/graphics/Rect;",
+        "(IIII)V",
+        vec![I(1), I(0), I(2), I(1)],
+    );
+    let dst = new(&mut vm, RECT, "(FFFF)V", vec![F(0.), F(0.), F(4.), F(3.)]);
+    draw_color(&mut vm, &[c, I(-1)]).unwrap();
+    canvas_save(&mut vm, &[c]).unwrap();
+    canvas_translate(&mut vm, &[c, F(124.), F(1.)]).unwrap();
+    vm.invoke_virtual_args(c, "scale", "(FF)V", vec![F(2.), F(2.)])
+        .unwrap();
+    vm.invoke_virtual_args(c,"drawBitmap","(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V",vec![src,r,dst,Null]).unwrap();
+    canvas_restore(&mut vm, &[c]).unwrap();
+    fill(&mut vm, c, p, 1., 1.);
+    assert_eq!(pixel(&vm, b, 0, 0), 0xff000000);
+    for x in 123..133 {
+        assert_eq!(
+            pixel(&vm, b, x, 4),
+            if (124..132).contains(&x) {
+                0xff7f7fff
+            } else {
+                0xffffffff
+            }
+        );
+    }
+    assert_eq!(pixel(&vm, b, 125, 7), 0xffffffff);
+}
+#[test]
+fn gradient_and_bitmap_matrix_are_paint_local() {
+    let (mut vm, b, c, p) = setup(12, 12);
+    let m = mode(&mut vm);
+    let linear = new(
+        &mut vm,
+        "Landroid/graphics/LinearGradient;",
+        "(FFFFIILandroid/graphics/Shader$TileMode;)V",
+        vec![
+            F(0.),
+            F(0.),
+            F(12.),
+            F(0.),
+            I(0xffff0000u32 as i32),
+            I(0xff0000ffu32 as i32),
+            m,
+        ],
+    );
+    vm.invoke_virtual_args(
+        p,
+        "setShader",
+        "(Landroid/graphics/Shader;)Landroid/graphics/Shader;",
+        vec![linear],
+    )
+    .unwrap();
+    fill(&mut vm, c, p, 12., 1.);
+    assert!(pixel(&vm, b, 0, 0) & 255 < 16);
+    assert!(pixel(&vm, b, 11, 0) & 255 > 239);
+    let img = bitmap_alloc(&mut vm, 2, 1, vec![0xffee0000, 0xff0000ee]).unwrap();
+    let brush=new(&mut vm,"Landroid/graphics/BitmapShader;","(Landroid/graphics/Bitmap;Landroid/graphics/Shader$TileMode;Landroid/graphics/Shader$TileMode;)V",vec![img,m,m]);
+    let matrix = new(&mut vm, MATRIX, "()V", vec![]);
+    set_matrix(&mut vm, &[matrix, F(2.), F(1.)]).unwrap();
+    translate(&mut vm, &[matrix, F(3.), F(0.)]).unwrap();
+    vm.invoke_virtual_args(
+        brush,
+        "setLocalMatrix",
+        "(Landroid/graphics/Matrix;)V",
+        vec![matrix],
+    )
+    .unwrap();
+    set_matrix(&mut vm, &[matrix]).unwrap();
+    set(&mut vm, p, "shader", brush).unwrap();
+    vm.invoke_virtual_args(
+        c,
+        "drawCircle",
+        "(FFFLandroid/graphics/Paint;)V",
+        vec![F(5.), F(6.), F(3.), p],
+    )
+    .unwrap();
+    assert_eq!(pixel(&vm, b, 4, 6), 0xffee0000);
+    assert_eq!(pixel(&vm, b, 5, 6), 0xff0000ee);
+    assert_eq!(pixel(&vm, b, 9, 6), 0);
+}
+#[test]
+fn paths_and_lines_render_and_invalid_radius_is_rejected() {
+    let (mut vm, b, c, p) = setup(10, 10);
+    let m = mode(&mut vm);
+    assert!(gradient(
+        &mut vm,
+        &[p, F(1.), F(1.), F(-1.), I(-1), I(0), m],
+        true,
+        false
+    )
+    .is_err());
+    let path = new(&mut vm, PATH, "()V", vec![]);
+    for (op, x, y) in [("moveTo", 1., 1.), ("lineTo", 8., 1.), ("lineTo", 1., 8.)] {
+        vm.invoke_virtual_args(path, op, "(FF)V", vec![F(x), F(y)])
+            .unwrap();
+    }
+    vm.invoke_virtual_args(path, "close", "()V", vec![])
+        .unwrap();
+    vm.invoke_virtual_args(
+        c,
+        "drawPath",
+        "(Landroid/graphics/Path;Landroid/graphics/Paint;)V",
+        vec![path, p],
+    )
+    .unwrap();
+    assert_eq!(pixel(&vm, b, 2, 2), 0xff000000);
+    assert_eq!(pixel(&vm, b, 7, 7), 0);
+    vm.invoke_virtual_args(
+        c,
+        "drawLine",
+        "(FFFFLandroid/graphics/Paint;)V",
+        vec![F(0.), F(8.5), F(10.), F(8.5), p],
+    )
+    .unwrap();
+    assert_eq!(pixel(&vm, b, 7, 8), 0xff000000);
+}
+#[cfg(vm_graphics)]
+#[test]
+fn shaped_text_matches_metrics_bounds_and_baseline() {
+    let (mut vm, b, c, p) = setup(160, 48);
+    let text = vm.alloc_string("Title 42");
+    let w = vm
+        .invoke_virtual_args(p, "measureText", "(Ljava/lang/String;)F", vec![text])
+        .unwrap();
+    assert!(float_of(&vm, w) > 30.);
+    vm.invoke_virtual_args(p, "setLetterSpacing", "(F)V", vec![F(0.1)])
+        .unwrap();
+    let spaced = vm
+        .invoke_virtual_args(p, "measureText", "(Ljava/lang/String;)F", vec![text])
+        .unwrap();
+    assert!(float_of(&vm, spaced) > float_of(&vm, w));
+    let metrics = vm
+        .invoke_virtual_args(
+            p,
+            "getFontMetrics",
+            "()Landroid/graphics/Paint$FontMetrics;",
+            vec![],
+        )
+        .unwrap();
+    assert!(float_of(&vm, field(&vm, metrics, "ascent")) < 0.);
+    assert!(float_of(&vm, field(&vm, metrics, "descent")) > 0.);
+    let r = new(&mut vm, "Landroid/graphics/Rect;", "()V", vec![]);
+    vm.invoke_virtual_args(
+        p,
+        "getTextBounds",
+        "(Ljava/lang/String;IILandroid/graphics/Rect;)V",
+        vec![text, I(0), I(8), r],
+    )
+    .unwrap();
+    assert!(bounds(&vm, r)[1] < 0.);
+    vm.invoke_virtual_args(
+        c,
+        "drawText",
+        "(Ljava/lang/String;FFLandroid/graphics/Paint;)V",
+        vec![text, F(80.), F(30.), p],
+    )
+    .unwrap();
+    let ink = |x: usize| (14..31).any(|y| pixel(&vm, b, x, y) != 0);
+    assert!((80..128).any(ink));
+    assert!((128..160).any(ink));
+    assert!(!(0..79).any(ink));
+}
+
+#[test]
+fn radial_stops_and_paint_alpha_apply_to_rounded_bounds() {
+    let (mut vm, b, c, p) = setup(13, 13);
+    let colors = alloc_arr(&mut vm, "I", 3, || {
+        ArrayData::Int(vec![
+            0xffff0000u32 as i32,
+            0xff00ff00u32 as i32,
+            0xff0000ffu32 as i32,
+        ])
+    })
+    .unwrap();
+    let stops = alloc_arr(&mut vm, "F", 3, || ArrayData::Float(vec![0., 0.25, 1.])).unwrap();
+    let m = mode(&mut vm);
+    let shader = new(
+        &mut vm,
+        "Landroid/graphics/RadialGradient;",
+        "(FFF[I[FLandroid/graphics/Shader$TileMode;)V",
+        vec![F(6.5), F(6.5), F(4.), colors, stops, m],
+    );
+    let r = new(&mut vm, RECT, "(FFFF)V", vec![F(0.), F(0.), F(13.), F(13.)]);
+    vm.invoke_virtual_args(r, "inset", "(FF)V", vec![F(1.), F(1.)])
+        .unwrap();
+    vm.invoke_virtual_args(p, "setAlpha", "(I)V", vec![I(128)])
+        .unwrap();
+    set(&mut vm, p, "shader", shader).unwrap();
+    vm.invoke_virtual_args(
+        c,
+        "drawRoundRect",
+        "(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V",
+        vec![r, F(4.), F(4.), p],
+    )
+    .unwrap();
+    assert_eq!(pixel(&vm, b, 6, 6), 0x80ff0000);
+    assert_eq!(pixel(&vm, b, 7, 6), 0x8000ff00);
+    assert_eq!(pixel(&vm, b, 10, 6), 0x800000ff);
+    assert_eq!(pixel(&vm, b, 1, 1), 0);
+}
+#[test]
+fn filtered_scaling_and_overlapping_self_draw_use_original_pixels() {
+    let (mut vm, b, c, p) = setup(260, 1);
+    let src = bitmap_alloc(&mut vm, 2, 1, vec![0xff000000, 0xffffffff]).unwrap();
+    let dst = new(&mut vm, RECT, "(FFFF)V", vec![F(0.), F(0.), F(4.), F(1.)]);
+    vm.invoke_virtual_args(p, "setFilterBitmap", "(Z)V", vec![I(1)])
+        .unwrap();
+    draw_bitmap(&mut vm, &[c, src, Null, dst, p]).unwrap();
+    assert_eq!(pixel(&vm, b, 1, 0), 0xff404040);
+    assert_eq!(pixel(&vm, b, 2, 0), 0xffbfbfbf);
+    draw_xy(&mut vm, &[c, b, F(128.), F(0.), Null]).unwrap();
+    assert_eq!(pixel(&vm, b, 129, 0), 0xff404040);
+    assert_eq!(pixel(&vm, b, 257, 0), 0);
+}
+#[test]
+fn scaled_bitmap_exports_decodable_images_to_requested_stream() {
+    let (mut vm, b, c, _) = setup(4, 4);
+    draw_color(&mut vm, &[c, I(0xffcc4411u32 as i32)]).unwrap();
+    let bitmap = vm
+        .invoke_static(
+            "Landroid/graphics/Bitmap;",
+            "createScaledBitmap",
+            "(Landroid/graphics/Bitmap;IIZ)Landroid/graphics/Bitmap;",
+            vec![b, I(12), I(8), I(1)],
+        )
+        .unwrap();
+    assert_eq!(pixel(&vm, bitmap, 11, 7), 0xffcc4411);
+    for ordinal in [1, 0] {
+        if ordinal == 0 && !cfg!(vm_graphics) {
+            continue;
+        }
+        let format = alloc(
+            &mut vm,
+            "Landroid/graphics/Bitmap$CompressFormat;",
+            Native::Enum {
+                name: "format".into(),
+                ordinal,
+            },
+        )
+        .unwrap();
+        let stream = alloc(
+            &mut vm,
+            "Ljava/io/ByteArrayOutputStream;",
+            Native::ByteArrayOutputStream(vec![]),
+        )
+        .unwrap();
+        let result = vm
+            .invoke_virtual_args(
+                bitmap,
+                "compress",
+                "(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z",
+                vec![format, I(95), stream],
+            )
+            .unwrap();
+        assert_eq!(result, I(1));
+        let Some(Native::ByteArrayOutputStream(data)) = payload(&vm, stream) else {
+            panic!("output")
+        };
+        if ordinal == 0 {
+            assert!(data.starts_with(&[255, 216]));
+        }
+        let (w, h, bytes) = decode_image_rgba(data).unwrap();
+        assert_eq!((w, h), (12, 8));
+        assert!(bytes[0].abs_diff(204) < 5);
+        assert!(bytes[2].abs_diff(17) < 5);
+        assert!(bitmap_compress(&mut vm, &[bitmap, format, I(101), stream]).is_err());
+    }
+}
+
+#[test]
+fn png_decode_normalizes_to_rgba8() {
+    use png::BitDepth::{Eight, Sixteen};
+    use png::ColorType::{Grayscale, GrayscaleAlpha, Indexed, Rgb, Rgba};
+
+    for (color, depth, data, expected) in [
+        (Rgb, Eight, &[1, 2, 3][..], [1, 2, 3, 255]),
+        (Rgba, Eight, &[1, 2, 3, 4], [1, 2, 3, 4]),
+        (Grayscale, Eight, &[42], [42, 42, 42, 255]),
+        (GrayscaleAlpha, Eight, &[42, 12], [42, 42, 42, 12]),
+        (Indexed, Eight, &[0], [1, 2, 3, 12]),
+        (Rgba, Sixteen, &[1, 9, 2, 8, 3, 7, 4, 6], [1, 2, 3, 4]),
+    ] {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(color);
+        encoder.set_depth(depth);
+        if color == Indexed {
+            encoder.set_palette(vec![1, 2, 3]);
+            encoder.set_trns(vec![12]);
+        }
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(data).unwrap();
+        writer.finish().unwrap();
+        assert_eq!(decode_image_rgba(&bytes).unwrap(), (1, 1, expected.to_vec()));
+    }
+}
