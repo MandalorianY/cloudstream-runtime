@@ -4,9 +4,12 @@ set -eu
 cd "$(dirname "$0")/.."
 ndk=${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to an installed Android NDK}
 case "$(uname -s)" in
- Darwin) tag=darwin-x86_64 ;;
- Linux) tag=linux-x86_64 ;;
- *) echo "Use a Linux or macOS NDK host" >&2; exit 2 ;;
+    Darwin) tag=darwin-x86_64 ;;
+    Linux) tag=linux-x86_64 ;;
+    *)
+        echo "Use a Linux or macOS NDK host" >&2
+        exit 2
+        ;;
 esac
 bin="$ndk/toolchains/llvm/prebuilt/$tag/bin"
 export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang"

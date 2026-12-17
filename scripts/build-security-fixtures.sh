@@ -2,6 +2,8 @@
 # Compile original hostile providers; exclude every compiler-only signature.
 set -euo pipefail
 fixture_root="$(cd "$(dirname "$0")/.." && pwd)"
+fixture_tool=build-tools/37.0.0/d8
+fixture_d8="$(python3 -B "$fixture_root/scripts/android_sdk.py" "$fixture_tool")/$fixture_tool"
 fixture_temp="$(mktemp -d)"
 trap 'rm -rf "$fixture_temp"' EXIT
 mkdir -p "$fixture_temp/stubs/android/content" "$fixture_temp/stubs/com/lagradost/cloudstream3/plugins" "$fixture_temp/stubs/app/cash/quickjs" "$fixture_temp/compiled" "$fixture_temp/dex"
@@ -23,7 +25,7 @@ values = ','.join(str(v if v < 128 else v - 256) for v in payload)
 Path(sys.argv[1]).write_text('package app.cloudstream; final class SecurityDeflateData { static final byte[] DATA = {' + values + '}; }')
 PYDATA
 javac --release 8 -classpath "$fixture_temp/signatures" -d "$fixture_temp/compiled" "$fixture_root/Tests/Sources/SecurityFixture.java" "$fixture_temp/SecurityDeflateData.java"
-"${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}/build-tools/37.0.0/d8" --release --min-api 26 --output "$fixture_temp/dex" "$fixture_temp/compiled/app/cloudstream/"*.class
+"$fixture_d8" --release --min-api 26 --output "$fixture_temp/dex" "$fixture_temp/compiled/app/cloudstream/"*.class
 python3 - "$fixture_temp/dex/classes.dex" "$fixture_root/Tests/Fixtures" <<'PY'
 import json, sys, zipfile
 from pathlib import Path
