@@ -1,0 +1,4 @@
+module SubtitleSync {
+    header "SubtitleSync.h"
+    export *
+}
