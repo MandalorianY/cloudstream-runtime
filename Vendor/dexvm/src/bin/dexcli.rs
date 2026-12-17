@@ -166,8 +166,7 @@ fn disassemble(dex: &DexFile, class: &str, method: &str) {
             ("virtual", &cd.virtual_methods),
         ] {
             for m in list {
-                if &dex.strings[dex.methods.at(m.method_idx as usize).name as usize] == method
-                {
+                if &dex.strings[dex.methods.at(m.method_idx as usize).name as usize] == method {
                     matches.push((owner.to_string(), m));
                 }
             }
@@ -321,7 +320,8 @@ fn disassemble(dex: &DexFile, class: &str, method: &str) {
                 Insn::SparseSwitch(r, _, table) => {
                     line.push_str(&format!(
                         "sparse-switch v{r}: {:?}",
-                        table.targets
+                        table
+                            .targets
                             .iter()
                             .map(|t| format!("{t:04x}"))
                             .collect::<Vec<_>>()

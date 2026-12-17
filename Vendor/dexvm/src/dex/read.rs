@@ -193,10 +193,14 @@ pub fn decode_mutf8(bytes: &[u8]) -> Result<String, DexError> {
             0xe0..=0xef => 3,
             _ => return Err(DexError::new(i, "invalid modified UTF-8")),
         };
-        if i + count > bytes.len() { return Err(DexError::new(i, "truncated modified UTF-8")); }
+        if i + count > bytes.len() {
+            return Err(DexError::new(i, "truncated modified UTF-8"));
+        }
         let mut unit = u16::from(first & [0, 0x7f, 0x1f, 0x0f][count]);
         for byte in &bytes[i + 1..i + count] {
-            if byte & 0xc0 != 0x80 { return Err(DexError::new(i, "invalid modified UTF-8 continuation")); }
+            if byte & 0xc0 != 0x80 {
+                return Err(DexError::new(i, "invalid modified UTF-8 continuation"));
+            }
             unit = (unit << 6) | u16::from(byte & 0x3f);
         }
         if (count == 2 && unit < 0x80 && unit != 0) || (count == 3 && unit < 0x800) {
@@ -213,7 +217,10 @@ mod string_tests {
     use super::*;
     #[test]
     fn dex_surrogate_pairs_and_null_are_decoded() {
-        assert_eq!(decode_mutf8(b"a\xc0\x80\xed\xa0\xbc\xed\xbc\x90b\0").unwrap(), "a\0🌐b");
+        assert_eq!(
+            decode_mutf8(b"a\xc0\x80\xed\xa0\xbc\xed\xbc\x90b\0").unwrap(),
+            "a\0🌐b"
+        );
         assert_eq!(decode_mutf8(b"\xed\xa0\x80x").unwrap(), "�x");
         assert!(decode_mutf8(b"\xed\xa0").is_err());
         assert!(decode_mutf8(b"\xe1xx").is_err());

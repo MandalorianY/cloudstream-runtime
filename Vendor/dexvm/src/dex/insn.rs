@@ -337,7 +337,10 @@ pub fn decode(insns: &[u16], pc: usize) -> Result<(Insn, usize), DexError> {
             let off = i32::from(w1()?) | (i32::from(w2()?) << 16);
             let payload = tgt(off) as usize;
             let data = decode_fill_array_data(insns, payload)?;
-            Ok((Insn::FillArrayData(a8, payload as u32, Box::new(data)), pc + 3))
+            Ok((
+                Insn::FillArrayData(a8, payload as u32, Box::new(data)),
+                pc + 3,
+            ))
         }
         0x27 => Ok((Insn::Throw(a8), pc + 1)),
         0x28 => Ok((Insn::Goto(tgt(((word >> 8) as u8) as i8 as i32)), pc + 1)),
@@ -418,7 +421,14 @@ pub fn decode(insns: &[u16], pc: usize) -> Result<(Insn, usize), DexError> {
                 targets.push(tgt(t) as i32);
             }
             Ok((
-                Insn::SparseSwitch(a8, payload as u32, Box::new(SparseSwitchTable { keys: keys.into(), targets: targets.into() })),
+                Insn::SparseSwitch(
+                    a8,
+                    payload as u32,
+                    Box::new(SparseSwitchTable {
+                        keys: keys.into(),
+                        targets: targets.into(),
+                    }),
+                ),
                 pc + 3,
             ))
         }
@@ -656,8 +666,17 @@ pub fn decode(insns: &[u16], pc: usize) -> Result<(Insn, usize), DexError> {
 
 // DEX numeric families share this prefix; floats stop after remainder.
 const ARITHMETIC: [Binop; 11] = [
-    Binop::Add, Binop::Sub, Binop::Mul, Binop::Div, Binop::Rem, Binop::And,
-    Binop::Or, Binop::Xor, Binop::Shl, Binop::Shr, Binop::Ushr,
+    Binop::Add,
+    Binop::Sub,
+    Binop::Mul,
+    Binop::Div,
+    Binop::Rem,
+    Binop::And,
+    Binop::Or,
+    Binop::Xor,
+    Binop::Shl,
+    Binop::Shr,
+    Binop::Ushr,
 ];
 
 fn w3(insns: &[u16], pc: usize) -> Result<u16, DexError> {
@@ -889,10 +908,19 @@ mod tests {
             assert!(decode(&[0x90 + offset], 0).is_err());
         }
         for offset in 0..8 {
-            assert_eq!(dec(&[0x53d0 + offset, 0xfffe], 0), dec(&[0x03d8 + offset, 0xfe05], 0));
+            assert_eq!(
+                dec(&[0x53d0 + offset, 0xfffe], 0),
+                dec(&[0x03d8 + offset, 0xfe05], 0)
+            );
         }
-        assert_eq!(dec(&[0x03d9, 0xfe05], 0), Insn::BinopLit(LitOp::Rsub, 3, 5, -2));
-        assert_eq!(dec(&[0x03e2, 0xfe05], 0), Insn::BinopLit(LitOp::Bin(Binop::Ushr), 3, 5, -2));
+        assert_eq!(
+            dec(&[0x03d9, 0xfe05], 0),
+            Insn::BinopLit(LitOp::Rsub, 3, 5, -2)
+        );
+        assert_eq!(
+            dec(&[0x03e2, 0xfe05], 0),
+            Insn::BinopLit(LitOp::Bin(Binop::Ushr), 3, 5, -2)
+        );
     }
 
     fn dec(insns: &[u16], pc: usize) -> Insn {
