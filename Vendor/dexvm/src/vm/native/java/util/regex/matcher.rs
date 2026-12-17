@@ -2,40 +2,60 @@
 
 use crate::vm::native::*;
 
-/// fancy_regex has no `find_at`; emulate it with find_iter.
+/// Retain the existing full-match and lookingAt selection semantics.
 fn find_at(re: &fancy_regex::Regex, text: &str, pos: usize) -> Option<(usize, usize)> {
-    for m in re.find_iter(text).flatten() {
-        if m.start() >= pos {
-            return Some((m.start(), m.end()));
-        }
-    }
-    None
+    re.find_iter(text)
+        .flatten()
+        .find(|m| m.start() >= pos)
+        .map(|m| (m.start(), m.end()))
 }
 
-/// fancy_regex has no `captures_at`; emulate it with captures_iter. Returns
-/// every group as `(start, end)`, avoiding the version-specific
-/// `Captures<'t, S>` type from the fancy-regex crate.
-fn captures_at(
-    re: &fancy_regex::Regex,
-    text: &str,
-    pos: usize,
-) -> Option<Vec<Option<(usize, usize)>>> {
-    for c in re.captures_iter(text).flatten() {
-        if c.get(0).map(|m| m.start()) == Some(pos) {
-            return Some(
-                (0..c.len())
-                    .map(|i| c.get(i).map(|m| (m.start(), m.end())))
-                    .collect(),
-            );
-        }
+/// Keep the entire haystack for anchors and lookbehind. After an empty match
+/// the cursor may be inside the next UTF-8 scalar, or past the end.
+fn find_from(ms: &mut MatcherState, pos: usize, continued: bool) -> Option<(usize, usize)> {
+    ms.groups.clear();
+    let text = ms.text.as_str();
+    let pos = (pos..=text.len()).find(|&p| text.is_char_boundary(p))?;
+    let input = fancy_regex::RegexInput::new(text)
+        .from_pos(pos)
+        .continue_from_previous_match_end(continued);
+    if ms.pattern.captures_len() == 1 {
+        return ms
+            .pattern
+            .find_input(input)
+            .ok()?
+            .map(|m| (m.start(), m.end()));
     }
-    None
+    // A second search from the match start could select a different branch
+    // of a pattern containing \G. Keep the groups from the actual search.
+    let caps = ms.pattern.captures_input(input).ok()??;
+    ms.groups
+        .extend((0..caps.len()).map(|i| caps.get(i).map(|m| (m.start(), m.end()))));
+    ms.groups[0]
+}
+
+fn group_at(ms: &MatcherState, index: usize) -> Option<(usize, usize)> {
+    let last = ms.last?;
+    if index == 0 {
+        return Some(last);
+    }
+    if !ms.groups.is_empty() {
+        return ms.groups.get(index).copied().flatten();
+    }
+    // matches() and lookingAt() still use the original match iterator.
+    ms.pattern
+        .captures_iter(ms.text.as_str())
+        .flatten()
+        .find(|c| c.get(0).is_some_and(|m| m.start() == last.0))?
+        .get(index)
+        .map(|m| (m.start(), m.end()))
 }
 
 pub(crate) fn matcher_matches(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(mut vm, args[0] => n);
     match n {
         Native::Matcher(ms) => {
+            ms.groups.clear();
             let hit =
                 find_at(&ms.pattern, &ms.text, 0).filter(|(s, e)| *s == 0 && *e == ms.text.len());
             match hit {
@@ -62,10 +82,13 @@ pub(crate) fn matcher_find_at(vm: &mut Vm, args: &[JValue], from: Option<usize>)
     require_payload!(mut vm, args[0] => n);
     match n {
         Native::Matcher(ms) => {
-            if let Some(p) = from {
-                ms.pos = p;
-            }
-            let hit = find_at(&ms.pattern, &ms.text, ms.pos);
+            let pos = from.unwrap_or(ms.pos);
+            // \G starts at an explicit find(int) cursor, but must not move
+            // along with the cursor after a zero-width match.
+            let continued =
+                from.is_some() || pos == 0 || ms.last.is_some_and(|(_, end)| end == pos);
+            ms.pos = pos;
+            let hit = find_from(ms, pos, continued);
             match hit {
                 Some((s, e)) => {
                     ms.last = Some((s, e));
@@ -74,6 +97,7 @@ pub(crate) fn matcher_find_at(vm: &mut Vm, args: &[JValue], from: Option<usize>)
                 }
                 None => {
                     ms.last = None;
+                    ms.pos = ms.text.len().saturating_add(1);
                     Ok(JValue::Int(0))
                 }
             }
@@ -86,6 +110,7 @@ pub(crate) fn matcher_looking_at(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(mut vm, args[0] => n);
     match n {
         Native::Matcher(ms) => {
+            ms.groups.clear();
             let pos = ms.pos;
             let hit = find_at(&ms.pattern, &ms.text, pos).filter(|(s, _)| *s == pos);
             match hit {
@@ -113,32 +138,12 @@ pub(crate) fn matcher_group(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(crate) fn matcher_group_n(vm: &mut Vm, args: &[JValue]) -> R {
-    let idx = int_of(vm, args[1]);
-    let mut out: Option<String> = None;
-    let mut no_match = false;
-    match payload(vm, args[0]) {
-        Some(Native::Matcher(ms)) => match ms.last {
-            Some((s, _)) => match captures_at(&ms.pattern, &ms.text, s) {
-                Some(c) => match c.get(idx as usize).and_then(|m| *m) {
-                    Some((gs, ge)) => out = Some(ms.text[gs..ge].to_string()),
-                    None => no_match = true,
-                },
-                None => no_match = true,
-            },
-            None => no_match = true,
-        },
-        _ => return Err(npe(vm)),
-    }
-    match out {
-        Some(s) => Ok(new_str(vm, &s)),
-        None => Err(iae(
-            vm,
-            if no_match {
-                "No match found"
-            } else {
-                "No group"
-            },
-        )),
+    let index = int_of(vm, args[1]) as usize;
+    let group = require_payload!(vm, args[0] => Native::Matcher(ms) =>
+        group_at(ms, index).map(|(s, e)| ms.text[s..e].to_string()));
+    match group {
+        Some(text) => Ok(new_str(vm, &text)),
+        None => Err(iae(vm, "No match found")),
     }
 }
 
@@ -182,24 +187,21 @@ pub(crate) fn matcher_end_n(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) fn matcher_bound_pair(vm: &mut Vm, v: JValue, idx: i32) -> Option<(usize, usize)> {
     match payload(vm, v) {
-        Some(Native::Matcher(ms)) => match ms.last {
-            Some((s, e)) if idx <= 0 => Some((s, e)),
-            Some((s, _)) => match captures_at(&ms.pattern, &ms.text, s) {
-                Some(c) => c.get(idx as usize).and_then(|m| *m),
-                None => None,
-            },
-            None => None,
-        },
+        Some(Native::Matcher(ms)) => group_at(ms, idx.max(0) as usize),
         _ => None,
     }
 }
 
 fn quote_replacement(vm: &mut Vm, args: &[JValue]) -> R {
     let input = jstr(vm, args[0])?;
-    if !input.contains(['$', '\\']) { return Ok(args[0]); }
+    if !input.contains(['$', '\\']) {
+        return Ok(args[0]);
+    }
     let mut quoted = String::new();
     for ch in input.chars() {
-        if matches!(ch, '$' | '\\') { quoted.push('\\'); }
+        if matches!(ch, '$' | '\\') {
+            quoted.push('\\');
+        }
         quoted.push(ch);
     }
     Ok(vm.alloc_owned_string(quoted))
@@ -207,16 +209,26 @@ fn quote_replacement(vm: &mut Vm, args: &[JValue]) -> R {
 
 /// Java consumes only valid capture digits after '$'. In particular, a
 /// following letter is literal text, not part of a named capture.
-pub(crate) fn java_replacement(vm: &mut Vm, value: JValue, groups: usize) -> Result<String, NatErr> {
+pub(crate) fn java_replacement(
+    vm: &mut Vm,
+    value: JValue,
+    groups: usize,
+) -> Result<String, NatErr> {
     let input = jstr(vm, value)?;
-    if !input.contains(['\\', '$']) { return Ok(input); }
+    if !input.contains(['\\', '$']) {
+        return Ok(input);
+    }
     let mut chars = input.chars().peekable();
     let mut result = String::new();
     while let Some(ch) = chars.next() {
         match ch {
             '\\' => {
-                let literal = chars.next().ok_or_else(|| iae(vm, "trailing replacement escape"))?;
-                if literal == '$' { result.push('$'); }
+                let literal = chars
+                    .next()
+                    .ok_or_else(|| iae(vm, "trailing replacement escape"))?;
+                if literal == '$' {
+                    result.push('$');
+                }
                 result.push(literal);
             }
             '$' if chars.peek().is_some_and(char::is_ascii_digit) => {
@@ -224,7 +236,9 @@ pub(crate) fn java_replacement(vm: &mut Vm, value: JValue, groups: usize) -> Res
                 let mut consumed = false;
                 while let Some(digit) = chars.peek().and_then(|c| c.to_digit(10)) {
                     let next = index.saturating_mul(10).saturating_add(digit as usize);
-                    if next >= groups { break; }
+                    if next >= groups {
+                        break;
+                    }
                     index = next;
                     consumed = true;
                     chars.next();
@@ -270,6 +284,7 @@ pub(crate) fn matcher_reset(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(mut vm, args[0] => Native::Matcher(ms));
     ms.pos = 0;
     ms.last = None;
+    ms.groups.clear();
     Ok(args[0])
 }
 
@@ -279,6 +294,7 @@ pub(crate) fn matcher_reset_seq(vm: &mut Vm, args: &[JValue]) -> R {
     ms.text = text.into();
     ms.pos = 0;
     ms.last = None;
+    ms.groups.clear();
     Ok(args[0])
 }
 

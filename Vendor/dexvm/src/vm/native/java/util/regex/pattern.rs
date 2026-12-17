@@ -9,6 +9,8 @@ pub(crate) fn compile_java_pattern(source: &str) -> Result<Regex, fancy_regex::E
         .replace(r"\p{InCombiningDiacriticalMarks}", r"[\x{0300}-\x{036F}]")
         .replace(r"\P{InCombiningDiacriticalMarks}", r"[^\x{0300}-\x{036F}]");
     fancy_regex::RegexBuilder::new(&translated)
+        // A zero-width match moves the next find cursor, not the \G anchor.
+        .allow_input_assertion_overrides(translated.contains(r"\G"))
         .delegate_dfa_size_limit(128 * 1024)
         .build()
 }

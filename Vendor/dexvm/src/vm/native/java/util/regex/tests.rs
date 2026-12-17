@@ -1,8 +1,8 @@
 //! Unit tests for java.util.regex.Pattern / Matcher host shims.
 
-use crate::vm::native::test_support::{bool_of, int_of, s, s_of};
 use crate::vm::native::java::util::regex::matcher::*;
 use crate::vm::native::java::util::regex::pattern::*;
+use crate::vm::native::test_support::{bool_of, int_of, s, s_of};
 use crate::vm::native::*;
 
 /// Decode a Java String[] payload into Vec<String>.
@@ -15,7 +15,7 @@ fn str_arr_of(vm: &mut Vm, v: JValue) -> Vec<String> {
 }
 
 fn pattern_of(vm: &mut Vm, src: &str) -> JValue {
-    let re = Regex::new(src).unwrap();
+    let re = compile_java_pattern(src).unwrap();
     alloc(
         vm,
         "Ljava/util/regex/Pattern;",
@@ -87,6 +87,73 @@ fn matcher_find_iterates() {
         assert!(bool_of(matcher_find(vm, &[m2]).unwrap()));
         assert_eq!(int_of(matcher_start(vm, &[m2]).unwrap()), 2);
         assert_eq!(int_of(matcher_end(vm, &[m2]).unwrap()), 4);
+    });
+}
+
+#[test]
+fn explicit_find_keeps_overlaps_captures_and_lookbehind() {
+    with_vm(|vm| {
+        let p = pattern_of(vm, r"(?<=a)(aa)");
+        let m = matcher_of(vm, p, "aaaaaa");
+        assert!(bool_of(matcher_find_at(vm, &[m], Some(1)).unwrap()));
+        assert_eq!(matcher_bound_pair(vm, m, 1), Some((1, 3)));
+        assert_eq!(s_of!(vm, matcher_group_n(vm, &[m, JValue::Int(1)])), "aa");
+        assert!(bool_of(matcher_find(vm, &[m]).unwrap()));
+        assert_eq!(matcher_bound_pair(vm, m, 1), Some((3, 5)));
+        assert!(!bool_of(matcher_find(vm, &[m]).unwrap()));
+
+        let p = pattern_of(vm, r"^a");
+        let m = matcher_of(vm, p, "aaa");
+        assert!(!bool_of(matcher_find_at(vm, &[m], Some(1)).unwrap()));
+    });
+}
+
+#[test]
+fn find_observes_empty_matches_without_advancing_the_previous_match_anchor() {
+    with_vm(|vm| {
+        let p = pattern_of(vm, r"a*");
+        let m = matcher_of(vm, p, "ab");
+        for span in [(0, 1), (1, 1), (2, 2)] {
+            assert!(bool_of(matcher_find(vm, &[m]).unwrap()));
+            assert_eq!(matcher_bound_pair(vm, m, 0), Some(span));
+        }
+        assert!(!bool_of(matcher_find(vm, &[m]).unwrap()));
+
+        let p = pattern_of(vm, r"\G");
+        let m = matcher_of(vm, p, "ab");
+        assert!(bool_of(matcher_find_at(vm, &[m], Some(1)).unwrap()));
+        assert_eq!(matcher_bound_pair(vm, m, 0), Some((1, 1)));
+        for _ in 0..2 {
+            assert!(!bool_of(matcher_find(vm, &[m]).unwrap()));
+        }
+
+        let p = pattern_of(vm, r"(?!\G)");
+        let m = matcher_of(vm, p, "ab");
+        assert!(!bool_of(matcher_find_at(vm, &[m], Some(2)).unwrap()));
+        assert!(!bool_of(matcher_find(vm, &[m]).unwrap()));
+
+        // Three scalar boundaries, not four UTF-8 bytes.
+        let p = pattern_of(vm, "");
+        let m = matcher_of(vm, p, "éx");
+        for _ in 0..3 {
+            assert!(bool_of(matcher_find(vm, &[m]).unwrap()));
+        }
+        assert!(!bool_of(matcher_find(vm, &[m]).unwrap()));
+        assert!(!bool_of(
+            matcher_find_at(vm, &[m], Some(usize::MAX)).unwrap()
+        ));
+    });
+}
+
+#[test]
+fn find_group_comes_from_the_branch_that_matched_at_the_original_cursor() {
+    with_vm(|vm| {
+        let p = pattern_of(vm, r"(\G(b))|(b)");
+        let m = matcher_of(vm, p, "ab");
+        assert!(bool_of(matcher_find(vm, &[m]).unwrap()));
+        assert_eq!(matcher_bound_pair(vm, m, 3), Some((1, 2)));
+        assert!(bool_of(matcher_find_at(vm, &[m], Some(1)).unwrap()));
+        assert_eq!(matcher_bound_pair(vm, m, 2), Some((1, 2)));
     });
 }
 
