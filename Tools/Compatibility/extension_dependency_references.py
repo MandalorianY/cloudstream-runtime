@@ -27,13 +27,20 @@ class DependencyReferences:
     def candidates(self, symbol):
         owner, _, member = symbol.partition("->")
         entry = owner[1:-1] + ".class"
-        return [coordinate for coordinate in self.owners.get(entry, ())
-                if not member or member in self.declarations(coordinate, entry)]
+        return [
+            coordinate
+            for coordinate in self.owners.get(entry, ())
+            if not member or member in self.declarations(coordinate, entry)
+        ]
 
 
 def reference_argument(value):
     coordinate, separator, path = value.partition("=")
-    if not separator or len(coordinate.split(":")) != 3 or not all(coordinate.split(":")):
+    if (
+        not separator
+        or len(coordinate.split(":")) != 3
+        or not all(coordinate.split(":"))
+    ):
         raise ValueError("expected group:artifact:version=/path/to/reference.jar")
     if not Path(path).is_file():
         raise ValueError(f"reference JAR is missing: {path}")
@@ -65,8 +72,24 @@ def class_info(data):
         elif tag == 7:
             classes[index] = u2()
         else:
-            widths = {3: 4, 4: 4, 5: 8, 6: 8, 7: 2, 8: 2, 9: 4, 10: 4, 11: 4,
-                      12: 4, 15: 3, 16: 2, 17: 4, 18: 4, 19: 2, 20: 2}
+            widths = {
+                3: 4,
+                4: 4,
+                5: 8,
+                6: 8,
+                7: 2,
+                8: 2,
+                9: 4,
+                10: 4,
+                11: 4,
+                12: 4,
+                15: 3,
+                16: 2,
+                17: 4,
+                18: 4,
+                19: 2,
+                20: 2,
+            }
             if tag not in widths:
                 raise ValueError(f"unknown JVM constant-pool tag {tag}")
             source.seek(widths[tag], 1)

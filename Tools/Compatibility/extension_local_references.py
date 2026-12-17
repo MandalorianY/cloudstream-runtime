@@ -1,4 +1,6 @@
 """Read-only declaration lookup. Never add cache artifacts to the guest classpath."""
+
+import os
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -13,11 +15,23 @@ from extension_dependency_references import class_info
 
 
 def installed_android():
-    platforms = Path.home() / "Library/Android/sdk/platforms"
-    jars = [(tuple(map(int, path.parent.name[8:].split("."))), path)
-            for path in platforms.glob("android-*/android.jar")
-            if all(part.isdigit() for part in path.parent.name[8:].split("."))]
-    return max(jars)[1] if jars else None
+    home = Path.home()
+    for root in (
+        os.environ.get("ANDROID_HOME"),
+        os.environ.get("ANDROID_SDK_ROOT"),
+        home / "Android/Sdk",
+        home / "Library/Android/sdk",
+    ):
+        if not root:
+            continue
+        jars = []
+        for path in (Path(root) / "platforms").glob("android-*/android.jar"):
+            version = path.parent.name.removeprefix("android-").split(".")
+            if all(part.isdecimal() for part in version) and path.is_file():
+                jars.append((tuple(map(int, version)), path))
+        if jars:
+            return max(jars)[1]
+    return None
 
 
 def local_archives(cache):
@@ -42,7 +56,16 @@ def classes(path):
             yield jar
 
 
-INVALID = (OSError, ValueError, BadZipFile, KeyError, IndexError, StructError, RuntimeError, EOFError)
+INVALID = (
+    OSError,
+    ValueError,
+    BadZipFile,
+    KeyError,
+    IndexError,
+    StructError,
+    RuntimeError,
+    EOFError,
+)
 
 
 def entry(owner):
@@ -58,18 +81,32 @@ class LocalDeclarations:
         self.used = {}
         wanted = set()
         for row in rows:
-            probes = row["phases"] + row.get("playback_probes", []) + [row.get("settings", {})]
+            probes = (
+                row["phases"]
+                + row.get("playback_probes", [])
+                + [row.get("settings", {})]
+            )
             hints = [gap for phase in probes for gap in phase.get("linkage_hints", [])]
-            for gap in row["dependency_preflight"].get("gaps", []) + row["gaps"] + hints:
+            for gap in (
+                row["dependency_preflight"].get("gaps", []) + row["gaps"] + hints
+            ):
                 wanted.add(entry(gap["symbol"].partition("->")[0]))
-                wanted.update(entry(owner) for owner in gap.get("package_ancestors", ()))
+                wanted.update(
+                    entry(owner) for owner in gap.get("package_ancestors", ())
+                )
 
         archives = list(coordinates)
         if android:
-            archives.append(("android:sdk:" + android.parent.name.removeprefix("android-"), android))
+            archives.append(
+                ("android:sdk:" + android.parent.name.removeprefix("android-"), android)
+            )
         if cache:
             explicit = {path.resolve() for _, path in archives}
-            archives.extend((key, path) for key, path in local_archives(cache) if path.resolve() not in explicit)
+            archives.extend(
+                (key, path)
+                for key, path in local_archives(cache)
+                if path.resolve() not in explicit
+            )
 
         def index(item):
             key, path = item
@@ -85,7 +122,11 @@ class LocalDeclarations:
                             raise ValueError("oversized class")
                         parent, declared, inherited = class_info(jar.read(name))
                         found[name] = (parent, declared, inherited)
-                        if parent and entry(parent) not in found and entry(parent) in jar.NameToInfo:
+                        if (
+                            parent
+                            and entry(parent) not in found
+                            and entry(parent) in jar.NameToInfo
+                        ):
                             pending.add(entry(parent))
                     return found.items()
             except INVALID:
@@ -124,7 +165,9 @@ class LocalDeclarations:
             for current in sorted(pending):
                 seen.add(current)
                 name = entry(current)
-                for key, path, (parent, declared, inheritable) in self.owners.get(name, ()):
+                for key, path, (parent, declared, inheritable) in self.owners.get(
+                    name, ()
+                ):
                     if not member or member in (inheritable if inherited else declared):
                         matches.add((current, self.identify(key, path)))
                     if parent and member and not member.startswith("<"):

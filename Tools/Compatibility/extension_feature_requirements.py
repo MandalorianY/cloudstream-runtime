@@ -1,4 +1,5 @@
 """Per-package feature evidence and deduplicated shared compatibility work."""
+
 from collections import Counter, defaultdict
 
 from extension_probe_coverage import observations, offline_statuses, probe_coverage
@@ -11,8 +12,20 @@ def feature_for(phase):
         return phase
     if phase in ("activation", "registration", "install"):
         return "discover"
-    if phase in ("details", "details_failed", "load", "loadLinks", "streams", "links",
-                 "links_observed", "playback_failed", "playing", "media_observed", "video_frame", "extract"):
+    if phase in (
+        "details",
+        "details_failed",
+        "load",
+        "loadLinks",
+        "streams",
+        "links",
+        "links_observed",
+        "playback_failed",
+        "playing",
+        "media_observed",
+        "video_frame",
+        "extract",
+    ):
         return "playback"
     if phase in ("preferences", "settings_failed"):
         return "settings"
@@ -37,9 +50,10 @@ def route(gap, references, metadata):
     if not owners:
         return "unresolved", symbol, ()
     owner = owners.pop()
-    canonical = owner + symbol[len(symbol.partition("->")[0]):]
+    canonical = owner + symbol[len(symbol.partition("->")[0]) :]
     if owner.startswith(("Landroid/", "Ljava/", "Ljavax/", "Ldalvik/")) or any(
-            key.startswith("android:sdk:") for key in coordinates):
+        key.startswith("android:sdk:") for key in coordinates
+    ):
         return "shared_platform", canonical, coordinates
     return "library_candidate", canonical, coordinates
 
@@ -47,13 +61,24 @@ def route(gap, references, metadata):
 def verification_cases(rows, groups):
     """Greedy cover of static (feature, shared target) pairs; not a claim of test coverage."""
     pairs = defaultdict(set)
-    eligible = {row["sha256"]: row for row in rows if row.get("offline_verdict") == "ready_for_live_test"}
+    eligible = {
+        row["sha256"]: row
+        for row in rows
+        if row.get("offline_verdict") == "ready_for_live_test"
+    }
     provider_names = {}
     for digest, row in eligible.items():
         providers = row.get("providers") or []
         names = Counter(provider["name"] for provider in providers)
-        provider_names[digest] = [p["name"] for p in providers if p["name"] and names[p["name"]] == 1
-                                  and p["supports_home"]] if providers else [None]
+        provider_names[digest] = (
+            [
+                p["name"]
+                for p in providers
+                if p["name"] and names[p["name"]] == 1 and p["supports_home"]
+            ]
+            if providers
+            else [None]
+        )
     for index, group in enumerate(groups):
         for feature, origins in group["features"].items():
             if feature not in ("home", "search", "playback", "settings"):
@@ -66,7 +91,12 @@ def verification_cases(rows, groups):
     while remaining:
         digest = min(pairs, key=lambda key: (-len(remaining & pairs[key]), key))
         row = eligible[digest]
-        case = {"sha256": digest, "extension": row["name"], "auto_sample": True, "automatic_playback": True}
+        case = {
+            "sha256": digest,
+            "extension": row["name"],
+            "auto_sample": True,
+            "automatic_playback": True,
+        }
         if any(name == "settings" for name, _ in pairs[digest]):
             case["open_settings"] = True
         for name in provider_names[digest]:
@@ -77,11 +107,25 @@ def verification_cases(rows, groups):
 
 def feature_requirements(rows, references, owner_decision, metadata):
     groups = {}
-    counts = {name: Counter(packages_with_static_paths=0, observed_targets=0, static_only_targets=0,
-                            device_targets=0) for name in FEATURES}
+    counts = {
+        name: Counter(
+            packages_with_static_paths=0,
+            observed_targets=0,
+            static_only_targets=0,
+            device_targets=0,
+        )
+        for name in FEATURES
+    }
     coverage = {name: Counter() for name in FEATURES}
     routes = defaultdict(set)
-    libraries = defaultdict(lambda: {"packages": set(), "targets": set(), "observed": set(), "features": set()})
+    libraries = defaultdict(
+        lambda: {
+            "packages": set(),
+            "targets": set(),
+            "observed": set(),
+            "features": set(),
+        }
+    )
     for row in rows:
         digest = row["sha256"]
         preflight = row["dependency_preflight"]
@@ -98,7 +142,11 @@ def feature_requirements(rows, references, owner_decision, metadata):
             events[gap["symbol"]].append(gap)
         for check in observations(row):
             for hint in check.get("linkage_hints", ()):
-                origin = "exploratory" if check.get("input") == "placeholder" else "diagnostic"
+                origin = (
+                    "exploratory"
+                    if check.get("input") == "placeholder"
+                    else "diagnostic"
+                )
                 events[hint["symbol"]].append({**hint, "origin": origin})
         for symbol in sorted(static.keys() | events.keys()):
             # Observations can exist even if no instruction was decoded for that symbol.
@@ -116,14 +164,25 @@ def feature_requirements(rows, references, owner_decision, metadata):
                         item["targets"].add(canonical)
                         item["features"].update(gap.get("possible_features", []))
                         for event in events[symbol]:
-                            if event["origin"] in ("device", "offline", "bridge") and not event["after_stubbed_io"]:
+                            if (
+                                event["origin"] in ("device", "offline", "bridge")
+                                and not event["after_stubbed_io"]
+                            ):
                                 item["observed"].add(canonical)
                                 item["features"].add(feature_for(event["phase"]))
                 key = action, canonical
-                group = groups.setdefault(key, {
-                    "route": action, "symbol": canonical, "references": set(), "artifacts": set(),
-                    "packages": set(), "features": defaultdict(lambda: defaultdict(set)), "evidence": [],
-                })
+                group = groups.setdefault(
+                    key,
+                    {
+                        "route": action,
+                        "symbol": canonical,
+                        "references": set(),
+                        "artifacts": set(),
+                        "packages": set(),
+                        "features": defaultdict(lambda: defaultdict(set)),
+                        "evidence": [],
+                    },
+                )
                 group["packages"].add(digest)
                 group["references"].add(symbol)
                 group["artifacts"].update(candidates)
@@ -131,13 +190,28 @@ def feature_requirements(rows, references, owner_decision, metadata):
                     group["features"][name]["static"].add(digest)
                 for event in events[symbol]:
                     name = feature_for(event["phase"])
-                    origin = "after_stubbed_io" if event["after_stubbed_io"] else event["origin"]
+                    origin = (
+                        "after_stubbed_io"
+                        if event["after_stubbed_io"]
+                        else event["origin"]
+                    )
                     group["features"][name][origin].add(digest)
                     providers = row.get("providers", [])
                     index = event.get("provider_index")
-                    provider = providers[index]["name"] if isinstance(index, int) and 0 <= index < len(providers) else event.get("provider")
-                    example = {"sha256": digest, "extension": row.get("name"), "provider": provider,
-                               "stage": event["phase"], "feature": name, "source": origin, "symbol": symbol}
+                    provider = (
+                        providers[index]["name"]
+                        if isinstance(index, int) and 0 <= index < len(providers)
+                        else event.get("provider")
+                    )
+                    example = {
+                        "sha256": digest,
+                        "extension": row.get("name"),
+                        "provider": provider,
+                        "stage": event["phase"],
+                        "feature": name,
+                        "source": origin,
+                        "symbol": symbol,
+                    }
                     if example not in group["evidence"]:
                         group["evidence"].append(example)
 
@@ -151,34 +225,73 @@ def feature_requirements(rows, references, owner_decision, metadata):
     for group in groups.values():
         features = {}
         for name, origins in sorted(group["features"].items()):
-            observed = set().union(*(origins.get(k, set()) for k in ("device", "bridge", "offline")))
+            observed = set().union(
+                *(origins.get(k, set()) for k in ("device", "bridge", "offline"))
+            )
             possible = origins.get("static", set()) - observed
             features[name] = {key: len(value) for key, value in sorted(origins.items())}
             if name in counts:
                 counts[name]["observed_targets"] += bool(observed)
-                conditional = bool(set(origins) & {"exploratory", "diagnostic", "after_stubbed_io"})
-                counts[name]["static_only_targets"] += bool(possible) and not observed and not conditional
+                conditional = bool(
+                    set(origins) & {"exploratory", "diagnostic", "after_stubbed_io"}
+                )
+                counts[name]["static_only_targets"] += (
+                    bool(possible) and not observed and not conditional
+                )
                 counts[name]["device_targets"] += bool(origins.get("device"))
                 counts[name]["conditional_targets"] += conditional and not observed
-        ranked.append({**group, "features": features, "packages": len(group["packages"]),
-                       "references": sorted(group["references"]), "artifacts": sorted(group["artifacts"])})
+        ranked.append(
+            {
+                **group,
+                "features": features,
+                "packages": len(group["packages"]),
+                "references": sorted(group["references"]),
+                "artifacts": sorted(group["artifacts"]),
+            }
+        )
 
     def priority(item):
         evidence = list(item["features"].values())
-        return (-sum(v.get("device", 0) for v in evidence),
-                -sum(v.get("offline", 0) + v.get("bridge", 0) for v in evidence),
-                -sum(v.get("static", 0) for v in evidence), -item["packages"], item["symbol"], item["route"])
+        return (
+            -sum(v.get("device", 0) for v in evidence),
+            -sum(v.get("offline", 0) + v.get("bridge", 0) for v in evidence),
+            -sum(v.get("static", 0) for v in evidence),
+            -item["packages"],
+            item["symbol"],
+            item["route"],
+        )
+
     ranked.sort(key=priority)
-    artifacts = [{"coordinate": key, "packages": len(item["packages"]), "targets": len(item["targets"]),
-                  "observed_targets": len(item["observed"]), "features": sorted(item["features"])}
-                 for key, item in libraries.items()]
-    artifacts.sort(key=lambda item: (-item["observed_targets"], -item["packages"], item["coordinate"]))
+    artifacts = [
+        {
+            "coordinate": key,
+            "packages": len(item["packages"]),
+            "targets": len(item["targets"]),
+            "observed_targets": len(item["observed"]),
+            "features": sorted(item["features"]),
+        }
+        for key, item in libraries.items()
+    ]
+    artifacts.sort(
+        key=lambda item: (
+            -item["observed_targets"],
+            -item["packages"],
+            item["coordinate"],
+        )
+    )
     return {
-        "features": {name: {**counts[name], "offline": dict(coverage[name])} for name in FEATURES},
+        "features": {
+            name: {**counts[name], "offline": dict(coverage[name])} for name in FEATURES
+        },
         "probe_coverage": probe_coverage(rows, feature_for),
-        "routes_by_original_owner": {owner: dict(sorted(values.items())) for owner, values in sorted(by_owner.items())},
+        "routes_by_original_owner": {
+            owner: dict(sorted(values.items()))
+            for owner, values in sorted(by_owner.items())
+        },
         "library_candidates": artifacts,
-        "reference_sha256": {key: sorted(values) for key, values in sorted(references.used.items())},
+        "reference_sha256": {
+            key: sorted(values) for key, values in sorted(references.used.items())
+        },
         "skipped_artifacts": sorted(references.skipped),
         "suggested_live_matrix": verification_cases(rows, groups.values()),
         "targets": ranked,

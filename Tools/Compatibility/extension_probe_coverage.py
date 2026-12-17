@@ -1,5 +1,18 @@
 """Measure probe coverage without treating lookups, network cutoffs or links as playback."""
+
 from collections import Counter, defaultdict
+from datetime import UTC, datetime
+from hashlib import sha256
+
+from compatibility_scan import (
+    CATALOG_STATES,
+    native_playback_assessment,
+    observation_time,
+    title_key,
+)
+
+NATIVE_FEATURES = ("home", "search", "settings", "playback")
+UNDATED = datetime.min.replace(tzinfo=UTC)
 
 
 def observations(row):
@@ -10,7 +23,11 @@ def observations(row):
 
 
 def stage_status(check):
-    if check.get("stopped_at_external_input") or check.get("http_attempts") or check.get("browser_content_attempts"):
+    if (
+        check.get("stopped_at_external_input")
+        or check.get("http_attempts")
+        or check.get("browser_content_attempts")
+    ):
         return "external_input_required"
     if check.get("error") == "plugin registered no providers":
         return "no_providers"
@@ -33,17 +50,125 @@ def offline_statuses(row):
     results["settings"].add(row.get("settings", {}).get("status", "not_run"))
     for check in row.get("playback_probes", ()):
         if check["phase"] == "streams":
-            results["playback"].add("placeholder_only" if check["input"] == "placeholder" else stage_status(check))
-    return {key: next(iter(values)) if len(values) == 1 else "mixed_providers" for key, values in results.items()}
+            results["playback"].add(
+                "placeholder_only"
+                if check["input"] == "placeholder"
+                else stage_status(check)
+            )
+    return {
+        key: next(iter(values)) if len(values) == 1 else "mixed_providers"
+        for key, values in results.items()
+    }
+
+
+def native_samples(record, names):
+    """Keep package settings separate from provider and playback observations."""
+    platform = record.get("platform")
+    if platform not in ("ios_iphone", "ios_simulator"):
+        return
+    observed = observation_time(record) if record.get("observed_at") else UNDATED
+    settings = record.get("settings_status")
+    if isinstance(settings, str) and settings and settings != "unverified":
+        yield "settings", (None, platform), observed, settings
+
+    provider = record.get("provider")
+    if (
+        not isinstance(provider, str)
+        or not provider
+        or (names and names[provider] != 1)
+    ):
+        return
+    query = record.get("catalog_query_sha256")
+    if not isinstance(query, str) or not query:
+        legacy = record.get("catalog_query")
+        query = (
+            sha256(legacy.encode("utf-8", "surrogatepass")).hexdigest()
+            if isinstance(legacy, str) and legacy
+            else None
+        )
+    scope = provider, platform
+    for feature in ("home", "search"):
+        status = record.get(feature + "_status")
+        if status in CATALOG_STATES and status != "unverified":
+            # Unknown queries cannot replace another Search observation.
+            key = scope + (query,) if feature == "search" else scope
+            yield (
+                feature,
+                key,
+                UNDATED if feature == "search" and not query else observed,
+                status,
+            )
+
+    if (
+        not isinstance(title := record.get("title"), str)
+        or not title.strip()
+        or record.get("outcome")
+        in (
+            None,
+            "catalog_observed",
+            "catalog_empty",
+            "settings_observed",
+            "sample_missing",
+        )
+        or record.get("playback_provider") not in (None, provider)
+    ):
+        return
+    route = record.get("catalog_route")
+    key = scope + (
+        route,
+        query if route == "search" else None,
+        title_key(title),
+        record.get("sample_kind"),
+        record.get("episode_season"),
+        record.get("episode_number"),
+        record.get("episode_variant"),
+        record.get("media_required") or "both",
+    )
+    status = native_playback_assessment(record)["status"]
+    # Hardware-protected receipts already verify the provider and device separately.
+    if status not in ("sample_failed", "protected_rendering_observed") and (
+        record.get("playback_provider") != provider
+        or record.get("test_exit_code", 0) != 0
+    ):
+        status = "unverified"
+    yield (
+        "playback",
+        key,
+        UNDATED if route == "search" and not query else observed,
+        status,
+    )
 
 
 def native_statuses(row):
-    """Report each route independently. A passing Home fallback is not a successful Search."""
-    evidence = [r for r in row.get("device_evidence", ()) if r["platform"].startswith("ios")]
-    for feature in ("home", "search", "settings"):
-        status = next((r[feature + "_status"] for r in evidence if r.get(feature + "_status")), "unverified")
-        yield feature, status
-    yield "playback", row.get("native_playback", {}).get("status", "unverified")
+    """Use the latest receipt for the same scope, not the first for the package."""
+    providers = row.get("providers", ())
+    names = Counter(p["name"] for p in providers)
+    latest = defaultdict(dict)
+    for record in row.get("device_evidence", ()):
+        for feature, key, observed, status in native_samples(record, names):
+            previous, values = latest[feature].get(key, (UNDATED, set()))
+            if observed >= previous:
+                # Conflicting equally recent reports are mixed, never a pass.
+                latest[feature][key] = (
+                    observed,
+                    {status} | (values if observed == previous else set()),
+                )
+    for feature in NATIVE_FEATURES:
+        by_provider = defaultdict(set)
+        for (provider, *_), (_, values) in latest[feature].items():
+            by_provider[provider].update(values)
+        for p in providers if feature != "settings" else ():
+            if p.get("supports_" + feature) is not False:
+                by_provider.setdefault(p["name"], {"unverified"})
+        distinct = {frozenset(values) for values in by_provider.values()}
+        states = set().union(*distinct)
+        if len(states) <= 1:
+            yield feature, next(iter(states), "unverified")
+        else:
+            yield (
+                feature,
+                "mixed_providers" if len(distinct) > 1 else "mixed_observations",
+            )
 
 
 def probe_coverage(rows, feature_for):
@@ -71,12 +196,23 @@ def probe_coverage(rows, feature_for):
     return {
         "registered_providers": providers,
         "truncated_traces": truncated,
-        "stages": [{"stage": stage, "input": mode, "counts": dict(sorted(values.items()))}
-                   for (stage, mode), values in sorted(stages.items())],
-        "native_package_statuses": {key: dict(sorted(values.items())) for key, values in sorted(native.items())},
-        "lookup_counts": {key: len(entries) for key, entries in sorted(lookups.items())},
-        "lookups": {feature: {symbol: dict(sorted(counts.items())) for symbol, counts in sorted(entries.items())}
-                    for feature, entries in sorted(lookups.items())},
+        "stages": [
+            {"stage": stage, "input": mode, "counts": dict(sorted(values.items()))}
+            for (stage, mode), values in sorted(stages.items())
+        ],
+        "native_package_statuses": {
+            key: dict(sorted(values.items())) for key, values in sorted(native.items())
+        },
+        "lookup_counts": {
+            key: len(entries) for key, entries in sorted(lookups.items())
+        },
+        "lookups": {
+            feature: {
+                symbol: dict(sorted(counts.items()))
+                for symbol, counts in sorted(entries.items())
+            }
+            for feature, entries in sorted(lookups.items())
+        },
     }
 
 
@@ -85,47 +221,85 @@ def markdown(report):
     requirements = report["feature_requirements"]
     coverage = requirements["probe_coverage"]
     names = ("discover", "home", "search", "playback", "settings")
-    blockers = sum(any(set(counts) & {"offline", "bridge", "device"} for counts in target["features"].values())
-                   for target in requirements["targets"])
+    blockers = sum(
+        any(
+            set(counts) & {"offline", "bridge", "device"}
+            for counts in target["features"].values()
+        )
+        for target in requirements["targets"]
+    )
 
     def code(text):
-        return "`" + " ".join(str(text).split()).replace("`", "'").replace("|", "¦") + "`"
+        return (
+            "`" + " ".join(str(text).split()).replace("`", "'").replace("|", "¦") + "`"
+        )
 
-    lines = ["# Extension API evidence", "",
-             f'{len(report["packages"])} packages · {coverage["registered_providers"]} registered providers · '
-             f'{report["dependency_preflight"]["packages_without_preflight"]} missing preflights · '
-             f'{blockers} distinct blockers across features',
-             "", "A lookup means the VM encountered a method or field reference, not that it failed. "
-             "Blockers are distinct missing targets reported before external I/O or in supplied runtime evidence. "
-             "Conditional findings come from caught exceptions, child tasks, placeholder playback inputs or stubbed I/O. "
-             "Static paths alone do not prove an API is necessary. A zero is not a pass.",
-             "", "Feature | Distinct lookups | Blockers | Conditional only | Static only",
-             "---|---:|---:|---:|---:"]
+    lines = [
+        "# Extension API evidence",
+        "",
+        f"{len(report['packages'])} packages · {coverage['registered_providers']} registered providers · "
+        f"{report['dependency_preflight']['packages_without_preflight']} missing preflights · "
+        f"{blockers} distinct blockers across features",
+        "",
+        "A lookup means the VM encountered a method or field reference, not that it failed. "
+        "Blockers are distinct missing targets reported before external I/O or in supplied runtime evidence. "
+        "Conditional findings come from caught exceptions, child tasks, placeholder playback inputs or stubbed I/O. "
+        "Static paths alone do not prove an API is necessary. A zero is not a pass.",
+        "",
+        "Feature | Distinct lookups | Blockers | Conditional only | Static only",
+        "---|---:|---:|---:|---:",
+    ]
     for name in names:
         stats = requirements["features"][name]
-        lines.append(f'{name} | {coverage["lookup_counts"].get(name, 0)} | {stats["observed_targets"]} | '
-                     f'{stats.get("conditional_targets", 0)} | {stats["static_only_targets"]}')
-    lines.extend(["", "## Native samples", "",
-                  "Native playback needs advancing time and decoded media. Opening settings does not verify persistence.",
-                  "", "Provider | Sample | Home | Search | Playback | Settings", "---|---|---|---|---|---"])
+        lines.append(
+            f"{name} | {coverage['lookup_counts'].get(name, 0)} | {stats['observed_targets']} | "
+            f"{stats.get('conditional_targets', 0)} | {stats['static_only_targets']}"
+        )
+    lines.extend(
+        [
+            "",
+            "## Native samples",
+            "",
+            "Native playback needs advancing time and decoded media. Opening settings does not verify persistence.",
+            "",
+            "Catalog provider | Sample | Home | Search | Receipt outcome | Playback provider | Settings",
+            "---|---|---|---|---|---|---",
+        ]
+    )
     samples = 0
     for row in report["packages"]:
         for sample in row.get("device_evidence", ()):
             if not sample["platform"].startswith("ios"):
                 continue
             samples += 1
-            fields = (sample.get("provider"), sample.get("title"), sample.get("home_status"),
-                      sample.get("search_status"), sample.get("outcome"), sample.get("settings_status"))
+            fields = (
+                sample.get("provider"),
+                sample.get("title"),
+                sample.get("home_status"),
+                sample.get("search_status"),
+                sample.get("outcome"),
+                sample.get("playback_provider"),
+                sample.get("settings_status"),
+            )
             lines.append(" | ".join(code(value or "unverified") for value in fields))
     if not samples:
-        lines.append("No native evidence | — | — | — | — | —")
-    lines.extend(["", "## Probe coverage", "", "Stage | Input | Results", "---|---|---"])
+        lines.append("No native evidence | — | — | — | — | — | —")
+    lines.extend(
+        ["", "## Probe coverage", "", "Stage | Input | Results", "---|---|---"]
+    )
     for stage in coverage["stages"]:
         counts = ", ".join(f"{n} {label}" for label, n in stage["counts"].items())
-        lines.append(f'{stage["stage"]} | {stage["input"]} | {counts}')
+        lines.append(f"{stage['stage']} | {stage['input']} | {counts}")
     for name in names:
-        lines.extend(["", f"## {name.title()}", "",
-                      "Evidence | Missing API | Package count | Example | Resolution", "---|---|---:|---|---"])
+        lines.extend(
+            [
+                "",
+                f"## {name.title()}",
+                "",
+                "Evidence | Missing API | Package count | Example | Resolution",
+                "---|---|---:|---|---",
+            ]
+        )
         found = False
         for target in requirements["targets"]:
             feature = target["features"].get(name, {})
@@ -135,11 +309,17 @@ def markdown(report):
             for key, n in feature.items():
                 if key == "static":
                     continue
-                example = next(e for e in target["evidence"] if e["source"] == key and e["feature"] == name)
+                example = next(
+                    e
+                    for e in target["evidence"]
+                    if e["source"] == key and e["feature"] == name
+                )
                 label = example["provider"] or example["extension"]
                 if name == "playback":
                     label = f"{label} ({example['stage']})"
-                lines.append(f'{key} | {code(target["symbol"])} | {n} | {code(label)} | {target["route"]}')
+                lines.append(
+                    f"{key} | {code(target['symbol'])} | {n} | {code(label)} | {target['route']}"
+                )
         if not found:
             lines.append("No runtime linkage evidence | — | — | — | —")
     return "\n".join(lines) + "\n"
