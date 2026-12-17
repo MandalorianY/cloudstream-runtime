@@ -45,7 +45,9 @@ fn return_int<const VALUE: i32>(_: &mut Vm, _: &[JValue]) -> R {
 // ---------------------------------------------------------------------------
 // Only use for bridges whose borrowed guest handles obey Vm::with_native_roots.
 macro_rules! rooted_native {
-    ($f:path) => { |vm, args| vm.with_native_roots(args, $f) };
+    ($f:path) => {
+        |vm, args| vm.with_native_roots(args, $f)
+    };
 }
 // Bind a borrowed payload or raise the guest NullPointerException. A
 // statement macro keeps the borrow in the caller, including mutable patterns;
@@ -114,17 +116,23 @@ trait NativeReturn {
 }
 
 impl<T: Operand> NativeReturn for T {
-    fn into_guest(self, _: &mut Vm) -> R { Ok(self.register()) }
+    fn into_guest(self, _: &mut Vm) -> R {
+        Ok(self.register())
+    }
 }
 
 impl NativeReturn for String {
-    fn into_guest(self, vm: &mut Vm) -> R { Ok(vm.alloc_owned_string(self)) }
+    fn into_guest(self, vm: &mut Vm) -> R {
+        Ok(vm.alloc_owned_string(self))
+    }
 }
 
 struct Boxed<T>(T);
 
 impl<T: GuestPrimitive> NativeReturn for Boxed<T> {
-    fn into_guest(self, vm: &mut Vm) -> R { box_value(vm, self.0) }
+    fn into_guest(self, vm: &mut Vm) -> R {
+        box_value(vm, self.0)
+    }
 }
 
 impl<T: GuestPrimitive> NativeReturn for Option<Boxed<T>> {
@@ -326,12 +334,12 @@ pub(crate) use json::lazy_json_null;
 pub(crate) mod jsoup;
 pub(crate) mod kotlin;
 pub(super) mod kotlinx;
-#[cfg(any(feature = "android", feature = "okhttp"))]
-pub(crate) mod private_files;
 #[cfg(feature = "okhttp")]
 pub(crate) mod okhttp;
 #[cfg(feature = "okhttp")]
 mod okio;
+#[cfg(any(feature = "android", feature = "okhttp"))]
+pub(crate) mod private_files;
 #[cfg(feature = "proto")]
 pub(crate) mod proto;
 #[cfg(feature = "quickjs")]
@@ -410,13 +418,16 @@ pub fn register(vm: &mut Vm) {
 pub(crate) fn entries_for_class(descriptor: &str) -> &'static [&'static NativeEntry] {
     type ClassIndex = std::collections::HashMap<&'static str, Vec<&'static NativeEntry>>;
     static BY_CLASS: std::sync::OnceLock<ClassIndex> = std::sync::OnceLock::new();
-    BY_CLASS.get_or_init(|| {
-        let mut classes = ClassIndex::new();
-        for entry in native_tables().into_iter().flatten() {
-            classes.entry(entry.class).or_default().push(entry);
-        }
-        classes
-    }).get(descriptor).map_or(&[], Vec::as_slice)
+    BY_CLASS
+        .get_or_init(|| {
+            let mut classes = ClassIndex::new();
+            for entry in native_tables().into_iter().flatten() {
+                classes.entry(entry.class).or_default().push(entry);
+            }
+            classes
+        })
+        .get(descriptor)
+        .map_or(&[], Vec::as_slice)
 }
 
 /// Every native table in the crate, flattened into per-class tables, for
@@ -481,7 +492,7 @@ pub(crate) fn native_tables() -> Vec<&'static [NativeEntry]> {
     out.push(android::graphics::GRAPHICS_TABLE);
     #[cfg(feature = "android")]
     out.push(android::graphics::raster::TABLE);
-    #[cfg(all(feature = "android",vm_graphics))]
+    #[cfg(all(feature = "android", vm_graphics))]
     out.push(android::graphics::raster::apple::TABLE);
     #[cfg(feature = "android")]
     out.push(androidx::preference::TABLE);
@@ -645,12 +656,8 @@ pub(crate) fn payload_mut_two(
                 (second.as_mut(), first.as_mut())
             }
         }
-        (Some(x), None) => {
-            (objs[x].native.as_mut(), None)
-        }
-        (None, Some(y)) => {
-            (None, objs[y].native.as_mut())
-        }
+        (Some(x), None) => (objs[x].native.as_mut(), None),
+        (None, Some(y)) => (None, objs[y].native.as_mut()),
         (None, None) => (None, None),
     }
 }
@@ -658,9 +665,16 @@ pub(crate) fn payload_mut_two(
 /// Both callers validate their own ranges before borrowing the two arrays.
 /// Kotlin clamps copies; System.arraycopy rejects out-of-range arguments.
 fn copy_array_region(
-    vm: &mut Vm, source: JValue, start: usize, destination: JValue, offset: usize, len: usize,
+    vm: &mut Vm,
+    source: JValue,
+    start: usize,
+    destination: JValue,
+    offset: usize,
+    len: usize,
 ) -> Result<(), NatErr> {
-    if len == 0 { return Ok(()); }
+    if len == 0 {
+        return Ok(());
+    }
     let (Some(Native::Array(src)), dst) = payload_mut_two(vm, source, destination) else {
         return Err(npe(vm));
     };
@@ -693,7 +707,10 @@ fn copy_array_region(
             (_, v @ JValue::Int(_))
             | (ArrayData::Long(_), v @ JValue::Long(_))
             | (ArrayData::Float(_), v @ JValue::Float(_))
-            | (ArrayData::Double(_), v @ (JValue::Float(_) | JValue::Double(_) | JValue::Long(_))) => v,
+            | (
+                ArrayData::Double(_),
+                v @ (JValue::Float(_) | JValue::Double(_) | JValue::Long(_)),
+            ) => v,
             _ => return Err(iae(vm, "arraycopy: type mismatch")),
         };
         dst.set(offset + i, value);
@@ -734,11 +751,17 @@ pub(crate) fn default_native_for(vm: &mut Vm, id: u32) -> Option<Native> {
         }
         c = cl.superclass;
     }
-    fn default_payload_desc(desc: &str, empty_pattern: &std::cell::OnceCell<std::rc::Rc<Regex>>) -> Option<Native> {
+    fn default_payload_desc(
+        desc: &str,
+        empty_pattern: &std::cell::OnceCell<std::rc::Rc<Regex>>,
+    ) -> Option<Native> {
         match desc {
-            "Landroid/text/SpannableString;" | "Landroid/text/SpannableStringBuilder;" => Some(Native::StyledText {
-                text: String::new(), spans: Vec::new(),
-            }),
+            "Landroid/text/SpannableString;" | "Landroid/text/SpannableStringBuilder;" => {
+                Some(Native::StyledText {
+                    text: String::new(),
+                    spans: Vec::new(),
+                })
+            }
             "Landroid/text/style/ForegroundColorSpan;" => Some(Native::ForegroundColor(0)),
             "Ljava/lang/String;" => Some(Native::Str(String::new())),
             "Ljava/lang/StringBuilder;" | "Ljava/lang/StringBuffer;" => {
@@ -752,9 +775,9 @@ pub(crate) fn default_native_for(vm: &mut Vm, id: u32) -> Option<Native> {
             "Ljava/lang/Boolean;" => Some(Native::BoolBox(false)),
             "Ljava/lang/Float;" => Some(Native::FloatBox(0.0)),
             "Ljava/lang/Double;" => Some(Native::DoubleBox(0.0)),
-            "Ljava/util/ArrayList;" | "Ljava/util/LinkedList;" | "Ljava/util/concurrent/CopyOnWriteArrayList;" => {
-                Some(Native::List(Vec::new()))
-            }
+            "Ljava/util/ArrayList;"
+            | "Ljava/util/LinkedList;"
+            | "Ljava/util/concurrent/CopyOnWriteArrayList;" => Some(Native::List(Vec::new())),
             "Lkotlinx/serialization/internal/PluginGeneratedSerialDescriptor;" => {
                 Some(Native::SerialDescriptor {
                     name: String::new(),
@@ -779,10 +802,11 @@ pub(crate) fn default_native_for(vm: &mut Vm, id: u32) -> Option<Native> {
                 items: Default::default(),
                 capacity: usize::MAX,
             }),
-            "Ljava/util/PriorityQueue;" => Some(Native::PriorityQueue { comparator: JValue::Null, items: Vec::new() }),
-            "Ljava/util/concurrent/atomic/AtomicReference;" => {
-                Some(Native::Lazy(JValue::Null))
-            }
+            "Ljava/util/PriorityQueue;" => Some(Native::PriorityQueue {
+                comparator: JValue::Null,
+                items: Vec::new(),
+            }),
+            "Ljava/util/concurrent/atomic/AtomicReference;" => Some(Native::Lazy(JValue::Null)),
             "Lkotlin/ranges/IntRange;" => Some(Native::IntRange(0, 0)),
             "Lkotlin/ranges/IntProgression;" => Some(Native::IntProgression(0, 0, 1)),
             "Lkotlin/ranges/CharRange;" => Some(Native::CharRange(0, 0)),
@@ -808,12 +832,16 @@ pub(crate) fn default_native_for(vm: &mut Vm, id: u32) -> Option<Native> {
                 body: None,
             }),
             "Landroid/os/Bundle;" => Some(Native::Map(Vec::new())),
-            "Ljava/util/EnumMap;" | "Ljava/util/HashMap;" | "Ljava/util/LinkedHashMap;" | "Ljava/util/IdentityHashMap;" => Some(Native::Map(Vec::new())),
+            "Ljava/util/EnumMap;"
+            | "Ljava/util/HashMap;"
+            | "Ljava/util/LinkedHashMap;"
+            | "Ljava/util/IdentityHashMap;" => Some(Native::Map(Vec::new())),
             "Ljava/util/WeakHashMap;" => Some(Native::WeakMap(Vec::new())),
             "Ljava/util/concurrent/ConcurrentHashMap;" => Some(Native::Map(Vec::new())),
-            "Ljava/util/HashSet;" | "Ljava/util/TreeSet;" | "Ljava/util/LinkedHashSet;" | "Ljava/util/concurrent/CopyOnWriteArraySet;" => {
-                Some(Native::Set(Vec::new()))
-            }
+            "Ljava/util/HashSet;"
+            | "Ljava/util/TreeSet;"
+            | "Ljava/util/LinkedHashSet;"
+            | "Ljava/util/concurrent/CopyOnWriteArraySet;" => Some(Native::Set(Vec::new())),
             "Ljava/util/zip/Inflater;" => Some(Native::Inflater {
                 input: Vec::new(),
                 nowrap: false,
@@ -821,15 +849,21 @@ pub(crate) fn default_native_for(vm: &mut Vm, id: u32) -> Option<Native> {
                 out_pos: 0,
             }),
             "Ljava/util/regex/Pattern;" => Some(Native::Pattern {
-                re: empty_pattern.get_or_init(|| Regex::new("").expect("empty regex").into()).clone(),
+                re: empty_pattern
+                    .get_or_init(|| Regex::new("").expect("empty regex").into())
+                    .clone(),
                 source: String::new(),
             }),
             "Lkotlin/text/Regex;" => Some(Native::Pattern {
-                re: empty_pattern.get_or_init(|| Regex::new("").expect("empty regex").into()).clone(),
+                re: empty_pattern
+                    .get_or_init(|| Regex::new("").expect("empty regex").into())
+                    .clone(),
                 source: String::new(),
             }),
             "Ljava/util/regex/Matcher;" => Some(Native::Matcher(MatcherState {
-                pattern: empty_pattern.get_or_init(|| Regex::new("").expect("empty regex").into()).clone(),
+                pattern: empty_pattern
+                    .get_or_init(|| Regex::new("").expect("empty regex").into())
+                    .clone(),
                 text: String::new().into(),
                 pos: 0,
                 last: None,
@@ -837,13 +871,19 @@ pub(crate) fn default_native_for(vm: &mut Vm, id: u32) -> Option<Native> {
             })),
             "Ljava/util/Random;" => Some(Native::Random(0)),
             "Ljava/util/Date;" => Some(Native::Date(0)),
-            "Ljava/util/Calendar;" | "Ljava/util/GregorianCalendar;" => Some(Native::Calendar { millis: 0, lenient: true, first_day: 1, min_days: 1, pending: None }),
-            "Landroid/icu/text/SimpleDateFormat;" | "Ljava/text/SimpleDateFormat;" | "Ljava/time/format/DateTimeFormatterBuilder;" => {
-                Some(Native::DateFormatter {
-                    pattern: String::new(),
-                    zone: String::new(),
-                })
-            }
+            "Ljava/util/Calendar;" | "Ljava/util/GregorianCalendar;" => Some(Native::Calendar {
+                millis: 0,
+                lenient: true,
+                first_day: 1,
+                min_days: 1,
+                pending: None,
+            }),
+            "Landroid/icu/text/SimpleDateFormat;"
+            | "Ljava/text/SimpleDateFormat;"
+            | "Ljava/time/format/DateTimeFormatterBuilder;" => Some(Native::DateFormatter {
+                pattern: String::new(),
+                zone: String::new(),
+            }),
             "Ljava/text/ParsePosition;" => Some(Native::ParsePosition(0)),
             "Ljava/util/Locale;" => Some(Native::Opaque),
             "Ljava/io/PrintStream;" => Some(Native::PrintStream),
@@ -861,7 +901,8 @@ pub(crate) fn default_native_for(vm: &mut Vm, id: u32) -> Option<Native> {
                 window: JValue::Null,
                 content_view: JValue::Null,
                 focused_view: JValue::Null,
-                requested_orientation: -1, fragment_manager: JValue::Null,
+                requested_orientation: -1,
+                fragment_manager: JValue::Null,
                 finished: false,
             }),
             "Ljava/lang/Thread;" => Some(Native::Thread {
@@ -935,13 +976,17 @@ pub(crate) fn peek_str(vm: &Vm, v: JValue) -> Option<&str> {
 
 fn peek_charseq(vm: &Vm, v: JValue) -> Option<&str> {
     match payload(vm, v)? {
-        Native::StyledText { text, .. } | Native::Str(text) | Native::StringBuilder(text) => Some(text),
+        Native::StyledText { text, .. } | Native::Str(text) | Native::StringBuilder(text) => {
+            Some(text)
+        }
         _ => None,
     }
 }
 
 pub(crate) fn charseq_of(vm: &mut Vm, v: JValue) -> Result<String, NatErr> {
-    peek_charseq(vm, v).map(str::to_owned).ok_or_else(|| npe(vm))
+    peek_charseq(vm, v)
+        .map(str::to_owned)
+        .ok_or_else(|| npe(vm))
 }
 
 pub(crate) fn new_str(vm: &mut Vm, s: &str) -> JValue {
@@ -957,7 +1002,9 @@ pub(crate) fn alloc(vm: &mut Vm, desc: &str, native: Native) -> Result<JValue, N
 #[cfg(any(feature = "okhttp", feature = "proto"))]
 fn unread_bytes(vm: &Vm, source: JValue) -> Option<&[u8]> {
     match payload(vm, source)? {
-        Native::OkioBuf { bytes, pos } | Native::ByteArrayInputStream { bytes, pos } => bytes.get(*pos..),
+        Native::OkioBuf { bytes, pos } | Native::ByteArrayInputStream { bytes, pos } => {
+            bytes.get(*pos..)
+        }
         _ => None,
     }
 }
@@ -972,7 +1019,10 @@ struct ByteWindow {
 impl ByteWindow {
     #[cfg(any(feature = "okhttp", feature = "serialization"))]
     fn remaining(bytes: &std::rc::Rc<Vec<u8>>, start: usize) -> Self {
-        Self { bytes: bytes.clone(), range: start..bytes.len() }
+        Self {
+            bytes: bytes.clone(),
+            range: start..bytes.len(),
+        }
     }
 
     fn read_byte(bytes: &[u8], pos: &mut usize) -> Option<u8> {
@@ -984,10 +1034,15 @@ impl ByteWindow {
     fn take(bytes: &std::rc::Rc<Vec<u8>>, pos: &mut usize, count: usize) -> Self {
         let start = *pos;
         *pos = start.saturating_add(count).min(bytes.len());
-        Self { bytes: bytes.clone(), range: start..*pos }
+        Self {
+            bytes: bytes.clone(),
+            range: start..*pos,
+        }
     }
 
-    fn slice(&self) -> &[u8] { &self.bytes[self.range.clone()] }
+    fn slice(&self) -> &[u8] {
+        &self.bytes[self.range.clone()]
+    }
 
     fn guest_array(self, vm: &mut Vm) -> R {
         alloc_arr(vm, "B", self.range.len(), || {
@@ -997,7 +1052,11 @@ impl ByteWindow {
 }
 
 fn byte_input(vm: &mut Vm, bytes: std::rc::Rc<Vec<u8>>) -> R {
-    alloc(vm, "Ljava/io/ByteArrayInputStream;", Native::ByteArrayInputStream { bytes, pos: 0 })
+    alloc(
+        vm,
+        "Ljava/io/ByteArrayInputStream;",
+        Native::ByteArrayInputStream { bytes, pos: 0 },
+    )
 }
 
 fn opaque_object(vm: &mut Vm, class: &str) -> R {
@@ -1070,8 +1129,12 @@ macro_rules! operand {
 }
 
 impl Operand for bool {
-    fn read(vm: &Vm, value: JValue) -> Self { int_of(vm, value) != 0 }
-    fn register(self) -> JValue { JValue::Int(i32::from(self)) }
+    fn read(vm: &Vm, value: JValue) -> Self {
+        int_of(vm, value) != 0
+    }
+    fn register(self) -> JValue {
+        JValue::Int(i32::from(self))
+    }
 }
 
 operand!(i32, int_of, Int);
@@ -1090,9 +1153,20 @@ pub(crate) fn append_bytes_bounded(vm: &mut Vm, target: JValue, chunk: &[u8]) ->
         }
     }
     let (length, capacity, shared) = match payload(vm, target) {
-        Some(Native::OkioBuf { bytes, .. }) => (bytes.len(), bytes.capacity(), std::rc::Rc::strong_count(bytes) > 1),
-        Some(Native::ByteArrayOutputStream(bytes) | Native::LimitedOutputStream { bytes, .. }
-            | Native::MultipartBuilder { bytes, .. }) => {
+        Some(Native::OkioBuf { bytes, .. }) => (
+            bytes.len(),
+            bytes.capacity(),
+            std::rc::Rc::strong_count(bytes) > 1,
+        ),
+        Some(
+            Native::ByteArrayOutputStream(bytes)
+            | Native::LimitedOutputStream { bytes, .. }
+            | Native::MultipartBuilder { bytes, .. },
+        ) => (bytes.len(), bytes.capacity(), false),
+        Some(Native::GzipOutputStream { bytes, finished, closed, .. }) => {
+            if *finished || *closed {
+                return Err(ioe(vm, "gzip stream is finished or closed"));
+            }
             (bytes.len(), bytes.capacity(), false)
         }
         Some(Native::OkioSink { bytes, closed, .. }) => {
@@ -1103,7 +1177,10 @@ pub(crate) fn append_bytes_bounded(vm: &mut Vm, target: JValue, chunk: &[u8]) ->
         }
         _ => return Err(npe(vm)),
     };
-    let Some(required) = length.checked_add(chunk.len()).filter(|&size| size <= MAX_GUEST_BYTE_BUFFER) else {
+    let Some(required) = length
+        .checked_add(chunk.len())
+        .filter(|&size| size <= MAX_GUEST_BYTE_BUFFER)
+    else {
         return Err(nat_fatal(JvmError::Fatal(
             "guest byte buffer allocation limit exceeded".into(),
         )));
@@ -1113,14 +1190,21 @@ pub(crate) fn append_bytes_bounded(vm: &mut Vm, target: JValue, chunk: &[u8]) ->
     }
     let capacity = if shared {
         // Copy straight into the final buffer instead of cloning and then growing it.
-        vm.execution.check_exact_allocation(required).map_err(nat_fatal)?;
+        vm.execution
+            .check_exact_allocation(required)
+            .map_err(nat_fatal)?;
         required
     } else if required > capacity {
-        let preferred = capacity.saturating_mul(2).max(required).min(MAX_GUEST_BYTE_BUFFER);
+        let preferred = capacity
+            .saturating_mul(2)
+            .max(required)
+            .min(MAX_GUEST_BYTE_BUFFER);
         if preferred != required && vm.execution.permits_exact_allocation(preferred) {
             preferred
         } else {
-            vm.execution.check_exact_allocation(required).map_err(nat_fatal)?;
+            vm.execution
+                .check_exact_allocation(required)
+                .map_err(nat_fatal)?;
             required
         }
     } else {
@@ -1138,6 +1222,7 @@ pub(crate) fn append_bytes_bounded(vm: &mut Vm, target: JValue, chunk: &[u8]) ->
         Some(Native::OkioSink { bytes, .. })
         | Some(Native::LimitedOutputStream { bytes, .. })
         | Some(Native::MultipartBuilder { bytes, .. })
+        | Some(Native::GzipOutputStream { bytes, .. })
         | Some(Native::ByteArrayOutputStream(bytes)) => bytes,
         _ => return Err(npe(vm)),
     };
@@ -1157,7 +1242,8 @@ pub(crate) fn alloc_arr(
     fill: impl FnOnce() -> ArrayData,
 ) -> Result<JValue, NatErr> {
     vm.execution.check().map_err(nat_fatal)?;
-    vm.check_array_allocation(elem_desc, len).map_err(nat_fatal)?;
+    vm.check_array_allocation(elem_desc, len)
+        .map_err(nat_fatal)?;
     let full = format!("[{elem_desc}");
     let (class, data) = match vm.ensure_class_by_desc(&full) {
         Ok(c) => (c, fill()),
@@ -1280,7 +1366,12 @@ pub(crate) fn bool_of(vm: &Vm, v: JValue) -> bool {
 fn format_float<T: std::fmt::Display + Into<f64> + Copy>(value: T) -> String {
     let number = value.into();
     if number.is_infinite() {
-        return if number.is_sign_positive() { "Infinity" } else { "-Infinity" }.to_owned();
+        return if number.is_sign_positive() {
+            "Infinity"
+        } else {
+            "-Infinity"
+        }
+        .to_owned();
     }
     // Render at the original precision, not the widened f64 precision.
     let mut text = value.to_string();
@@ -1306,19 +1397,38 @@ pub(crate) fn inv_virt(
     sig: &str,
     extra: &[JValue],
 ) -> Result<JValue, NatErr> {
-    vm.invoke_instance_slice(InvokeKind::Virtual, recv, name, sig, extra).map_err(nat_fatal)
+    vm.invoke_instance_slice(InvokeKind::Virtual, recv, name, sig, extra)
+        .map_err(nat_fatal)
 }
 
 fn invoke_one(vm: &mut Vm, function: JValue, value: JValue) -> R {
-    inv_virt(vm, function, "invoke", "(Ljava/lang/Object;)Ljava/lang/Object;", &[value])
+    inv_virt(
+        vm,
+        function,
+        "invoke",
+        "(Ljava/lang/Object;)Ljava/lang/Object;",
+        &[value],
+    )
 }
 
 fn invoke_two(vm: &mut Vm, function: JValue, a: JValue, b: JValue) -> R {
-    inv_virt(vm, function, "invoke", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &[a, b])
+    inv_virt(
+        vm,
+        function,
+        "invoke",
+        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+        &[a, b],
+    )
 }
 
 fn guest_compare(vm: &mut Vm, comparator: JValue, a: JValue, b: JValue) -> R {
-    inv_virt(vm, comparator, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I", &[a, b])
+    inv_virt(
+        vm,
+        comparator,
+        "compare",
+        "(Ljava/lang/Object;Ljava/lang/Object;)I",
+        &[a, b],
+    )
 }
 
 /// `String.valueOf(x)`-ish conversion, including null and boxed values.
@@ -1398,7 +1508,11 @@ pub(crate) fn u16str(v: &[u16]) -> String {
     String::from_utf16_lossy(v)
 }
 pub(crate) fn u16len(s: &str) -> usize {
-    if s.is_ascii() { s.len() } else { s.encode_utf16().count() }
+    if s.is_ascii() {
+        s.len()
+    } else {
+        s.encode_utf16().count()
+    }
 }
 // Java exposes the magnitude of the first difference, not just its sign.
 pub(crate) fn utf16_cmp(a: &str, b: &str) -> i32 {
