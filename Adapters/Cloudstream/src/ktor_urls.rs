@@ -79,11 +79,13 @@ fn default_port(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
 fn port(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     let value = text(vm, args[0])?;
     let uri = object(vm, "Ljava/net/URI;", Native::URI(value))?;
-    let specified = vm.invoke_virtual_args(uri, "getPort", "()I", vec![])
+    let specified = vm
+        .invoke_virtual_args(uri, "getPort", "()I", vec![])
         .map_err(|error| match error {
             dexvm::vm::error::JvmError::Uncaught(id) => NatErr::Throw(id),
             other => NatErr::Fatal(other),
-        })?.as_int();
+        })?
+        .as_int();
     match specified {
         -1 | 0 => {
             let scheme = protocol(vm, args)?;
@@ -208,8 +210,20 @@ fn decode_url(
 }
 
 pub const TABLE: &[NativeEntry] = &[
-    NativeEntry { class: "Lio/ktor/http/Url;", name: "getPort", sig: "()I", instance: true, f: port },
-    NativeEntry { class: "Lio/ktor/http/URLProtocol;", name: "getDefaultPort", sig: "()I", instance: true, f: default_port },
+    NativeEntry {
+        class: "Lio/ktor/http/Url;",
+        name: "getPort",
+        sig: "()I",
+        instance: true,
+        f: port,
+    },
+    NativeEntry {
+        class: "Lio/ktor/http/URLProtocol;",
+        name: "getDefaultPort",
+        sig: "()I",
+        instance: true,
+        f: default_port,
+    },
     NativeEntry {
         class: "Lio/ktor/http/CodecsKt;",
         name: "encodeURLParameter",
@@ -392,10 +406,18 @@ mod tests {
             text(&mut vm, input).unwrap()
         );
         assert_eq!(port(&mut vm, &[url]).unwrap(), JValue::Int(443));
-        for (input, expected) in [("ws://host/a", 80), ("https://u:p@[::1]:9443/", 9443), ("wss://host", 443)] {
+        for (input, expected) in [
+            ("ws://host/a", 80),
+            ("https://u:p@[::1]:9443/", 9443),
+            ("wss://host", 443),
+        ] {
             let raw = vm.alloc_string(input);
             let parsed = parse(&mut vm, &[raw]).unwrap();
-            assert_eq!(vm.invoke_virtual_args(parsed, "getPort", "()I", vec![]).unwrap(), JValue::Int(expected));
+            assert_eq!(
+                vm.invoke_virtual_args(parsed, "getPort", "()I", vec![])
+                    .unwrap(),
+                JValue::Int(expected)
+            );
         }
         let protocol = protocol(&mut vm, &[url]).unwrap();
         assert_eq!(text(&mut vm, protocol).unwrap(), "https");
