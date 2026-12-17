@@ -1,0 +1,21 @@
+import Foundation
+import ExtensionFoundation
+import XPC
+
+@main
+struct EnhancedSecurityHelper: AppExtension {
+	@AppExtensionPoint.Bind
+	var extensionPoint: AppExtensionPoint {
+		AppExtensionPoint.Identifier(host: @HOST_BUNDLE_ID@, name: @EXTENSION_POINT@)
+	}
+	private let slots = RuntimeHelperSlots()
+	private let makeExecution: @Sendable (XPCSession) -> any RuntimeHelperExecuting = @EXECUTION_FACTORY@
+	var configuration: some AppExtensionConfiguration {
+		ConnectionHandler(onSessionRequest: { [slots, makeExecution] request in
+			request.accept { session in
+				session.setTargetQueue(DispatchQueue(label: "ExtensionRuntime.helper.control", qos: .userInitiated))
+				return RuntimeHelperHandler(session: session, slots: slots, makeExecution: makeExecution)
+			}
+		})
+	}
+}
