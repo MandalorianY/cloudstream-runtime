@@ -2120,7 +2120,7 @@ def main(live_evidence=None, *, build_root=None, argv=None, public_observations=
         type=Path,
         action="append",
         default=[],
-        help="Native report saved by test-repository-compatibility.py --report",
+        help="Saved simulator playback report from the consuming iOS app",
     )
     parser.add_argument(
         "--evidence",
