@@ -1,0 +1,34 @@
+[
+  {
+    "name": "cloudstream",
+    "sha256": "12bb627504de3191a340963266f254eb04012684151c602d3028125b295d0c12"
+  },
+  {
+    "name": "jackson",
+    "sha256": "e02c0f693ca29bef10ecdab6a6f94cfe65f7f90924e168c5eead9113a67fbe5c"
+  },
+  {
+    "name": "kotlin-support",
+    "sha256": "055404850021adbfdf16b4ba0a826ced8c7482abdd74b95370f45235d9c31270"
+  },
+  {
+    "name": "nicehttp",
+    "sha256": "4aecff49408ba21fec9714daa89b0f640cebabced7714e4af2431f3dc07da75b"
+  },
+  {
+    "name": "datetime",
+    "sha256": "574a6b15ce9440bd3b21770fe756e1a26a9b6aa1015c8383cfde6e8057f9fcce"
+  },
+  {
+    "name": "cryptography",
+    "sha256": "6ce89bc6b95f7c8fec52ab6ed276810c800cc6b07ee29667366a9f88ba066218"
+  },
+  {
+    "name": "gson",
+    "sha256": "632f017d136118ae215e1463e466a45d366d97665bd0bc1f4352dd9f6662b104"
+  },
+  {
+    "name": "rhino",
+    "sha256": "d6af4a60d46fc587a360aa669a9e9243f26a2a58aad4bc1ff595b3355faffb80"
+  }
+]

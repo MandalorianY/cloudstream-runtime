@@ -1,0 +1,11 @@
+{
+  "Adapters/Cloudstream/SDK/Licenses/Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+  "Adapters/Cloudstream/SDK/Licenses/Cryptography.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "Adapters/Cloudstream/SDK/Licenses/NiceHttp.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+  "Adapters/Cloudstream/SDK/Licenses/jackson-core-NOTICE.txt": "e1e98bd0b4c0b313defed877c4e438fd57dfa26eecfd9ea7b7634a5ffa85ff19",
+  "Adapters/Cloudstream/SDK/Licenses/jackson-databind-NOTICE.txt": "e1e98bd0b4c0b313defed877c4e438fd57dfa26eecfd9ea7b7634a5ffa85ff19",
+  "Adapters/Cloudstream/SDK/Licenses/jackson-module-kotlin-NOTICE.txt": "41c338db0adac3ea540c53845bd4cec40d437e843b22c84ae08375a4d6442543",
+  "Resources/Cloudstream/Cloudstream-SDK-LICENSE.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+  "Resources/Cloudstream/Rhino-LICENSE.txt": "ada0787f27b581e024972a18b51db92c8e8508d0f05017d104a1c70a61b59951",
+  "Resources/Cloudstream/dexvm-LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+}

@@ -1,0 +1,12 @@
+{
+    "tag": "pre-release",
+    "publishedAt": "2026-12-16T21:48:08Z",
+    "releaseUrl": "https://github.com/recloudstream/cloudstream/releases/tag/pre-release",
+    "sourceCommit": "744105c80e0cb7069ccffce52300fafaa33ddd3e",
+    "sourceUrl": "https://github.com/recloudstream/cloudstream/tree/744105c80e0cb7069ccffce52300fafaa33ddd3e",
+    "assetId": 892616995,
+    "assetUpdatedAt": "2026-12-16T21:48:14Z",
+    "assetUrl": "https://github.com/recloudstream/cloudstream/releases/download/pre-release/classes.jar",
+    "sha256": "f594708e11613dd541d74512640f3d9273217ddef949b64050e4307c2489f389",
+    "checkedAt": "2026-12-17T11:45:05.319909Z"
+}

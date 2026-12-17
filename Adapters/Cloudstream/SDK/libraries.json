@@ -1,0 +1,349 @@
+{
+  "d8Version": "37.0.0",
+  "minAPI": 26,
+  "libraries": [
+    {
+      "name": "rhino",
+      "inputs": [
+        {
+          "group": "org.mozilla",
+          "artifact": "rhino",
+          "version": "1.8.1",
+          "file": "rhino-1.8.1.jar",
+          "sha256": "98a06d42bdd69da15bf9c2a7812b4cfe648ca9e64fe8baaeb502a32b0ed2c8ac"
+        }
+      ]
+    },
+    {
+      "name": "gson",
+      "inputs": [
+        {
+          "group": "com.google.code.gson",
+          "artifact": "gson",
+          "version": "2.11.0",
+          "file": "gson-2.11.0.jar",
+          "sha256": "57928d6e5a6edeb2abd3770a8f95ba44dce45f3b23b7a9dc2b309c581552a78b"
+        }
+      ]
+    },
+    {
+      "name": "jackson",
+      "inputs": [
+        {
+          "group": "com.fasterxml.jackson.core",
+          "artifact": "jackson-core",
+          "version": "2.13.1",
+          "file": "jackson-core-2.13.1.jar",
+          "sha256": "8be6935cd8f9673ac684a589aaa1caecd57dee7c37ed1443d17924325799003d"
+        },
+        {
+          "group": "com.fasterxml.jackson.core",
+          "artifact": "jackson-annotations",
+          "version": "2.13.1",
+          "file": "jackson-annotations-2.13.1.jar",
+          "sha256": "ab607939d288e22bff4cb97acc6b25e841d82681f2bc40ce67bb35cb0ffdb06d"
+        },
+        {
+          "group": "com.fasterxml.jackson.core",
+          "artifact": "jackson-databind",
+          "version": "2.13.1",
+          "file": "jackson-databind-2.13.1.jar",
+          "sha256": "56cfbdc9e1736b5c56b43757f6cf546ee6d49393c79383c4e495c4f7047cb506"
+        },
+        {
+          "group": "com.fasterxml.jackson.module",
+          "artifact": "jackson-module-kotlin",
+          "version": "2.13.1",
+          "file": "jackson-module-kotlin-2.13.1.jar",
+          "sha256": "816d7e1341353c2cebc2bc4b7d02f6db677cb12f60d6e61328bab67f314463fd"
+        }
+      ]
+    },
+    {
+      "name": "kotlin-support",
+      "d8Version": "36.0.0",
+      "inputs": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "artifact": "kotlin-stdlib",
+          "version": "2.3.21",
+          "file": "kotlin-stdlib-2.3.21.jar",
+          "sha256": "6f64eac736db9434dd6925b4a518b9d1d17177652320c37916cf9ba3ce7d7d7a",
+          "excludeClasses": [
+            "kotlin/ExceptionsKt.class",
+            "kotlin/Lazy.class",
+            "kotlin/LazyKt.class",
+            "kotlin/LazyThreadSafetyMode.class",
+            "kotlin/NoWhenBranchMatchedException.class",
+            "kotlin/NotImplementedError.class",
+            "kotlin/Pair.class",
+            "kotlin/Result$Companion.class",
+            "kotlin/Result$Failure.class",
+            "kotlin/Result.class",
+            "kotlin/ResultKt.class",
+            "kotlin/SynchronizedLazyImpl.class",
+            "kotlin/Triple.class",
+            "kotlin/TuplesKt.class",
+            "kotlin/UByte.class",
+            "kotlin/UByteArray.class",
+            "kotlin/UInt.class",
+            "kotlin/ULong.class",
+            "kotlin/Unit.class",
+            "kotlin/UnsignedKt.class",
+            "kotlin/collections/ArrayDeque.class",
+            "kotlin/collections/CharIterator.class",
+            "kotlin/collections/CollectionsKt.class",
+            "kotlin/collections/Grouping.class",
+            "kotlin/collections/GroupingKt.class",
+            "kotlin/collections/IndexedValue.class",
+            "kotlin/collections/IntIterator.class",
+            "kotlin/collections/MapsKt.class",
+            "kotlin/collections/SetsKt.class",
+            "kotlin/comparisons/ComparisonsKt.class",
+            "kotlin/concurrent/ThreadsKt.class",
+            "kotlin/coroutines/AbstractCoroutineContextElement.class",
+            "kotlin/coroutines/Continuation.class",
+            "kotlin/coroutines/CoroutineContext$Element.class",
+            "kotlin/coroutines/CoroutineContext$Key.class",
+            "kotlin/coroutines/CoroutineContext.class",
+            "kotlin/coroutines/SafeContinuation.class",
+            "kotlin/coroutines/intrinsics/IntrinsicsKt.class",
+            "kotlin/coroutines/jvm/internal/BaseContinuationImpl.class",
+            "kotlin/coroutines/jvm/internal/Boxing.class",
+            "kotlin/coroutines/jvm/internal/ContinuationImpl.class",
+            "kotlin/coroutines/jvm/internal/RestrictedContinuationImpl.class",
+            "kotlin/coroutines/jvm/internal/RestrictedSuspendLambda.class",
+            "kotlin/coroutines/jvm/internal/SpillingKt.class",
+            "kotlin/coroutines/jvm/internal/SuspendLambda.class",
+            "kotlin/internal/ProgressionUtilKt.class",
+            "kotlin/io/ByteStreamsKt.class",
+            "kotlin/io/CloseableKt.class",
+            "kotlin/io/FileTreeWalk$FileTreeWalkIterator.class",
+            "kotlin/io/FileTreeWalk.class",
+            "kotlin/io/FilesKt.class",
+            "kotlin/io/TextStreamsKt.class",
+            "kotlin/io/encoding/Base64$Default.class",
+            "kotlin/io/encoding/Base64.class",
+            "kotlin/jdk7/AutoCloseableKt.class",
+            "kotlin/jvm/JvmClassMappingKt.class",
+            "kotlin/jvm/functions/Function0.class",
+            "kotlin/jvm/functions/Function1.class",
+            "kotlin/jvm/functions/Function10.class",
+            "kotlin/jvm/functions/Function11.class",
+            "kotlin/jvm/functions/Function12.class",
+            "kotlin/jvm/functions/Function13.class",
+            "kotlin/jvm/functions/Function14.class",
+            "kotlin/jvm/functions/Function15.class",
+            "kotlin/jvm/functions/Function16.class",
+            "kotlin/jvm/functions/Function17.class",
+            "kotlin/jvm/functions/Function18.class",
+            "kotlin/jvm/functions/Function19.class",
+            "kotlin/jvm/functions/Function2.class",
+            "kotlin/jvm/functions/Function20.class",
+            "kotlin/jvm/functions/Function21.class",
+            "kotlin/jvm/functions/Function22.class",
+            "kotlin/jvm/functions/Function3.class",
+            "kotlin/jvm/functions/Function4.class",
+            "kotlin/jvm/functions/Function5.class",
+            "kotlin/jvm/functions/Function6.class",
+            "kotlin/jvm/functions/Function7.class",
+            "kotlin/jvm/functions/Function8.class",
+            "kotlin/jvm/functions/Function9.class",
+            "kotlin/jvm/internal/ClassReference.class",
+            "kotlin/jvm/internal/DefaultConstructorMarker.class",
+            "kotlin/jvm/internal/FunctionBase.class",
+            "kotlin/jvm/internal/Intrinsics$Kotlin.class",
+            "kotlin/jvm/internal/Intrinsics.class",
+            "kotlin/jvm/internal/Lambda.class",
+            "kotlin/jvm/internal/Reflection.class",
+            "kotlin/jvm/internal/SpreadBuilder.class",
+            "kotlin/jvm/internal/StringCompanionObject.class",
+            "kotlin/math/MathKt.class",
+            "kotlin/random/Random$Default.class",
+            "kotlin/random/Random.class",
+            "kotlin/random/RandomKt.class",
+            "kotlin/random/URandomKt.class",
+            "kotlin/ranges/CharRange.class",
+            "kotlin/ranges/ClosedRange.class",
+            "kotlin/ranges/IntProgression.class",
+            "kotlin/ranges/IntRange.class",
+            "kotlin/ranges/LongRange.class",
+            "kotlin/ranges/RangesKt.class",
+            "kotlin/sequences/Sequence.class",
+            "kotlin/sequences/SequenceBuilderIterator.class",
+            "kotlin/sequences/SequenceScope.class",
+            "kotlin/sequences/SequencesKt.class",
+            "kotlin/text/CharsKt.class",
+            "kotlin/text/Charsets.class",
+            "kotlin/text/HexExtensionsKt.class",
+            "kotlin/text/HexFormat$Builder.class",
+            "kotlin/text/HexFormat$BytesHexFormat$Builder.class",
+            "kotlin/text/HexFormat$BytesHexFormat.class",
+            "kotlin/text/HexFormat$Companion.class",
+            "kotlin/text/HexFormat.class",
+            "kotlin/text/MatchGroup.class",
+            "kotlin/text/MatchGroupCollection.class",
+            "kotlin/text/MatchResult$Destructured.class",
+            "kotlin/text/MatchResult.class",
+            "kotlin/text/MatcherMatchResult$groups$1.class",
+            "kotlin/text/MatcherMatchResult.class",
+            "kotlin/text/Regex$Companion.class",
+            "kotlin/text/Regex.class",
+            "kotlin/text/RegexOption.class",
+            "kotlin/text/StringsKt.class",
+            "kotlin/text/UStringsKt.class",
+            "kotlin/time/Clock$System.class",
+            "kotlin/time/ComparableTimeMark.class",
+            "kotlin/time/Duration$Companion.class",
+            "kotlin/time/Duration.class",
+            "kotlin/time/DurationKt.class",
+            "kotlin/time/DurationUnit.class",
+            "kotlin/time/Instant$Companion.class",
+            "kotlin/time/Instant.class",
+            "kotlin/time/TimeMark.class",
+            "kotlin/time/TimeSource$Monotonic$ValueTimeMark.class",
+            "kotlin/time/TimeSource$Monotonic.class",
+            "kotlin/time/TimeSource$WithComparableMarks.class",
+            "kotlin/time/TimeSource.class",
+            "kotlin/time/jdk8/InstantConversionsJDK8Kt.class"
+          ],
+          "preserveUpstreamClasses": [
+            "kotlin/collections/ArraysKt.class",
+            "kotlin/UIntArray.class",
+            "kotlin/coroutines/jvm/internal/DebugProbesKt.class",
+            "kotlin/enums/EnumEntriesKt.class",
+            "kotlin/jvm/internal/CollectionToArray.class",
+            "kotlin/jvm/internal/FunctionReferenceImpl.class",
+            "kotlin/jvm/internal/MutablePropertyReference1Impl.class",
+            "kotlin/jvm/internal/PropertyReference0Impl.class",
+            "kotlin/jvm/internal/PropertyReference1Impl.class",
+            "kotlin/jvm/internal/Ref$BooleanRef.class",
+            "kotlin/jvm/internal/Ref$ByteRef.class",
+            "kotlin/jvm/internal/Ref$CharRef.class",
+            "kotlin/jvm/internal/Ref$DoubleRef.class",
+            "kotlin/jvm/internal/Ref$FloatRef.class",
+            "kotlin/jvm/internal/Ref$IntRef.class",
+            "kotlin/jvm/internal/Ref$LongRef.class",
+            "kotlin/jvm/internal/Ref$ObjectRef.class",
+            "kotlin/jvm/internal/Ref$ShortRef.class",
+            "kotlin/reflect/KClass.class",
+            "kotlin/reflect/KClassifier.class",
+            "kotlin/reflect/KProperty.class",
+            "kotlin/reflect/KType.class",
+            "kotlin/reflect/KTypeProjection$Companion.class"
+          ]
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "artifact": "kotlinx-coroutines-core-jvm",
+          "version": "1.9.0",
+          "file": "kotlinx-coroutines-core-jvm-1.9.0.jar",
+          "sha256": "ad89c2892235e670f222d819cb3d81188143cb19a05b59df9889ae4269f5c70a",
+          "classes": [
+            "kotlinx/coroutines/CoroutineStart.class",
+            "kotlinx/coroutines/NonCancellable.class"
+          ]
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "artifact": "kotlinx-io-core-jvm",
+          "version": "0.9.1",
+          "file": "kotlinx-io-core-jvm-0.9.1.jar",
+          "sha256": "765d8851d8ca694706931331b92386844800867e041b720f1f193dbda874d370"
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "artifact": "kotlinx-io-bytestring-jvm",
+          "version": "0.9.1",
+          "file": "kotlinx-io-bytestring-jvm-0.9.1.jar",
+          "sha256": "8589de0b7c476bfdd02a24641685f609ade72f5e595cf2909c168acdba7e6ba4"
+        }
+      ]
+    },
+    {
+      "name": "nicehttp",
+      "inputs": [
+        {
+          "group": "com.github.Blatzar",
+          "artifact": "NiceHttp",
+          "version": "0.4.18",
+          "file": "NiceHttp-0.4.18.jar",
+          "sha256": "bd34e3598f3e8bb2fce8cb4c72f6407740b164a0e4a31c0b0268034847b7d816"
+        }
+      ]
+    },
+    {
+      "name": "datetime",
+      "inputs": [
+        {
+          "group": "org.jetbrains.kotlinx",
+          "artifact": "kotlinx-datetime-jvm",
+          "version": "0.8.0",
+          "file": "kotlinx-datetime-jvm-0.8.0.jar",
+          "sha256": "ee44b51f8977c2f51d575299a4fc6782ab3700eba4cfc7fad548cced1543936a"
+        }
+      ]
+    },
+    {
+      "name": "cryptography",
+      "inputs": [
+        {
+          "group": "dev.whyoleg.cryptography",
+          "artifact": "cryptography-bigint-jvm",
+          "version": "0.6.0",
+          "file": "cryptography-bigint-jvm-0.6.0.jar",
+          "sha256": "a261719def5aff7e04b1b6d3970511bd21b2bccb8f3ee9c427e4f302cf46d625"
+        },
+        {
+          "group": "dev.whyoleg.cryptography",
+          "artifact": "cryptography-core-jvm",
+          "version": "0.6.0",
+          "file": "cryptography-core-jvm-0.6.0.jar",
+          "sha256": "d548cfcef63d76043cf98e33f0804cc9120fe48f31e3f83289ed5b32c165f52c"
+        },
+        {
+          "group": "dev.whyoleg.cryptography",
+          "artifact": "cryptography-provider-base-jvm",
+          "version": "0.6.0",
+          "file": "cryptography-provider-base-jvm-0.6.0.jar",
+          "sha256": "67b2e74b2d96079887e0af15c50d54ccfd8dd2c1c37d3eb44c0a0628bd57f3ce"
+        },
+        {
+          "group": "dev.whyoleg.cryptography",
+          "artifact": "cryptography-provider-jdk-jvm",
+          "version": "0.6.0",
+          "file": "cryptography-provider-jdk-jvm-0.6.0.jar",
+          "sha256": "c843acb190edac1e2c0ea24f1b0c6d9899cf52f1fada8c07be91c9d48e014f51"
+        },
+        {
+          "group": "dev.whyoleg.cryptography",
+          "artifact": "cryptography-random-jvm",
+          "version": "0.6.0",
+          "file": "cryptography-random-jvm-0.6.0.jar",
+          "sha256": "b8a5b8ba483d6ac9a179397e3b97ea8d9d5074abac00093d0c2246ee18731401"
+        },
+        {
+          "group": "dev.whyoleg.cryptography",
+          "artifact": "cryptography-serialization-asn1-jvm",
+          "version": "0.6.0",
+          "file": "cryptography-serialization-asn1-jvm-0.6.0.jar",
+          "sha256": "350127c2da523cfcec95d468252e9c5ab59aacd6513b436288509395d61f6be0"
+        },
+        {
+          "group": "dev.whyoleg.cryptography",
+          "artifact": "cryptography-serialization-asn1-modules-jvm",
+          "version": "0.6.0",
+          "file": "cryptography-serialization-asn1-modules-jvm-0.6.0.jar",
+          "sha256": "28097cd87c8aba067d7ed1913704515b03a6d7b82ea653092a0c4fee46f4da9d"
+        },
+        {
+          "group": "dev.whyoleg.cryptography",
+          "artifact": "cryptography-serialization-pem-jvm",
+          "version": "0.6.0",
+          "file": "cryptography-serialization-pem-jvm-0.6.0.jar",
+          "sha256": "96b3215a19bbfe069296a06d0f1650f06468b2bf1bbe2793fe4be6e8120eba12"
+        }
+      ]
+    }
+  ]
+}

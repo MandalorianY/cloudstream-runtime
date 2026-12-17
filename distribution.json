@@ -1,0 +1,12 @@
+{
+  "Resources/Cloudstream/cloudstream.dex": {
+    "sha256": "12bb627504de3191a340963266f254eb04012684151c602d3028125b295d0c12",
+    "source": "https://github.com/recloudstream/cloudstream/tree/744105c80e0cb7069ccffce52300fafaa33ddd3e",
+    "instructions": "Sources/README.md"
+  },
+  "Resources/Cloudstream/nicehttp.dex": {
+    "sha256": "4aecff49408ba21fec9714daa89b0f640cebabced7714e4af2431f3dc07da75b",
+    "source": "https://github.com/Blatzar/NiceHttp/tree/f1dee9dfc5b86a24c65bf8c6e8403d336341dd3e",
+    "instructions": "Sources/README.md"
+  }
+}
