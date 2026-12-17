@@ -9,7 +9,11 @@ pub(super) fn with_vm<T>(test: impl FnOnce(&mut Vm) -> T) -> T {
 /// Materialize through the same lazy static field path as guest bytecode.
 pub(crate) fn singleton(vm: &mut Vm, class: &str, name: &str) -> JValue {
     let class_desc = vm.intern(class);
-    let field = crate::vm::FieldRef { name: vm.intern(name), ty: class_desc, class_desc };
+    let field = crate::vm::FieldRef {
+        name: vm.intern(name),
+        ty: class_desc,
+        class_desc,
+    };
     let value = vm.static_field_get(field).unwrap();
     assert!(!value.is_null_ref());
     assert_eq!(vm.static_field_get(field).unwrap(), value);
@@ -42,7 +46,8 @@ pub(crate) use s_of;
 
 // Apple adds raster shims; smaller feature sets intentionally expose fewer APIs.
 #[cfg(all(
-    vm_graphics, vm_crypto,
+    vm_graphics,
+    vm_crypto,
     feature = "java",
     feature = "kotlin",
     feature = "android",
@@ -78,10 +83,10 @@ fn apple_registry_contract() {
         )
         .unwrap();
     }
-    assert_eq!(keys.lines().count(), 4370);
+    assert_eq!(keys.lines().count(), 4410);
     assert_eq!(
         fingerprint(keys),
-        "b541c7470ffef60754ddbb1e9a1466684875a65c770538e7a8127aca7c076e59"
+        "6f89846cc268f51e97b5cba0f1f652c4fd4c25832f4778cdee94d0eba59073b0"
     );
 
     let mut classes = String::new();
@@ -102,10 +107,10 @@ fn apple_registry_contract() {
             .unwrap();
         }
     }
-    assert_eq!(SHIM_CLASSES.len(), 968);
+    assert_eq!(SHIM_CLASSES.len(), 975);
     assert_eq!(
         fingerprint(classes),
-        "14bd284b608164e1bc4e152f55a7b33fe11a4c9e694a05ecdb140e5295e19362"
+        "323d03d975a643cd7afedc62cf0b3a0e03234ecba6cf0e59fdf8dc2ffca9430b"
     );
 }
 
@@ -114,16 +119,26 @@ fn byte_windows_preserve_consumed_ranges() {
     let bytes = std::rc::Rc::new(vec![1, 2, 3]);
     let mut pos = 0;
     let first = super::ByteWindow::take(&bytes, &mut pos, 2);
-    assert_eq!(super::ByteWindow::take(&bytes, &mut pos, usize::MAX).slice(), &[3]);
+    assert_eq!(
+        super::ByteWindow::take(&bytes, &mut pos, usize::MAX).slice(),
+        &[3]
+    );
     assert_eq!(pos, bytes.len());
-    assert!(super::ByteWindow::take(&bytes, &mut pos, 1).slice().is_empty());
+    assert!(super::ByteWindow::take(&bytes, &mut pos, 1)
+        .slice()
+        .is_empty());
     assert_eq!(first.slice(), &[1, 2]);
 }
 
 #[test]
 fn typed_adapters_distinguish_strings_sequences_and_missing_slots() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    let builder = alloc(&mut vm, "Ljava/lang/StringBuilder;", Native::StringBuilder("ab".into())).unwrap();
+    let builder = alloc(
+        &mut vm,
+        "Ljava/lang/StringBuilder;",
+        Native::StringBuilder("ab".into()),
+    )
+    .unwrap();
     let text = vm.alloc_string("c");
     let join: NativeFn = typed!(|a: seq, b: str| format!("{a}{b}"));
     let result = join(&mut vm, &[builder, text, JValue::Null]).unwrap();
@@ -140,7 +155,15 @@ fn typed_adapters_preserve_numeric_width_and_boolean_rules() {
     let read: NativeFn = typed!(|x: i64| x);
     assert_eq!(read(&mut vm, &[boxed]).unwrap(), JValue::Long(i64::MAX));
     let flag: NativeFn = typed!(|x: bool| x);
-    assert_eq!(flag(&mut vm, &[JValue::Long(1 << 32)]).unwrap(), JValue::Int(1));
-    let round = vm.invoke_static("Ljava/lang/Math;", "round", "(D)J", vec![JValue::Double(f64::NAN)]);
+    assert_eq!(
+        flag(&mut vm, &[JValue::Long(1 << 32)]).unwrap(),
+        JValue::Int(1)
+    );
+    let round = vm.invoke_static(
+        "Ljava/lang/Math;",
+        "round",
+        "(D)J",
+        vec![JValue::Double(f64::NAN)],
+    );
     assert_eq!(round.unwrap(), JValue::Long(0));
 }
