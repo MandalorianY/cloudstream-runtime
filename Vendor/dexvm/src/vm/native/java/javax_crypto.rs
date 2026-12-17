@@ -472,12 +472,16 @@ fn pbe_key_spec_init(vm: &mut Vm, args: &[JValue]) -> R {
     let salt = bytes_of(vm, args[2]).unwrap_or_default();
     let iterations = int_of(vm, args[3]);
     let key_len_bits = int_of(vm, args[4]);
-    initialize_receiver!(vm, args, Native::PbeKeySpec {
-        password,
-        salt,
-        iterations,
-        key_len_bits,
-    })
+    initialize_receiver!(
+        vm,
+        args,
+        Native::PbeKeySpec {
+            password,
+            salt,
+            iterations,
+            key_len_bits,
+        }
+    )
 }
 
 fn secret_key_factory_generate_secret(vm: &mut Vm, args: &[JValue]) -> R {
@@ -545,7 +549,11 @@ fn mac_reset(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn mac_not_initialized(vm: &mut Vm) -> NatErr {
-    guest_exception(vm, "Ljava/lang/IllegalStateException;", "Mac not initialized")
+    guest_exception(
+        vm,
+        "Ljava/lang/IllegalStateException;",
+        "Mac not initialized",
+    )
 }
 
 fn mac_update(vm: &mut Vm, args: &[JValue]) -> R {
@@ -618,7 +626,11 @@ fn mac_do_final(vm: &mut Vm, args: &[JValue]) -> R {
         let start = args[2].as_int() as usize;
         require_payload!(mut vm, args[1] => Native::Array(ArrayData::Byte(bytes)));
         let Some(dst) = bytes.get_mut(start..start.saturating_add(out.len())) else {
-            return Err(guest_exception(vm, "Ljavax/crypto/ShortBufferException;", "output buffer too small"));
+            return Err(guest_exception(
+                vm,
+                "Ljavax/crypto/ShortBufferException;",
+                "output buffer too small",
+            ));
         };
         for (byte, value) in dst.iter_mut().zip(out) {
             *byte = value as i8;

@@ -52,7 +52,12 @@ fn sr_word(vm: &mut Vm, receiver: JValue) -> Result<u32, NatErr> {
     let bytes = alloc_arr(vm, "B", 4, || ArrayData::Byte(vec![0; 4]))?;
     sr_next_bytes(vm, &[receiver, bytes])?;
     require_payload!(vm, bytes => Native::Array(ArrayData::Byte(bytes)));
-    Ok(u32::from_be_bytes([bytes[0] as u8, bytes[1] as u8, bytes[2] as u8, bytes[3] as u8]))
+    Ok(u32::from_be_bytes([
+        bytes[0] as u8,
+        bytes[1] as u8,
+        bytes[2] as u8,
+        bytes[3] as u8,
+    ]))
 }
 
 fn bounded_word(bound: u32, mut next: impl FnMut() -> Result<u32, NatErr>) -> Result<u32, NatErr> {
@@ -60,14 +65,20 @@ fn bounded_word(bound: u32, mut next: impl FnMut() -> Result<u32, NatErr>) -> Re
     let rejected = bound.wrapping_neg() % bound;
     loop {
         let value = next()?;
-        if value >= rejected { return Ok(value % bound); }
+        if value >= rejected {
+            return Ok(value % bound);
+        }
     }
 }
 
 pub(crate) fn sr_next_int_bound(vm: &mut Vm, args: &[JValue]) -> R {
     let bound = int_of(vm, args[1]);
-    if bound <= 0 { return Err(iae(vm, "bound must be positive")); }
-    Ok(JValue::Int(bounded_word(bound as u32, || sr_word(vm, args[0]))? as i32))
+    if bound <= 0 {
+        return Err(iae(vm, "bound must be positive"));
+    }
+    Ok(JValue::Int(
+        bounded_word(bound as u32, || sr_word(vm, args[0]))? as i32,
+    ))
 }
 
 fn sr_wide_word(vm: &mut Vm, receiver: JValue) -> Result<u64, NatErr> {
@@ -138,5 +149,7 @@ fn sr_next_long(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn sr_next_double(vm: &mut Vm, args: &[JValue]) -> R {
-    Ok(JValue::Double((sr_wide_word(vm, args[0])? >> 11) as f64 * (1.0 / (1u64 << 53) as f64)))
+    Ok(JValue::Double(
+        (sr_wide_word(vm, args[0])? >> 11) as f64 * (1.0 / (1u64 << 53) as f64),
+    ))
 }

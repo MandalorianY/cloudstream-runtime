@@ -124,7 +124,8 @@ fn md_is_equal(vm: &mut Vm, args: &[JValue]) -> R {
         return Ok(JValue::Int(1));
     }
     let (Some(Native::Array(ArrayData::Byte(first))), Some(Native::Array(ArrayData::Byte(second)))) =
-        (payload(vm, args[0]), payload(vm, args[1])) else {
+        (payload(vm, args[0]), payload(vm, args[1]))
+    else {
         return Ok(JValue::Int(0));
     };
     let mut difference = first.len() ^ second.len();
@@ -132,7 +133,9 @@ fn md_is_equal(vm: &mut Vm, args: &[JValue]) -> R {
         let other = second.get(index).copied().unwrap_or_default();
         difference |= (*byte ^ other) as u8 as usize;
     }
-    Ok(JValue::Int(i32::from(std::hint::black_box(difference) == 0)))
+    Ok(JValue::Int(i32::from(
+        std::hint::black_box(difference) == 0,
+    )))
 }
 
 fn md_get_digest_length(vm: &mut Vm, args: &[JValue]) -> R {
