@@ -7,12 +7,20 @@ use crate::vm::native::*;
 #[test]
 fn secure_random_uses_secure_overrides_when_passed_as_random() {
     with_vm(|vm| {
-        let secure = vm.ensure_class_by_desc("Ljava/security/SecureRandom;").unwrap();
+        let secure = vm
+            .ensure_class_by_desc("Ljava/security/SecureRandom;")
+            .unwrap();
         let random = vm.ensure_class_by_desc("Ljava/util/Random;").unwrap();
         assert!(vm.is_assignable(secure, random).unwrap());
         let value = alloc(vm, "Ljava/security/SecureRandom;", Native::SecureRandom(0)).unwrap();
-        assert!(matches!(vm.invoke_virtual_args(value, "nextLong", "()J", vec![]).unwrap(), JValue::Long(_)));
-        assert!(matches!(vm.invoke_virtual_args(value, "nextDouble", "()D", vec![]).unwrap(), JValue::Double(n) if (0.0..1.0).contains(&n)));
+        assert!(matches!(
+            vm.invoke_virtual_args(value, "nextLong", "()J", vec![])
+                .unwrap(),
+            JValue::Long(_)
+        ));
+        assert!(
+            matches!(vm.invoke_virtual_args(value, "nextDouble", "()D", vec![]).unwrap(), JValue::Double(n) if (0.0..1.0).contains(&n))
+        );
     });
 }
 
@@ -23,12 +31,17 @@ fn secure_random_integer_bounds_and_invalid_arguments() {
         for bound in [1, 2, 10, 257, i32::MAX] {
             for _ in 0..64 {
                 let result = sr_next_int_bound(vm, &[random, JValue::Int(bound)]).unwrap();
-                let JValue::Int(value) = result else { panic!("integer"); };
+                let JValue::Int(value) = result else {
+                    panic!("integer");
+                };
                 assert!((0..bound).contains(&value));
             }
         }
         for bound in [0, -1, i32::MIN] {
-            assert!(matches!(sr_next_int_bound(vm, &[random, JValue::Int(bound)]), Err(NatErr::Throw(_))));
+            assert!(matches!(
+                sr_next_int_bound(vm, &[random, JValue::Int(bound)]),
+                Err(NatErr::Throw(_))
+            ));
         }
     });
 }
@@ -160,9 +173,356 @@ fn secure_random_constructor_initializes_receiver_and_seed_does_not_replay() {
         sr_next_bytes(vm, &[receiver, first]).unwrap();
         sr_set_seed(vm, &[receiver, seed]).unwrap();
         sr_next_bytes(vm, &[receiver, second]).unwrap();
-        assert_ne!(
-            bytes_of(vm, first).unwrap(),
-            bytes_of(vm, second).unwrap()
-        );
+        assert_ne!(bytes_of(vm, first).unwrap(), bytes_of(vm, second).unwrap());
     });
+}
+
+#[cfg(feature = "java")]
+mod software_certificates {
+    use super::*;
+    use crate::vm::object::TrustStoreIntent;
+    use sha2::{Digest, Sha256};
+    use std::io;
+
+    const STORE: &str = "Ljava/security/KeyStore;";
+    const FACTORY: &str = "Ljavax/net/ssl/TrustManagerFactory;";
+    const LOAD: &str = "(Ljava/io/InputStream;[C)V";
+    const SET: &str = "(Ljava/lang/String;Ljava/security/cert/Certificate;)V";
+    const GET: &str = "(Ljava/lang/String;)Ljava/security/cert/Certificate;";
+    const KEYSTORE_EXCEPTION: &str = "java.security.KeyStoreException";
+
+    fn invoke(vm: &mut Vm, receiver: JValue, name: &str, sig: &str, args: &[JValue]) -> R {
+        inv_virt(vm, receiver, name, sig, args)
+    }
+
+    fn assert_throws(vm: &Vm, result: R, class: &str) -> String {
+        let Err(NatErr::Throw(id)) = result else {
+            panic!("expected {class}, got {result:?}");
+        };
+        assert_eq!(
+            vm.class_desc_str(vm.arena.objects[id as usize].class),
+            class
+        );
+        match payload(vm, JValue::Obj(id)) {
+            Some(Native::Throwable { message, .. }) => message.clone().unwrap_or_default(),
+            _ => panic!("missing throwable payload"),
+        }
+    }
+
+    fn keystore(vm: &mut Vm, name: &str) -> JValue {
+        let kind = new_str(vm, name);
+        vm.invoke_static(
+            STORE,
+            "getInstance",
+            "(Ljava/lang/String;)Ljava/security/KeyStore;",
+            vec![kind],
+        )
+        .unwrap()
+    }
+
+    fn load(vm: &mut Vm, store: JValue) -> R {
+        invoke(vm, store, "load", LOAD, &[JValue::Null, JValue::Null])
+    }
+
+    fn certificate(vm: &mut Vm) -> JValue {
+        let algorithm = new_str(vm, "X.509");
+        let parser = vm
+            .invoke_static(
+                "Ljava/security/cert/CertificateFactory;",
+                "getInstance",
+                "(Ljava/lang/String;)Ljava/security/cert/CertificateFactory;",
+                vec![algorithm],
+            )
+            .unwrap();
+        let pem = include_bytes!("../../../../../../../Tests/Fixtures/x509-certificate.pem");
+        let input = byte_input(vm, pem.to_vec().into()).unwrap();
+        invoke(
+            vm,
+            parser,
+            "generateCertificate",
+            "(Ljava/io/InputStream;)Ljava/security/cert/Certificate;",
+            &[input],
+        )
+        .unwrap()
+    }
+
+    fn encoded(vm: &mut Vm, cert: JValue) -> Vec<u8> {
+        let bytes = invoke(vm, cert, "getEncoded", "()[B", &[]).unwrap();
+        bytes_of(vm, bytes).unwrap()
+    }
+
+    #[test]
+    fn certificate_store_loads_isolated_entries_and_returns_immutable_copies() {
+        let mut vm = Vm::new(vec![], Box::new(io::sink())).unwrap();
+        let default = vm
+            .invoke_static(STORE, "getDefaultType", "()Ljava/lang/String;", vec![])
+            .unwrap();
+        assert_eq!(peek_str(&vm, default), Some("PKCS12"));
+        let store = keystore(&mut vm, "PKCS12");
+        let other_store = keystore(&mut vm, "PKCS12");
+        let alias = new_str(&mut vm, "Fixture");
+        let case_variant = new_str(&mut vm, "FIXTURE");
+        let empty = new_str(&mut vm, "");
+        let cert = certificate(&mut vm);
+        let der = encoded(&mut vm, cert);
+
+        let unloaded = invoke(&mut vm, store, "setCertificateEntry", SET, &[alias, cert]);
+        assert_throws(&vm, unloaded, KEYSTORE_EXCEPTION);
+        load(&mut vm, store).unwrap();
+        load(&mut vm, other_store).unwrap();
+        invoke(&mut vm, store, "setCertificateEntry", SET, &[alias, cert]).unwrap();
+        invoke(&mut vm, store, "setCertificateEntry", SET, &[empty, cert]).unwrap();
+        let found = invoke(&mut vm, store, "getCertificate", GET, &[case_variant]).unwrap();
+        assert_eq!(encoded(&mut vm, found), der);
+        let empty_found = invoke(&mut vm, store, "getCertificate", GET, &[empty]).unwrap();
+        assert_eq!(encoded(&mut vm, empty_found), der);
+        assert!(
+            invoke(&mut vm, other_store, "getCertificate", GET, &[alias])
+                .unwrap()
+                .is_null_ref()
+        );
+        assert_eq!(
+            invoke(
+                &mut vm,
+                store,
+                "containsAlias",
+                "(Ljava/lang/String;)Z",
+                &[case_variant]
+            )
+            .unwrap(),
+            JValue::Int(1)
+        );
+
+        // The guest-writable encoded fields and getEncoded() results must not mutate
+        // the certificate snapshot held by the software store.
+        let bogus = byte_array(&mut vm, vec![1, 2, 3]).unwrap();
+        assert!(vm.instance_field_set(cert.as_obj(), "encoded", bogus));
+        assert!(vm.instance_field_set(found.as_obj(), "encoded", bogus));
+        let stable = invoke(&mut vm, store, "getCertificate", GET, &[alias]).unwrap();
+        assert_eq!(encoded(&mut vm, stable), der);
+        invoke(
+            &mut vm,
+            store,
+            "deleteEntry",
+            "(Ljava/lang/String;)V",
+            &[case_variant],
+        )
+        .unwrap();
+        assert!(invoke(&mut vm, store, "getCertificate", GET, &[alias])
+            .unwrap()
+            .is_null_ref());
+        load(&mut vm, store).unwrap();
+        assert!(invoke(&mut vm, store, "getCertificate", GET, &[empty])
+            .unwrap()
+            .is_null_ref());
+    }
+
+    #[test]
+    fn certificate_store_rejects_malformed_and_oversized_input_without_changing_entries() {
+        let mut vm = Vm::new(vec![], Box::new(io::sink())).unwrap();
+        let store = keystore(&mut vm, "pkcs12");
+        load(&mut vm, store).unwrap();
+        let alias = new_str(&mut vm, "fixture");
+        let cert = certificate(&mut vm);
+        invoke(&mut vm, store, "setCertificateEntry", SET, &[alias, cert]).unwrap();
+        let null_alias = invoke(
+            &mut vm,
+            store,
+            "setCertificateEntry",
+            SET,
+            &[JValue::Null, cert],
+        );
+        assert_throws(&vm, null_alias, "java.lang.NullPointerException");
+        let null_cert = invoke(
+            &mut vm,
+            store,
+            "setCertificateEntry",
+            SET,
+            &[alias, JValue::Null],
+        );
+        assert_throws(&vm, null_cert, KEYSTORE_EXCEPTION);
+        let loaded_input = byte_input(&mut vm, vec![1, 2, 3].into()).unwrap();
+        let unsupported_load = invoke(&mut vm, store, "load", LOAD, &[loaded_input, JValue::Null]);
+        assert_throws(&vm, unsupported_load, "java.io.IOException");
+        let overlong = new_str(&mut vm, &"a".repeat(513));
+        let alias_limit = invoke(
+            &mut vm,
+            store,
+            "setCertificateEntry",
+            SET,
+            &[overlong, cert],
+        );
+        assert_throws(&vm, alias_limit, KEYSTORE_EXCEPTION);
+
+        let original = encoded(&mut vm, cert);
+        for malformed in [vec![1, 2, 3], vec![0; 65_537]] {
+            let bytes = byte_array(&mut vm, malformed).unwrap();
+            assert!(vm.instance_field_set(cert.as_obj(), "encoded", bytes));
+            let bad = invoke(&mut vm, store, "setCertificateEntry", SET, &[alias, cert]);
+            assert_throws(&vm, bad, KEYSTORE_EXCEPTION);
+        }
+        let stable = invoke(&mut vm, store, "getCertificate", GET, &[alias]).unwrap();
+        assert_eq!(encoded(&mut vm, stable), original);
+
+        for index in 1..16 {
+            let additional_alias = new_str(&mut vm, &format!("entry-{index}"));
+            invoke(
+                &mut vm,
+                store,
+                "setCertificateEntry",
+                SET,
+                &[additional_alias, stable],
+            )
+            .unwrap();
+        }
+        let extra = new_str(&mut vm, "extra");
+        let overflow = invoke(&mut vm, store, "setCertificateEntry", SET, &[extra, stable]);
+        assert_throws(&vm, overflow, KEYSTORE_EXCEPTION);
+        invoke(&mut vm, store, "setCertificateEntry", SET, &[alias, stable]).unwrap();
+    }
+
+    #[test]
+    fn pkix_records_store_intent_but_cannot_return_a_trust_manager_yet() {
+        let mut vm = Vm::new(vec![], Box::new(io::sink())).unwrap();
+        let algorithm = vm
+            .invoke_static(
+                FACTORY,
+                "getDefaultAlgorithm",
+                "()Ljava/lang/String;",
+                vec![],
+            )
+            .unwrap();
+        assert_eq!(peek_str(&vm, algorithm), Some("PKIX"));
+        let manager = vm
+            .invoke_static(
+                FACTORY,
+                "getInstance",
+                "(Ljava/lang/String;)Ljavax/net/ssl/TrustManagerFactory;",
+                vec![algorithm],
+            )
+            .unwrap();
+        let before = invoke(
+            &mut vm,
+            manager,
+            "getTrustManagers",
+            "()[Ljavax/net/ssl/TrustManager;",
+            &[],
+        );
+        assert_throws(&vm, before, "java.lang.IllegalStateException");
+        let store = keystore(&mut vm, "PKCS12");
+        let uninitialized = invoke(
+            &mut vm,
+            manager,
+            "init",
+            "(Ljava/security/KeyStore;)V",
+            &[store],
+        );
+        assert_throws(&vm, uninitialized, KEYSTORE_EXCEPTION);
+        load(&mut vm, store).unwrap();
+        let cert = certificate(&mut vm);
+        let alias = new_str(&mut vm, "fixture");
+        invoke(&mut vm, store, "setCertificateEntry", SET, &[alias, cert]).unwrap();
+        for input in [JValue::Null, store] {
+            invoke(
+                &mut vm,
+                manager,
+                "init",
+                "(Ljava/security/KeyStore;)V",
+                &[input],
+            )
+            .unwrap();
+            let pending = invoke(
+                &mut vm,
+                manager,
+                "getTrustManagers",
+                "()[Ljavax/net/ssl/TrustManager;",
+                &[],
+            );
+            assert!(
+                assert_throws(&vm, pending, "java.lang.UnsupportedOperationException")
+                    .contains("Scoped TLS trust policy")
+            );
+        }
+        let expected = vec![<[u8; 32]>::from(Sha256::digest(encoded(&mut vm, cert)))];
+        load(&mut vm, store).unwrap();
+        assert!(matches!(
+            payload(&vm, manager),
+            Some(Native::TrustManagerFactory(Some(TrustStoreIntent::CertificateFingerprints(ids))))
+                if ids == &expected
+        ));
+        let unknown = new_str(&mut vm, "not-a-trust-algorithm");
+        let rejected = vm
+            .invoke_static(
+                FACTORY,
+                "getInstance",
+                "(Ljava/lang/String;)Ljavax/net/ssl/TrustManagerFactory;",
+                vec![unknown],
+            )
+            .map_err(nat_fatal);
+        assert_throws(&vm, rejected, "java.security.NoSuchAlgorithmException");
+    }
+
+    #[test]
+    fn certificate_store_and_trust_intent_export_only_the_required_new_jvm_signatures() {
+        let entries = native_tables();
+        let audited = entries
+            .into_iter()
+            .flatten()
+            .filter(|entry| {
+                entry.class == FACTORY
+                    || entry.class == STORE && entry.name == "setCertificateEntry"
+            })
+            .map(|entry| (entry.class, entry.name, entry.sig, entry.instance))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            audited,
+            [
+                (STORE, "setCertificateEntry", SET, true),
+                (
+                    FACTORY,
+                    "getDefaultAlgorithm",
+                    "()Ljava/lang/String;",
+                    false
+                ),
+                (
+                    FACTORY,
+                    "getInstance",
+                    "(Ljava/lang/String;)Ljavax/net/ssl/TrustManagerFactory;",
+                    false
+                ),
+                (FACTORY, "init", "(Ljava/security/KeyStore;)V", true),
+                (
+                    FACTORY,
+                    "getTrustManagers",
+                    "()[Ljavax/net/ssl/TrustManager;",
+                    true
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn explicit_android_signing_store_remains_an_empty_fallback() {
+        let mut vm = Vm::new(vec![], Box::new(io::sink())).unwrap();
+        let store = keystore(&mut vm, "AndroidKeyStore");
+        load(&mut vm, store).unwrap();
+        let alias = new_str(&mut vm, "fixture");
+        assert!(invoke(&mut vm, store, "getCertificate", GET, &[alias])
+            .unwrap()
+            .is_null_ref());
+        assert_eq!(
+            invoke(
+                &mut vm,
+                store,
+                "isKeyEntry",
+                "(Ljava/lang/String;)Z",
+                &[alias]
+            )
+            .unwrap(),
+            JValue::Int(0)
+        );
+        let cert = certificate(&mut vm);
+        let direct = invoke(&mut vm, store, "setCertificateEntry", SET, &[alias, cert]);
+        assert_throws(&vm, direct, KEYSTORE_EXCEPTION);
+    }
 }

@@ -84,13 +84,34 @@ fn read_certificate(vm: &mut Vm, stream: JValue) -> Result<Vec<u8>, NatErr> {
 }
 
 fn generate_certificate(vm: &mut Vm, args: &[JValue]) -> R {
-    let bytes = read_certificate(vm, args[1])?;
-    let encoded = byte_array(vm, bytes)?;
+    let der = read_certificate(vm, args[1])?;
+    allocate_x509(vm, der)
+}
+
+pub(super) fn allocate_x509(vm: &mut Vm, der: Vec<u8>) -> R {
+    let encoded = byte_array(vm, der)?;
     vm.with_native_roots(&[encoded], |vm, _| {
         let certificate = alloc(vm, X509, Native::Opaque)?;
-        vm.instance_field_set(certificate.as_obj(), "encoded", encoded);
+        if !vm.instance_field_set(certificate.as_obj(), "encoded", encoded) {
+            return Err(invalid(vm, "Certificate encoding is unavailable"));
+        }
         Ok(certificate)
     })
+}
+
+pub(super) fn x509_der(vm: &Vm, value: JValue) -> Option<&[i8]> {
+    let JValue::Obj(id) = value else { return None };
+    // A guest-provided subclass cannot supply its own trust material by
+    // overriding getEncoded; use only the local certificate representation.
+    let class = vm.arena.get(id)?.class;
+    if vm.str_of(vm.classes.get(class as usize)?.descriptor) != X509 {
+        return None;
+    }
+    let encoded = vm.instance_field(id, "encoded")?;
+    match payload(vm, encoded) {
+        Some(Native::Array(ArrayData::Byte(bytes))) => Some(bytes),
+        _ => None,
+    }
 }
 
 fn get_encoded(vm: &mut Vm, args: &[JValue]) -> R {
@@ -118,8 +139,7 @@ mod tests {
     const PEM: &[u8] = include_bytes!("../../../../../../../Tests/Fixtures/x509-certificate.pem");
 
     fn stream(vm: &mut Vm, bytes: Vec<u8>) -> JValue {
-        byte_input(vm, bytes.into())
-        .unwrap()
+        byte_input(vm, bytes.into()).unwrap()
     }
 
     #[test]
