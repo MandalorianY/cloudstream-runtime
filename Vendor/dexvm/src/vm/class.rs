@@ -63,7 +63,9 @@ pub type ShimLazy = fn(&mut crate::vm::Vm) -> JValue;
 
 #[cfg(feature = "android")]
 fn typeface(vm: &mut crate::vm::Vm, style: i32) -> JValue {
-    let class = vm.ensure_class_by_desc("Landroid/graphics/Typeface;").expect("registered Typeface");
+    let class = vm
+        .ensure_class_by_desc("Landroid/graphics/Typeface;")
+        .expect("registered Typeface");
     let id = vm.alloc_with_payload(class, None);
     vm.instance_field_set(id, "style", JValue::Int(style));
     JValue::Obj(id)
@@ -71,8 +73,16 @@ fn typeface(vm: &mut crate::vm::Vm, style: i32) -> JValue {
 
 #[cfg(feature = "android")]
 fn graphics_enum(vm: &mut crate::vm::Vm, class: &str, name: &str, ordinal: i32) -> JValue {
-    let class = vm.ensure_class_by_desc(class).expect("registered graphics enum");
-    JValue::Obj(vm.alloc_with_payload(class, Some(super::object::Native::Enum { name: name.into(), ordinal })))
+    let class = vm
+        .ensure_class_by_desc(class)
+        .expect("registered graphics enum");
+    JValue::Obj(vm.alloc_with_payload(
+        class,
+        Some(super::object::Native::Enum {
+            name: name.into(),
+            ordinal,
+        }),
+    ))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -163,8 +173,12 @@ macro_rules! shim {
 #[cfg(feature = "kotlin")]
 macro_rules! kotlin_function {
     ($arity:literal) => {
-        shim!(concat!("Lkotlin/jvm/functions/Function", stringify!($arity), ";"),
-              None, &[], ACC_INTERFACE | ACC_ABSTRACT)
+        shim!(
+            concat!("Lkotlin/jvm/functions/Function", stringify!($arity), ";"),
+            None,
+            &[],
+            ACC_INTERFACE | ACC_ABSTRACT
+        )
     };
 }
 
@@ -181,22 +195,56 @@ macro_rules! sdef {
 #[cfg(feature = "serialization")]
 macro_rules! primitive_serializer {
     ($kind:ident) => {{
-        const DESC: &str = concat!("Lkotlinx/serialization/internal/", stringify!($kind), "Serializer;");
-        shim!(DESC, Some("Ljava/lang/Object;"), &["Lkotlinx/serialization/KSerializer;"], 0, [
-            sdef!("INSTANCE", DESC, ShimValue::Lazy(|vm| {
-                native::lazy_primitive_serializer(vm, DESC, super::object::PrimitiveSerializerKind::$kind)
-            }))
-        ])
+        const DESC: &str = concat!(
+            "Lkotlinx/serialization/internal/",
+            stringify!($kind),
+            "Serializer;"
+        );
+        shim!(
+            DESC,
+            Some("Ljava/lang/Object;"),
+            &["Lkotlinx/serialization/KSerializer;"],
+            0,
+            [sdef!(
+                "INSTANCE",
+                DESC,
+                ShimValue::Lazy(|vm| {
+                    native::lazy_primitive_serializer(
+                        vm,
+                        DESC,
+                        super::object::PrimitiveSerializerKind::$kind,
+                    )
+                })
+            )]
+        )
     }};
 }
 
 macro_rules! charset_constants {
     ($desc:literal) => {
-        shim!($desc, Some("Ljava/lang/Object;"), &[], 0, [
-            sdef!("UTF_8", "Ljava/nio/charset/Charset;", ShimValue::Lazy(native::lazy_charset_utf8)),
-            sdef!("ISO_8859_1", "Ljava/nio/charset/Charset;", ShimValue::Lazy(native::lazy_charset_iso)),
-            sdef!("US_ASCII", "Ljava/nio/charset/Charset;", ShimValue::Lazy(native::lazy_charset_ascii)),
-        ])
+        shim!(
+            $desc,
+            Some("Ljava/lang/Object;"),
+            &[],
+            0,
+            [
+                sdef!(
+                    "UTF_8",
+                    "Ljava/nio/charset/Charset;",
+                    ShimValue::Lazy(native::lazy_charset_utf8)
+                ),
+                sdef!(
+                    "ISO_8859_1",
+                    "Ljava/nio/charset/Charset;",
+                    ShimValue::Lazy(native::lazy_charset_iso)
+                ),
+                sdef!(
+                    "US_ASCII",
+                    "Ljava/nio/charset/Charset;",
+                    ShimValue::Lazy(native::lazy_charset_ascii)
+                ),
+            ]
+        )
     };
 }
 
@@ -499,6 +547,9 @@ pub static SHIM_CLASSES: &[ShimDef] = shim_classes! {
         shim!(class "Landroid/net/Uri;"),
         shim!(class "Landroid/net/Network;"),
         shim!(class "Landroid/net/NetworkCapabilities;"),
+        shim!(class "Landroid/net/NetworkRequest$Builder;" fields { requestedCapabilities: long; }),
+        shim!(class "Landroid/net/NetworkRequest;" fields { requestedCapabilities: long; }),
+        shim!(class "Landroid/net/ConnectivityManager$NetworkCallback;"),
         shim!(class "Landroid/net/ConnectivityManager;"),
         shim!("Landroid/os/Build;", Some("Ljava/lang/Object;"), &[], 0, [
             // This guest has no access to the host's hardware identity.
@@ -578,6 +629,7 @@ pub static SHIM_CLASSES: &[ShimDef] = shim_classes! {
         shim!(class "Ljava/lang/ArrayIndexOutOfBoundsException;" extends "Ljava/lang/IndexOutOfBoundsException;"),
         shim!(class "Ljava/lang/StringIndexOutOfBoundsException;" extends "Ljava/lang/IndexOutOfBoundsException;"),
         shim!(class "Ljava/lang/ClassCastException;" extends "Ljava/lang/RuntimeException;"),
+        shim!(class "Ljava/lang/ArrayStoreException;" extends "Ljava/lang/RuntimeException;"),
         shim!(class "Ljava/lang/NegativeArraySizeException;" extends "Ljava/lang/RuntimeException;"),
         shim!(class "Ljava/util/ConcurrentModificationException;" extends "Ljava/lang/RuntimeException;"),
         shim!(class "Ljava/util/NoSuchElementException;" extends "Ljava/lang/RuntimeException;"),
@@ -1009,7 +1061,7 @@ pub static SHIM_CLASSES: &[ShimDef] = shim_classes! {
         shim!(class "Lkotlin/UIntArray;"),
         shim!(class "Lkotlin/ULong;"),
         shim!(class "Lkotlin/UnsignedKt;"),
-        shim!(class "Lkotlin/collections/ArrayDeque;"),
+        shim!(class "Lkotlin/collections/ArrayDeque;" implements ["Ljava/util/List;"]),
         shim!(class "Lkotlin/collections/CharIterator;"),
         shim!(interface "Lkotlin/collections/Grouping;"),
         shim!(class "Lkotlin/collections/GroupingKt;"),
@@ -1660,7 +1712,9 @@ pub static SHIM_CLASSES: &[ShimDef] = shim_classes! {
         shim!("Ljava/net/Proxy;", Some("Ljava/lang/Object;"), &[], 0, [
             sdef!("NO_PROXY", "Ljava/net/Proxy;", ShimValue::Lazy(native::proxy::direct)),
         ], fields = [("type", "Ljava/net/Proxy$Type;"), ("address", "Ljava/net/SocketAddress;")]),
-        shim!(class "Ljava/net/ProxySelector;" flags (ACC_ABSTRACT)),
+        shim!(class "Ljava/net/ProxySelector;" flags (ACC_ABSTRACT) statics {
+            "theProxySelector" => Const(JValue::Null);
+        }),
         shim!(class "Ljava/net/URL;"),
         shim!(class "Ljava/net/URLDecoder;"),
         shim!(class "Ljava/net/URLEncoder;"),
@@ -1692,6 +1746,9 @@ pub static SHIM_CLASSES: &[ShimDef] = shim_classes! {
         shim!(class "Ljava/time/format/DateTimeFormatterBuilder;"),
         shim!(class "Ljava/io/FilterInputStream;" extends "Ljava/io/InputStream;"),
         shim!(class "Ljava/util/zip/InflaterInputStream;" extends "Ljava/io/FilterInputStream;"),
+        shim!(class "Ljava/io/FilterOutputStream;" extends "Ljava/io/OutputStream;"),
+        shim!(class "Ljava/util/zip/DeflaterOutputStream;" extends "Ljava/io/FilterOutputStream;"),
+        shim!(class "Ljava/util/zip/GZIPOutputStream;" extends "Ljava/util/zip/DeflaterOutputStream;"),
         shim!(class "Ljava/util/zip/GZIPInputStream;" extends "Ljava/util/zip/InflaterInputStream;"),
         shim!(class "Ljava/util/zip/Inflater;"),
         shim!(class "Ljava/util/zip/ZipEntry;"),
