@@ -1443,10 +1443,15 @@ fn double_extreme(vm: &mut Vm, source: JValue, max: bool) -> Result<Option<f64>,
             .reduce(|a, b| {
                 if a.is_nan() || b.is_nan() {
                     f64::NAN
+                } else if a == 0.0 && b == 0.0 {
+                    // Kotlin orders -0.0 below +0.0, independent of operand order.
+                    f64::from_bits(if max {
+                        a.to_bits() & b.to_bits()
+                    } else {
+                        a.to_bits() | b.to_bits()
+                    })
                 } else if max {
                     a.max(b)
-                } else if a == 0.0 && b == 0.0 {
-                    f64::from_bits(a.to_bits() | b.to_bits())
                 } else {
                     a.min(b)
                 }

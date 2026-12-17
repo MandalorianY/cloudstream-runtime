@@ -1745,12 +1745,14 @@ fn string_value_of_object_distinguishes_null_from_numeric_zero() {
 #[test]
 fn kotlin_double_extrema_handle_empty_nan_and_signed_zero() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    for numbers in [
-        vec![],
-        vec![-3.5, 6.25, 1.0],
-        vec![1.0, f64::NAN],
-        vec![0.0, -0.0],
-        vec![-0.0, 0.0],
+    for (numbers, min, max) in [
+        (vec![], f64::NAN, f64::NAN),
+        (vec![-3.5, 6.25, 1.0], -3.5, 6.25),
+        (vec![1.0, f64::NAN], f64::NAN, f64::NAN),
+        (vec![0.0, -0.0], -0.0, 0.0),
+        (vec![-0.0, 0.0], -0.0, 0.0),
+        (vec![-0.0, -0.0], -0.0, -0.0),
+        (vec![0.0, 0.0], 0.0, 0.0),
     ] {
         let cid = vm.ensure_class_by_desc("Ljava/lang/Double;").unwrap();
         let values = numbers
@@ -1759,7 +1761,7 @@ fn kotlin_double_extrema_handle_empty_nan_and_signed_zero() {
             .collect();
         let cid = vm.ensure_class_by_desc("Ljava/util/ArrayList;").unwrap();
         let list = JValue::Obj(vm.arena.alloc(cid, vec![], Some(Native::List(values))));
-        for (name, expected) in [("minOrThrow", -3.5), ("maxOrThrow", 6.25)] {
+        for (name, expected) in [("minOrThrow", min), ("maxOrThrow", max)] {
             let result = vm.invoke_static(
                 "Lkotlin/collections/CollectionsKt;",
                 name,
@@ -1773,19 +1775,10 @@ fn kotlin_double_extrema_handle_empty_nan_and_signed_zero() {
             let JValue::Double(value) = result.unwrap() else {
                 panic!("expected a double");
             };
-            if numbers.iter().any(|n| n.is_nan()) {
+            if expected.is_nan() {
                 assert!(value.is_nan());
-            } else if numbers.iter().all(|n| *n == 0.0) {
-                assert_eq!(
-                    value.to_bits(),
-                    if name == "minOrThrow" {
-                        (-0.0f64).to_bits()
-                    } else {
-                        0
-                    }
-                );
             } else {
-                assert_eq!(value, expected);
+                assert_eq!(value.to_bits(), expected.to_bits(), "{name}({numbers:?})");
             }
         }
     }
