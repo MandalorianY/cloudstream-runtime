@@ -120,7 +120,9 @@ array_storage! {
 }
 
 impl ArrayData {
-    pub fn is_empty(&self) -> bool { self.len() == 0 }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 
     pub(crate) fn snapshot(&self) -> Vec<JValue> {
         (0..self.len()).map(|i| self.get(i)).collect()
@@ -200,13 +202,17 @@ impl ResponseContent {
         }))
     }
 
-    pub fn take_prefix(&self) -> Option<std::rc::Rc<Vec<u8>>> { self.0.prefix.take() }
+    pub fn take_prefix(&self) -> Option<std::rc::Rc<Vec<u8>>> {
+        self.0.prefix.take()
+    }
 
     pub fn new(bytes: std::rc::Rc<Vec<u8>>, media_type: Option<String>) -> Self {
         let length = bytes.len();
         Self(std::rc::Rc::new(ResponseContentData {
             prefix: Default::default(),
-            bytes: std::cell::RefCell::new(Some(bytes)), length, media_type,
+            bytes: std::cell::RefCell::new(Some(bytes)),
+            length,
+            media_type,
         }))
     }
 
@@ -219,13 +225,19 @@ impl ResponseContent {
         self.0.bytes.take()
     }
 
-    pub fn content_length(&self) -> usize { self.0.length }
+    pub fn content_length(&self) -> usize {
+        self.0.length
+    }
 
-    pub fn media_type(&self) -> Option<&str> { self.0.media_type.as_deref() }
+    pub fn media_type(&self) -> Option<&str> {
+        self.0.media_type.as_deref()
+    }
 }
 
 impl From<Vec<u8>> for ResponseContent {
-    fn from(bytes: Vec<u8>) -> Self { Self::new(bytes.into(), None) }
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::new(bytes.into(), None)
+    }
 }
 
 impl Default for ResponseContent {
@@ -255,7 +267,12 @@ pub enum MacState {
 /// instead of interpreted fields.
 #[derive(Clone)]
 pub enum WriterDestination {
-    Stream { output: JValue, charset: String, bom: bool, auto_flush: bool },
+    Stream {
+        output: JValue,
+        charset: String,
+        bom: bool,
+        auto_flush: bool,
+    },
     Memory,
     File(String),
     Delegate(JValue),
@@ -275,8 +292,13 @@ pub struct OkHttpConfig {
 impl Default for OkHttpConfig {
     fn default() -> Self {
         Self {
-            interceptors: Vec::new(), network_interceptors: Vec::new(),
-            proxy: None, follow_redirects: true, connection_pool: None, dispatcher: JValue::Null, dns: JValue::Null,
+            interceptors: Vec::new(),
+            network_interceptors: Vec::new(),
+            proxy: None,
+            follow_redirects: true,
+            connection_pool: None,
+            dispatcher: JValue::Null,
+            dns: JValue::Null,
         }
     }
 }
@@ -353,6 +375,7 @@ view_state! {
 
 #[derive(Clone)]
 pub struct BrowserViewState {
+    pub settings_metadata: JValue,
     pub properties: ViewProperties,
     pub translation: [f32; 2],
     pub interaction: [bool; 5],
@@ -408,9 +431,28 @@ pub struct CipherState {
 
 #[derive(Clone)]
 pub enum GraphicsShader {
-    Gradient { start: [f32; 2], end: [f32; 2], radial: bool, mode: i32, stops: Vec<(f32, u32)> },
-    Image { bitmap: u32, modes: [i32; 2] },
+    Gradient {
+        start: [f32; 2],
+        end: [f32; 2],
+        radial: bool,
+        mode: i32,
+        stops: Vec<(f32, u32)>,
+    },
+    Image {
+        bitmap: u32,
+        modes: [i32; 2],
+    },
 }
+
+#[derive(Clone)]
+#[cfg(feature = "java")]
+pub enum TrustStoreIntent {
+    System,
+    CertificateFingerprints(Vec<[u8; 32]>),
+}
+
+#[cfg(feature = "java")]
+pub(crate) type CertificateEntry = (String, Box<[u8]>);
 
 #[derive(Clone)]
 pub enum Native {
@@ -428,9 +470,20 @@ pub enum Native {
         cause: JValue,
     },
     TraceElement(u32, u32, u32),
-    Timer { thread: JValue, cancelled: bool, busy: bool },
-    TimerTask { used: bool, cancelled: bool, last: i64 },
-    StyledText { text: String, spans: Vec<(JValue, i32, i32, i32)> },
+    Timer {
+        thread: JValue,
+        cancelled: bool,
+        busy: bool,
+    },
+    TimerTask {
+        used: bool,
+        cancelled: bool,
+        last: i64,
+    },
+    StyledText {
+        text: String,
+        spans: Vec<(JValue, i32, i32, i32)>,
+    },
     ForegroundColor(i32),
     /// java.lang.StringBuilder.
     StringBuilder(String),
@@ -464,12 +517,18 @@ pub enum Native {
         iterator: JValue,
     },
     // Only the queue is a strong edge. Clear unmarked referents before slot reuse.
-    WeakReference { referent: Option<JValue>, queue: Option<JValue>, enqueued: bool },
+    WeakReference {
+        referent: Option<JValue>,
+        queue: Option<JValue>,
+        enqueued: bool,
+    },
     ReferenceQueue(std::collections::VecDeque<JValue>),
     CoroutineContext(Vec<JValue>),
     SelectClauses(Vec<(JValue, JValue)>),
     AwaitClause(JValue),
-    CoroutineContextElement { key: JValue },
+    CoroutineContextElement {
+        key: JValue,
+    },
     MapBackedSet(JValue),
     CoroutineScope {
         context: JValue,
@@ -520,21 +579,33 @@ pub enum Native {
         class: u32,
         slot: u32,
     },
-    ReflectMethod { class: u32, slot: u32 },
-    ReflectAnnotation { dex: u32, elements: crate::dex::Annotation },
+    ReflectMethod {
+        class: u32,
+        slot: u32,
+    },
+    ReflectAnnotation {
+        dex: u32,
+        elements: crate::dex::Annotation,
+    },
     /// java.lang.reflect.Field (from Class.getDeclaredField).
     Field {
         class: u32,
         name: u32,
     },
-    TypeVariable { name: String, bounds: Vec<JValue> },
+    TypeVariable {
+        name: String,
+        bounds: Vec<JValue>,
+    },
     GenericArrayType(JValue),
     ParameterizedType {
         raw: u32,
         owner: JValue,
         arguments: Vec<JValue>,
     },
-    WildcardType { upper: JValue, lower: Option<JValue> },
+    WildcardType {
+        upper: JValue,
+        lower: Option<JValue>,
+    },
     /// java.util.concurrent.atomic.AtomicBoolean.
     AtomicBool(bool),
     /// java.util.concurrent.atomic.AtomicInteger.
@@ -587,7 +658,10 @@ pub enum Native {
     /// java.time.LocalDate (days since epoch).
     LocalDay(i64),
     LocalNanos(i64),
-    LocalDateAndTime { days: i64, nanos: i64 },
+    LocalDateAndTime {
+        days: i64,
+        nanos: i64,
+    },
     /// java.time.Instant / ZonedDateTime (epoch millis).
     EpochMillis(i64),
     List(Vec<JValue>),
@@ -636,7 +710,10 @@ pub enum Native {
         content_type: Option<String>,
     },
     /// An actual partial read followed by a transport exception, not EOF.
-    InterruptedStream { bytes: std::rc::Rc<Vec<u8>>, pos: usize },
+    InterruptedStream {
+        bytes: std::rc::Rc<Vec<u8>>,
+        pos: usize,
+    },
     /// java.io.ByteArrayInputStream: cursor over in-memory bytes.
     ByteArrayInputStream {
         bytes: std::rc::Rc<Vec<u8>>,
@@ -665,7 +742,16 @@ pub enum Native {
     },
     /// java.io.ByteArrayOutputStream accumulated bytes.
     ByteArrayOutputStream(Vec<u8>),
-    LimitedOutputStream { bytes: Vec<u8>, limit: usize },
+    GzipOutputStream {
+        target: JValue,
+        bytes: Vec<u8>,
+        finished: bool,
+        closed: bool,
+    },
+    LimitedOutputStream {
+        bytes: Vec<u8>,
+        limit: usize,
+    },
     /// java.io.OutputStream view that appends to an okio Buffer.
     OkioOutputStream(u32),
     /// java.util.ResourceBundle key/value entries.
@@ -712,6 +798,12 @@ pub enum Native {
         algo: u8,
         buf: Vec<u8>,
     },
+    /// Ephemeral certificate-only KeyStore; None means it has not been loaded.
+    #[cfg(feature = "java")]
+    CertificateKeyStore(Option<Vec<CertificateEntry>>),
+    /// A snapshot of requested trust, never a transport authorization.
+    #[cfg(feature = "java")]
+    TrustManagerFactory(Option<TrustStoreIntent>),
     /// java.security.SecureRandom: OS-backed marker (no seeded PRNG state).
     SecureRandom(u64),
     DelegatedSecureRandom(u32),
@@ -788,7 +880,13 @@ pub enum Native {
     /// java.util.Date (epoch millis).
     Date(i64),
     /// java.util.Calendar (UTC epoch millis; host timezone-independent).
-    Calendar { millis: i64, lenient: bool, first_day: i32, min_days: i32, pending: Option<Box<[i32; 7]>> },
+    Calendar {
+        millis: i64,
+        lenient: bool,
+        first_day: i32,
+        min_days: i32,
+        pending: Option<Box<[i32; 7]>>,
+    },
     /// java.util.Locale and other inert Java objects.
     Opaque,
     /// java.lang.Thread, including a background start deferred during registration.
@@ -819,7 +917,11 @@ pub enum Native {
         extras: Vec<(String, JValue)>,
     },
     /// android.app.Activity lifecycle state. UI launching remains host-owned.
-    AndroidWindow { decor: JValue, attributes: JValue },
+    AndroidWindow {
+        decor: JValue,
+        attributes: JValue,
+        bar_colors: [i32; 2],
+    },
     Activity {
         window: JValue,
         intent: JValue,
@@ -954,7 +1056,10 @@ pub enum Native {
         closed: bool,
     },
     StreamDelegate(JValue),
-    PriorityQueue { comparator: JValue, items: Vec<JValue> },
+    PriorityQueue {
+        comparator: JValue,
+        items: Vec<JValue>,
+    },
     /// java.util.concurrent.locks.ReentrantLock.
     ReentrantLock {
         locked: bool,
@@ -980,7 +1085,11 @@ pub enum Native {
     },
     /// okhttp3.FormBody / FormBody$Builder: name/value pairs.
     FormBody(Vec<(String, String)>),
-    MultipartBuilder { boundary: String, media_type: String, bytes: Vec<u8> },
+    MultipartBuilder {
+        boundary: String,
+        media_type: String,
+        bytes: Vec<u8>,
+    },
     /// okhttp3.Request produced by the RequestsKt helpers or Request$Builder.
     Request {
         url: String,
@@ -1029,7 +1138,10 @@ pub enum Native {
     /// Android application callbacks registered during this guest invocation.
     ActivityCallbacks(Vec<JValue>),
     /// One guest's explicit Java HTTP cookie store and acceptance policy.
-    CookieManager { store: JValue, policy: JValue },
+    CookieManager {
+        store: JValue,
+        policy: JValue,
+    },
     CookieStore(Vec<JValue>),
     CookiePolicy(bool),
     /// Only guest references and an opaque connection ID enter the helper.
@@ -1358,10 +1470,16 @@ impl Native {
             Native::ProtoDecoder { .. } => {}
             Native::Mutex { owner, .. } => push(Some(owner), out),
             Native::Timer { thread, .. } => push(Some(thread), out),
-            Native::TraceElement(..) | Native::TimerTask { .. } => {},
+            Native::TraceElement(..) | Native::TimerTask { .. } => {}
             Native::Throwable { cause, .. } => push(Some(cause), out),
             Native::ResultFailure(t) | Native::BoxedResult(t) => push(Some(t), out),
-            Native::Deferred { value, error, completion_handles, lazy, .. } => {
+            Native::Deferred {
+                value,
+                error,
+                completion_handles,
+                lazy,
+                ..
+            } => {
                 push_all(&[*value, *error], out);
                 push_all(completion_handles, out);
                 if let Some(job) = lazy {
@@ -1387,7 +1505,9 @@ impl Native {
             }
             Native::StateFlow { value, .. } => push(Some(value), out),
             Native::TextWriter { destination, .. } => {
-                if let WriterDestination::Delegate(writer) | WriterDestination::Stream { output: writer, .. } = destination {
+                if let WriterDestination::Delegate(writer)
+                | WriterDestination::Stream { output: writer, .. } = destination
+                {
                     push(Some(writer), out);
                 }
             }
@@ -1411,14 +1531,27 @@ impl Native {
                     }
                 }
             }
-            Native::List(v) | Native::Set(v) | Native::ArrayDeque(v) | Native::CookieStore(v) | Native::ActivityCallbacks(v) => push_all(v, out),
+            Native::List(v)
+            | Native::Set(v)
+            | Native::ArrayDeque(v)
+            | Native::CookieStore(v)
+            | Native::ActivityCallbacks(v) => push_all(v, out),
             Native::ArrayStream(array) => push(array.as_ref(), out),
             Native::BlockingQueue { items, .. } => {
-                for item in items { push(Some(item), out); }
+                for item in items {
+                    push(Some(item), out);
+                }
             }
-            Native::HostWebSocket { request, listener, .. } => push_all(&[*request, *listener], out),
+            Native::HostWebSocket {
+                request, listener, ..
+            } => push_all(&[*request, *listener], out),
             Native::Dispatcher { executor, .. } => push(Some(executor), out),
-            Native::ThreadPool { queue, factory, rejection, .. } => {
+            Native::ThreadPool {
+                queue,
+                factory,
+                rejection,
+                ..
+            } => {
                 push_all(&[*queue, *factory, *rejection], out);
             }
             Native::ExecutorWorker { pool, first } => {
@@ -1433,7 +1566,9 @@ impl Native {
                 }
             }
             Native::GuestListener { pending, .. } => {
-                for socket in pending { push(Some(socket), out); }
+                for socket in pending {
+                    push(Some(socket), out);
+                }
             }
             Native::GuestSocket { input, output, .. } => {
                 push_all(&[*input, *output], out);
@@ -1492,14 +1627,35 @@ impl Native {
                 properties.collect_refs(out);
             }
             Native::AndroidDialog(dialog) => {
-                for value in [dialog.sheet_behavior, dialog.window, dialog.context, dialog.title, dialog.content, dialog.cancel,
-                    dialog.dismiss, dialog.on_show, dialog.key_listener, dialog.negative_button, dialog.browser] {
+                for value in [
+                    dialog.sheet_behavior,
+                    dialog.window,
+                    dialog.context,
+                    dialog.title,
+                    dialog.content,
+                    dialog.cancel,
+                    dialog.dismiss,
+                    dialog.on_show,
+                    dialog.key_listener,
+                    dialog.negative_button,
+                    dialog.browser,
+                ] {
                     push(Some(&value), out);
                 }
             }
             Native::BrowserView(view) => {
                 view.properties.collect_refs(out);
-                push_all(&[view.dialog, view.context, view.parent, view.settings, view.client], out);
+                push_all(
+                    &[
+                        view.dialog,
+                        view.context,
+                        view.parent,
+                        view.settings,
+                        view.client,
+                        view.settings_metadata,
+                    ],
+                    out,
+                );
                 for (_, value) in &view.interfaces {
                     push(Some(value), out);
                 }
@@ -1552,14 +1708,19 @@ impl Native {
                 push_all(&[*map, *key], out);
             }
             Native::OkioOutputStream(buffer) => out.push(*buffer),
+            Native::GzipOutputStream { target, .. } => push(Some(target), out),
             Native::WeakReference { queue, .. } => push(queue.as_ref(), out),
             Native::ReferenceQueue(entries) => {
-                for entry in entries { push(Some(entry), out); }
+                for entry in entries {
+                    push(Some(entry), out);
+                }
             }
             Native::Lazy(v) => push(Some(v), out),
             Native::TypeVariable { bounds, .. } => push_all(bounds, out),
             Native::GenericArrayType(component) => push(Some(component), out),
-            Native::ParameterizedType { owner, arguments, .. } => {
+            Native::ParameterizedType {
+                owner, arguments, ..
+            } => {
                 push(Some(owner), out);
                 push_all(arguments, out);
             }
@@ -1574,7 +1735,9 @@ impl Native {
                     push(Some(v), out);
                 }
             }
-            Native::Thread { group, runnable, .. } => {
+            Native::Thread {
+                group, runnable, ..
+            } => {
                 push_all(&[*group, *runnable], out);
             }
             Native::Pair(a, b) => {
@@ -1586,15 +1749,23 @@ impl Native {
                 push_all(&[*a, *b, *c], out);
             }
             Native::UrlConnection { proxy, output, .. } => {
-                if let Some(output) = output { out.push(output.get() - 1); }
-                if let Some(proxy) = proxy { out.push(proxy.get() - 1); }
+                if let Some(output) = output {
+                    out.push(output.get() - 1);
+                }
+                if let Some(proxy) = proxy {
+                    out.push(proxy.get() - 1);
+                }
             }
             Native::OkHttpBuilder(config) | Native::OkHttpClient(config) => {
                 push_all(&config.interceptors, out);
                 push_all(&config.network_interceptors, out);
-                if let Some(pool) = config.connection_pool { out.push(pool.get() - 1); }
+                if let Some(pool) = config.connection_pool {
+                    out.push(pool.get() - 1);
+                }
                 push(Some(&config.dispatcher), out);
-                if let Some(proxy) = config.proxy { out.push(proxy.get() - 1); }
+                if let Some(proxy) = config.proxy {
+                    out.push(proxy.get() - 1);
+                }
                 push(Some(&config.dns), out);
             }
             Native::Call {
@@ -1611,7 +1782,12 @@ impl Native {
                 push_all(interceptors, out);
                 push_all(&[*request, *call], out);
             }
-            Native::ResponseBuilder { body, request, prior, .. } => {
+            Native::ResponseBuilder {
+                body,
+                request,
+                prior,
+                ..
+            } => {
                 push(body.as_ref(), out);
                 push(request.as_ref(), out);
                 push(prior.as_ref(), out);
@@ -1621,6 +1797,8 @@ impl Native {
             Native::Response { request, prior, .. } => {
                 push_all(&[*request, *prior], out);
             }
+            #[cfg(feature = "java")]
+            Native::CertificateKeyStore(_) | Native::TrustManagerFactory(_) => {}
             Native::Polymorphic { base } => push(Some(base), out),
             Native::SerializersModule { polys } => {
                 for (base, subs, default) in polys {
@@ -1659,11 +1837,27 @@ impl Native {
                     push(Some(value), out);
                 }
             }
-            Native::AndroidWindow { decor, attributes } => {
+            Native::AndroidWindow { decor, attributes, .. } => {
                 push_all(&[*decor, *attributes], out);
             }
-            Native::Activity { window, intent, content_view, focused_view, fragment_manager, .. } => {
-                push_all(&[*window, *intent, *content_view, *focused_view, *fragment_manager], out);
+            Native::Activity {
+                window,
+                intent,
+                content_view,
+                focused_view,
+                fragment_manager,
+                ..
+            } => {
+                push_all(
+                    &[
+                        *window,
+                        *intent,
+                        *content_view,
+                        *focused_view,
+                        *fragment_manager,
+                    ],
+                    out,
+                );
             }
             Native::Preference {
                 key,
@@ -1684,7 +1878,9 @@ impl Native {
                 push(title.as_ref(), out);
             }
             Native::GraphicsShader(shader) => {
-                if let GraphicsShader::Image { bitmap, .. } = shader.as_ref() { out.push(*bitmap); }
+                if let GraphicsShader::Image { bitmap, .. } = shader.as_ref() {
+                    out.push(*bitmap);
+                }
             }
             Native::Canvas { bitmap, .. } => out.push(*bitmap),
             Native::DelegatedSecureRandom(spi) => out.push(*spi),
@@ -1741,7 +1937,8 @@ impl Native {
             | Native::ZipEntryName(_)
             | Native::BigInt(_)
             | Native::EcPrivate(_)
-            | Native::RsaPublic(_) | Native::RsaFactory
+            | Native::RsaPublic(_)
+            | Native::RsaFactory
             | Native::EcPublic(_)
             | Native::EcSignature(_)
             | Native::BigDecimal { .. }
@@ -1840,21 +2037,35 @@ pub struct ObjectSlots {
 
 impl ObjectSlots {
     const CHUNK: usize = (16 * 1024) / std::mem::size_of::<JObject>();
-    pub fn len(&self) -> usize { self.len }
-    pub fn is_empty(&self) -> bool { self.len == 0 }
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
     fn push(&mut self, object: JObject) {
-        if self.len % Self::CHUNK == 0 { self.chunks.push(Vec::with_capacity(Self::CHUNK)); }
+        if self.len % Self::CHUNK == 0 {
+            self.chunks.push(Vec::with_capacity(Self::CHUNK));
+        }
         self.chunks[self.len / Self::CHUNK].push(object);
         self.len += 1;
     }
     pub fn get(&self, index: usize) -> Option<&JObject> {
-        self.chunks.get(index / Self::CHUNK)?.get(index % Self::CHUNK)
+        self.chunks
+            .get(index / Self::CHUNK)?
+            .get(index % Self::CHUNK)
     }
     pub fn get_mut(&mut self, index: usize) -> Option<&mut JObject> {
-        self.chunks.get_mut(index / Self::CHUNK)?.get_mut(index % Self::CHUNK)
+        self.chunks
+            .get_mut(index / Self::CHUNK)?
+            .get_mut(index % Self::CHUNK)
     }
-    pub fn iter(&self) -> impl Iterator<Item=&JObject> { self.chunks.iter().flatten() }
-    pub fn iter_mut(&mut self) -> impl Iterator<Item=&mut JObject> { self.chunks.iter_mut().flatten() }
+    pub fn iter(&self) -> impl Iterator<Item = &JObject> {
+        self.chunks.iter().flatten()
+    }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut JObject> {
+        self.chunks.iter_mut().flatten()
+    }
     pub(super) fn pair_mut(&mut self, lo: usize, hi: usize) -> (&mut JObject, &mut JObject) {
         debug_assert!(lo < hi);
         let (a, b) = (lo / Self::CHUNK, hi / Self::CHUNK);
@@ -1863,16 +2074,23 @@ impl ObjectSlots {
             (&mut left[lo % Self::CHUNK], &mut right[0])
         } else {
             let (left, right) = self.chunks.split_at_mut(b);
-            (&mut left[a][lo % Self::CHUNK], &mut right[0][hi % Self::CHUNK])
+            (
+                &mut left[a][lo % Self::CHUNK],
+                &mut right[0][hi % Self::CHUNK],
+            )
         }
     }
 }
 impl std::ops::Index<usize> for ObjectSlots {
     type Output = JObject;
-    fn index(&self, index: usize) -> &JObject { self.get(index).expect("object slot") }
+    fn index(&self, index: usize) -> &JObject {
+        self.get(index).expect("object slot")
+    }
 }
 impl std::ops::IndexMut<usize> for ObjectSlots {
-    fn index_mut(&mut self, index: usize) -> &mut JObject { self.get_mut(index).expect("object slot") }
+    fn index_mut(&mut self, index: usize) -> &mut JObject {
+        self.get_mut(index).expect("object slot")
+    }
 }
 
 /// Simple growing arena with mark-sweep reclamation between top-level calls.
@@ -1910,7 +2128,12 @@ impl NativeHeapBudget {
     }
 
     pub(crate) fn resize(&self, previous: usize, current: usize) {
-        self.live.set(self.live.get().saturating_sub(previous).saturating_add(current));
+        self.live.set(
+            self.live
+                .get()
+                .saturating_sub(previous)
+                .saturating_add(current),
+        );
     }
 }
 
@@ -1934,7 +2157,10 @@ impl Arena {
         if reclaimed < ObjectSlots::CHUNK {
             return;
         }
-        let live_end = self.allocated.iter().rposition(|slot| slot.generation != 0)
+        let live_end = self
+            .allocated
+            .iter()
+            .rposition(|slot| slot.generation != 0)
             .map_or(0, |index| index + 1);
         // Keep one spare chunk for the next burst, without moving live handles.
         let chunks = live_end.div_ceil(ObjectSlots::CHUNK) + 1;
@@ -1962,7 +2188,10 @@ impl Arena {
 
     #[cfg(feature = "quickjs")]
     pub(crate) fn native_heap_budget(&mut self) -> std::rc::Rc<NativeHeapBudget> {
-        let budget = self.native_heap.get_or_insert_with(Default::default).clone();
+        let budget = self
+            .native_heap
+            .get_or_insert_with(Default::default)
+            .clone();
         self.update_native_allowance();
         budget
     }
@@ -1984,11 +2213,16 @@ impl Arena {
         let Some(object) = self.get(id) else { return };
         let bytes = Self::object_bytes(object.fields.capacity(), object.native.as_ref());
         let slot = &mut self.allocated[id as usize];
-        self.charged_bytes = self.charged_bytes.saturating_sub(slot.bytes).saturating_add(bytes);
+        self.charged_bytes = self
+            .charged_bytes
+            .saturating_sub(slot.bytes)
+            .saturating_add(bytes);
         slot.bytes = bytes;
         self.update_native_allowance();
         let charged = self.total_charged_bytes();
-        if self.enforce_limits && charged > self.limits.bytes {std::panic::panic_any(HeapLimit);}
+        if self.enforce_limits && charged > self.limits.bytes {
+            std::panic::panic_any(HeapLimit);
+        }
     }
     fn object_bytes(field_capacity: usize, native: Option<&Native>) -> usize {
         let payload = match native {
@@ -2009,43 +2243,85 @@ impl Arena {
             Some(Native::CoroutineChannel { values, .. }) => {
                 values.capacity() * std::mem::size_of::<JValue>()
             }
-            Some(Native::RespBody(body)) => body.bytes().or_else(|| body.0.prefix.borrow().clone())
+            Some(Native::RespBody(body)) => body
+                .bytes()
+                .or_else(|| body.0.prefix.borrow().clone())
                 .map_or(0, |bytes| bytes.capacity()),
             Some(Native::InterruptedStream { bytes, .. }) => bytes.capacity(),
-            Some(Native::ZipFile(bytes) | Native::OkioBuf { bytes, .. } | Native::ByteArrayInputStream { bytes, .. }) => bytes.capacity(),
+            Some(
+                Native::ZipFile(bytes)
+                | Native::OkioBuf { bytes, .. }
+                | Native::ByteArrayInputStream { bytes, .. },
+            ) => bytes.capacity(),
             Some(
                 Native::ByteArrayOutputStream(bytes)
                 | Native::LimitedOutputStream { bytes, .. }
+                | Native::GzipOutputStream { bytes, .. }
                 | Native::ByteBuffer { data: bytes, .. },
             ) => bytes.capacity(),
             Some(Native::OkioSink { bytes, .. }) => bytes.capacity(),
-            Some(Native::MultipartBuilder { boundary, media_type, bytes }) =>
-                boundary.capacity() + media_type.capacity() + bytes.capacity(),
-            Some(Native::TextWriter { pending, .. }) => pending.capacity() * std::mem::size_of::<u16>(),
-            Some(Native::BigInt(value) | Native::BigDecimal { unscaled: value, .. }) => {
-                (value.bits() as usize).div_ceil(8)
+            Some(Native::MultipartBuilder {
+                boundary,
+                media_type,
+                bytes,
+            }) => boundary.capacity() + media_type.capacity() + bytes.capacity(),
+            Some(Native::TextWriter { pending, .. }) => {
+                pending.capacity() * std::mem::size_of::<u16>()
             }
+            Some(
+                Native::BigInt(value)
+                | Native::BigDecimal {
+                    unscaled: value, ..
+                },
+            ) => (value.bits() as usize).div_ceil(8),
             Some(Native::EcPrivate(_)) => std::mem::size_of::<p256::SecretKey>(),
             Some(Native::RsaPublic(data)) => data.capacity(),
             Some(Native::EcPublic(_)) => std::mem::size_of::<p256::PublicKey>(),
-            Some(Native::EcSignature(_)) => std::mem::size_of::<(sha2::Sha256, Option<EcSignatureKey>)>()
-                + std::mem::size_of::<p256::PublicKey>().max(std::mem::size_of::<p256::SecretKey>()),
+            Some(Native::EcSignature(_)) => {
+                std::mem::size_of::<(sha2::Sha256, Option<EcSignatureKey>)>()
+                    + std::mem::size_of::<p256::PublicKey>()
+                        .max(std::mem::size_of::<p256::SecretKey>())
+            }
+            #[cfg(feature = "java")]
+            Some(Native::CertificateKeyStore(Some(entries))) => {
+                entries.capacity() * std::mem::size_of::<CertificateEntry>()
+                    + entries
+                        .iter()
+                        .map(|(alias, der)| alias.capacity() + der.len())
+                        .sum::<usize>()
+            }
+            #[cfg(feature = "java")]
+            Some(Native::TrustManagerFactory(Some(TrustStoreIntent::CertificateFingerprints(
+                ids,
+            )))) => ids.capacity() * std::mem::size_of::<[u8; 32]>(),
             Some(Native::FileTreeIterator { pending, next, .. }) => {
                 pending.capacity() * std::mem::size_of::<(std::path::PathBuf, usize)>()
-                    + pending.iter().map(|(path, _)| path.capacity()).sum::<usize>()
+                    + pending
+                        .iter()
+                        .map(|(path, _)| path.capacity())
+                        .sum::<usize>()
                     + next.as_ref().map_or(0, String::capacity)
             }
-            Some(Native::GraphicsShader(shader)) => std::mem::size_of::<GraphicsShader>() + match shader.as_ref() {
-                GraphicsShader::Gradient { stops, .. } => stops.capacity() * 8,
-                GraphicsShader::Image { .. } => 0,
-            },
+            Some(Native::GraphicsShader(shader)) => {
+                std::mem::size_of::<GraphicsShader>()
+                    + match shader.as_ref() {
+                        GraphicsShader::Gradient { stops, .. } => stops.capacity() * 8,
+                        GraphicsShader::Image { .. } => 0,
+                    }
+            }
             Some(Native::GraphicsPath(commands)) => commands.capacity() * 20,
             Some(Native::Canvas { stack, .. }) => stack.capacity() * 24,
             Some(Native::Bitmap { pixels, .. }) => pixels.capacity() * 4,
             #[cfg(feature = "quickjs")]
-            Some(Native::QuickJs(engine)) => engine.heap_limit + engine.scripts.borrow().values()
-                .map(|(source, name)| source.capacity() + name.capacity() + 8)
-                .sum::<usize>(),
+            Some(Native::QuickJs(engine)) => {
+                engine.heap_limit
+                    + engine
+                        .scripts
+                        .borrow()
+                        .values()
+                        .map(|(source, name)| source.capacity() + name.capacity() + 8)
+                        .sum::<usize>()
+            }
             _ => 0,
         };
         Self::OBJECT_BYTES + field_capacity * std::mem::size_of::<JValue>() + payload
@@ -2058,11 +2334,16 @@ impl Arena {
         let charged = self.total_charged_bytes();
         // This API is infallible upstream. The production C boundary catches this
         // deliberate unwind and discards the entire VM, including pending writes.
-        if self.enforce_limits && (charged>self.limits.bytes || self.live_count()>=self.limits.objects) {
+        if self.enforce_limits
+            && (charged > self.limits.bytes || self.live_count() >= self.limits.objects)
+        {
             std::panic::panic_any(HeapLimit);
         }
         self.generation += 1;
-        let allocation = SlotAllocation { generation: self.generation, bytes };
+        let allocation = SlotAllocation {
+            generation: self.generation,
+            bytes,
+        };
         if let Some(f) = self.free.pop() {
             self.allocated[f as usize] = allocation;
             self.objects[f as usize] = JObject {
@@ -2070,11 +2351,15 @@ impl Arena {
                 fields,
                 native,
             };
-            if self.root_allocations { self.native_roots.push(f); }
+            if self.root_allocations {
+                self.native_roots.push(f);
+            }
             return f;
         }
         let id = self.objects.len() as u32;
-        if self.root_allocations { self.native_roots.push(id); }
+        if self.root_allocations {
+            self.native_roots.push(id);
+        }
         self.allocated.push(allocation);
         self.objects.push(JObject {
             class,
@@ -2100,14 +2385,21 @@ impl Arena {
 
     /// Returns a slot to the free list for reuse by a later [`Arena::alloc`].
     pub(crate) fn is_allocated(&self, id: u32) -> bool {
-        self.allocated.get(id as usize).is_some_and(|slot| slot.generation != 0)
+        self.allocated
+            .get(id as usize)
+            .is_some_and(|slot| slot.generation != 0)
     }
 
-    pub(super) fn slot_generation(&self,id:u32)->usize { self.allocated[id as usize].generation }
-    pub(super) fn allocated_before(&self, generation: usize) -> impl Iterator<Item=u32> + '_ {
-        self.allocated.iter().enumerate().filter_map(move |(id, slot)| {
-            (slot.generation != 0 && slot.generation <= generation).then_some(id as u32)
-        })
+    pub(super) fn slot_generation(&self, id: u32) -> usize {
+        self.allocated[id as usize].generation
+    }
+    pub(super) fn allocated_before(&self, generation: usize) -> impl Iterator<Item = u32> + '_ {
+        self.allocated
+            .iter()
+            .enumerate()
+            .filter_map(move |(id, slot)| {
+                (slot.generation != 0 && slot.generation <= generation).then_some(id as u32)
+            })
     }
     pub(crate) fn reclaim(&mut self, id: u32) -> bool {
         let Some(live) = self.allocated.get_mut(id as usize) else {
@@ -2142,7 +2434,10 @@ fn large_native_payloads_do_not_expand_every_guest_slot() {
 fn recycled_slots_release_only_their_own_budget() {
     let mut arena = Arena {
         enforce_limits: true,
-        limits: HeapLimits { bytes: 640, objects: 4 },
+        limits: HeapLimits {
+            bytes: 640,
+            objects: 4,
+        },
         ..Arena::default()
     };
     let retained = arena.alloc(1, vec![], None);
@@ -2150,7 +2445,8 @@ fn recycled_slots_release_only_their_own_budget() {
     arena.update_payload_size(retained);
     for _ in 0..16 {
         let temporary = arena.alloc(1, vec![], Some(Native::StringBuilder(String::new())));
-        arena.get_mut(temporary).unwrap().native = Some(Native::StringBuilder(String::with_capacity(64)));
+        arena.get_mut(temporary).unwrap().native =
+            Some(Native::StringBuilder(String::with_capacity(64)));
         arena.update_payload_size(temporary);
         assert!(arena.reclaim(temporary));
         assert!(!arena.reclaim(temporary));
