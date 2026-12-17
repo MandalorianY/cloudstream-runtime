@@ -1,0 +1,25 @@
+{
+  "clientSources": [
+    "Contracts/CS3Contracts.swift",
+    "Contracts/CS3Libraries.swift",
+    "Contracts/CS3Catalog.swift",
+    "Contracts/CS3Protection.swift",
+    "Contracts/CS3Responses.swift",
+    "Contracts/CS3Streams.swift"
+  ],
+  "inProcessSources": [
+    "Shared/CS3CapturedResult.swift",
+    "Shared/CS3MappedSDK.swift",
+    "Shared/CloudstreamRuntimeExecution.swift",
+    "Shared/CS3ArchiveManifest.swift"
+  ],
+  "helperSources": [
+    "Contracts/CS3Libraries.swift",
+    "Shared/CS3ArchiveManifest.swift",
+    "Contracts/CS3Contracts.swift",
+    "iOS/CloudstreamHelperExecution.swift",
+    "Shared/CS3MappedSDK.swift",
+    "Shared/CloudstreamRuntimeExecution.swift"
+  ],
+  "executionFactory": "CloudstreamHelperExecution.factory()"
+}
