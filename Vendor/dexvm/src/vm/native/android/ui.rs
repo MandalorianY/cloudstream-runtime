@@ -39,7 +39,10 @@ fn properties(vm: &mut Vm, view: JValue) -> Result<&mut crate::vm::object::ViewP
     if view.is_null_ref() {
         return Err(npe(vm));
     }
-    if !matches!(payload(vm, view), Some(Native::AndroidView { .. } | Native::BrowserView(_))) {
+    if !matches!(
+        payload(vm, view),
+        Some(Native::AndroidView { .. } | Native::BrowserView(_))
+    ) {
         return Err(iae(vm, "invalid view receiver"));
     }
     match payload_mut(vm, view) {
@@ -92,9 +95,19 @@ fn activity_window(vm: &mut Vm, args: &[JValue]) -> R {
     let content = activity_find_view(vm, &[args[0], JValue::Int(ANDROID_CONTENT_ID)])?;
     let decor = opaque_object(vm, "Landroid/widget/FrameLayout;")?;
     view_init(vm, &[decor, args[0]])?;
-    let class = vm.ensure_class_by_desc("Landroid/view/WindowManager$LayoutParams;").map_err(NatErr::Fatal)?;
+    let class = vm
+        .ensure_class_by_desc("Landroid/view/WindowManager$LayoutParams;")
+        .map_err(NatErr::Fatal)?;
     let attributes = JValue::Obj(vm.alloc_instance(class).map_err(NatErr::Fatal)?);
-    let window = alloc(vm, "Landroid/view/Window;", Native::AndroidWindow { decor, attributes })?;
+    let window = alloc(
+        vm,
+        "Landroid/view/Window;",
+        Native::AndroidWindow {
+            decor,
+            attributes,
+            bar_colors: [0; 2],
+        },
+    )?;
     add(vm, &[decor, content])?;
     if let Some(Native::Activity { window: target, .. }) = payload_mut(vm, args[0]) {
         *target = window;
@@ -107,35 +120,62 @@ impl Vm {
     pub fn new_dialog_window(&mut self, context: JValue) -> Result<JValue, NatErr> {
         let decor = opaque_object(self, "Landroid/widget/FrameLayout;")?;
         view_init(self, &[decor, context])?;
-        let class = self.ensure_class_by_desc("Landroid/view/WindowManager$LayoutParams;").map_err(NatErr::Fatal)?;
+        let class = self
+            .ensure_class_by_desc("Landroid/view/WindowManager$LayoutParams;")
+            .map_err(NatErr::Fatal)?;
         let attributes = JValue::Obj(self.alloc_instance(class).map_err(NatErr::Fatal)?);
-        alloc(self, "Landroid/view/Window;", Native::AndroidWindow { decor, attributes })
+        alloc(
+            self,
+            "Landroid/view/Window;",
+            Native::AndroidWindow {
+            decor,
+            attributes,
+            bar_colors: [0; 2],
+        },
+        )
     }
 }
 
 fn dialog_window(vm: &mut Vm, args: &[JValue]) -> R {
-    let Some(Native::AndroidDialog(dialog)) = payload(vm,args[0]) else { return Err(npe(vm)) };
-    if !dialog.window.is_null_ref() || dialog.context.is_null_ref() { return Ok(dialog.window); }
+    let Some(Native::AndroidDialog(dialog)) = payload(vm, args[0]) else {
+        return Err(npe(vm));
+    };
+    if !dialog.window.is_null_ref() || dialog.context.is_null_ref() {
+        return Ok(dialog.window);
+    }
     let window = vm.new_dialog_window(dialog.context)?;
-    if let Some(Native::AndroidDialog(dialog)) = payload_mut(vm,args[0]) { dialog.window = window; }
+    if let Some(Native::AndroidDialog(dialog)) = payload_mut(vm, args[0]) {
+        dialog.window = window;
+    }
     Ok(window)
 }
 
 fn insets_controller(vm: &mut Vm, args: &[JValue]) -> R {
-    let decor = window_decor(vm,args)?;
-    let existing = properties(vm,decor)?.insets;
-    if !existing.is_null_ref() { return Ok(existing); }
-    let class = vm.ensure_class_by_desc("Landroid/view/WindowInsetsController;").map_err(NatErr::Fatal)?;
+    let decor = window_decor(vm, args)?;
+    let existing = properties(vm, decor)?.insets;
+    if !existing.is_null_ref() {
+        return Ok(existing);
+    }
+    let class = vm
+        .ensure_class_by_desc("Landroid/view/WindowInsetsController;")
+        .map_err(NatErr::Fatal)?;
     let controller = JValue::Obj(vm.alloc_instance(class).map_err(NatErr::Fatal)?);
-    properties(vm,decor)?.insets = controller;
+    properties(vm, decor)?.insets = controller;
     Ok(controller)
 }
 
 fn inset_mask(vm: &mut Vm, a: &[JValue], hide: bool) -> R {
     let id = a[0].as_obj();
-    let old = vm.instance_field(id,"hiddenTypes").ok_or_else(|| npe(vm))?.as_int();
+    let old = vm
+        .instance_field(id, "hiddenTypes")
+        .ok_or_else(|| npe(vm))?
+        .as_int();
     let mask = a[1].as_int();
-    vm.instance_field_set(id,"hiddenTypes",JValue::Int(if hide {old | mask} else {old & !mask}));
+    vm.instance_field_set(
+        id,
+        "hiddenTypes",
+        JValue::Int(if hide { old | mask } else { old & !mask }),
+    );
     Ok(JValue::Null)
 }
 
@@ -149,10 +189,14 @@ fn window_attributes(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(*attributes)
 }
 
-fn set_pair(vm: &mut Vm, obj: JValue, fields: [&str;2], values: [JValue;2]) -> R {
-    if obj.is_null_ref() { return Err(npe(vm)); }
+fn set_pair(vm: &mut Vm, obj: JValue, fields: [&str; 2], values: [JValue; 2]) -> R {
+    if obj.is_null_ref() {
+        return Err(npe(vm));
+    }
     for (field, value) in fields.into_iter().zip(values) {
-        if !vm.instance_field_set(obj.as_obj(),field,value) {return Err(iae(vm,"missing dimension"));}
+        if !vm.instance_field_set(obj.as_obj(), field, value) {
+            return Err(iae(vm, "missing dimension"));
+        }
     }
     Ok(JValue::Null)
 }
@@ -169,7 +213,10 @@ fn update_window(vm: &mut Vm, args: &[JValue], fields: &[&str]) -> R {
 
 fn window_flags(vm: &mut Vm, args: &[JValue], flags: i32, mask: i32) -> R {
     let attributes = window_attributes(vm, args)?.as_obj();
-    let old = vm.instance_field(attributes, "flags").unwrap_or(JValue::Int(0)).as_int();
+    let old = vm
+        .instance_field(attributes, "flags")
+        .unwrap_or(JValue::Int(0))
+        .as_int();
     let value = JValue::Int((old & !mask) | (flags & mask));
     update_window(vm, &[args[0], value], &["flags"])
 }
@@ -183,9 +230,10 @@ pub(super) fn child_count(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(super) fn child_at(vm: &mut Vm, args: &[JValue]) -> R {
     match payload(vm, args[0]) {
-        Some(Native::AndroidView { children, .. }) => {
-            Ok(children.get(args[1].as_int() as usize).copied().unwrap_or(JValue::Null))
-        }
+        Some(Native::AndroidView { children, .. }) => Ok(children
+            .get(args[1].as_int() as usize)
+            .copied()
+            .unwrap_or(JValue::Null)),
         _ => Ok(JValue::Null),
     }
 }
@@ -232,7 +280,9 @@ fn text_get(vm: &mut Vm, args: &[JValue]) -> R {
 }
 fn click_set(vm: &mut Vm, args: &[JValue]) -> R {
     match payload_mut(vm, args[0]) {
-        Some(Native::AndroidView { click, properties, .. }) => {
+        Some(Native::AndroidView {
+            click, properties, ..
+        }) => {
             *click = args[1];
             properties.clickable = JValue::Int(1);
             Ok(JValue::Null)
@@ -269,7 +319,9 @@ fn direction(vm: &mut Vm, args: &[JValue]) -> R {
         match properties(vm, current)?.layout_direction {
             2 => {
                 current = parent_of(vm, current);
-                if current.is_null_ref() { break; }
+                if current.is_null_ref() {
+                    break;
+                }
             }
             3 => break,
             value => return Ok(JValue::Int(value.into())),
@@ -291,7 +343,11 @@ fn bring_to_front(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn add(vm: &mut Vm, args: &[JValue]) -> R {
-    let index = if args.len() == 4 { args[2].as_int() } else { -1 };
+    let index = if args.len() == 4 {
+        args[2].as_int()
+    } else {
+        -1
+    };
     if args[1].is_null_ref() {
         return Err(npe(vm));
     }
@@ -358,22 +414,23 @@ fn context(vm: &mut Vm, args: &[JValue]) -> R {
     }
 }
 fn dialog_init(vm: &mut Vm, args: &[JValue]) -> R {
-    vm.arena.objects[args[0].as_obj() as usize].native = Some(Native::AndroidDialog(Box::new(AndroidDialogState {
-        sheet_behavior: JValue::Null,
-        context: args.get(1).copied().unwrap_or(JValue::Null),
-        title: JValue::Null,
-        content: JValue::Null,
-        cancel: JValue::Null,
-        dismiss: JValue::Null,
-        on_show: JValue::Null,
-        key_listener: JValue::Null,
-        negative_button: JValue::Null,
-        browser: JValue::Null,
-        showing: false,
-        cancelable: true,
-        window: JValue::Null,
-        outside_cancel: false,
-    })));
+    vm.arena.objects[args[0].as_obj() as usize].native =
+        Some(Native::AndroidDialog(Box::new(AndroidDialogState {
+            sheet_behavior: JValue::Null,
+            context: args.get(1).copied().unwrap_or(JValue::Null),
+            title: JValue::Null,
+            content: JValue::Null,
+            cancel: JValue::Null,
+            dismiss: JValue::Null,
+            on_show: JValue::Null,
+            key_listener: JValue::Null,
+            negative_button: JValue::Null,
+            browser: JValue::Null,
+            showing: false,
+            cancelable: true,
+            window: JValue::Null,
+            outside_cancel: false,
+        })));
     Ok(JValue::Null)
 }
 fn builder_negative_button(vm: &mut Vm, args: &[JValue]) -> R {
@@ -404,7 +461,11 @@ fn tree_observer(vm: &mut Vm, args: &[JValue]) -> R {
     if !observer.is_null_ref() {
         return Ok(observer);
     }
-    let observer = alloc(vm, "Landroid/view/ViewTreeObserver;", Native::List(Vec::new()))?;
+    let observer = alloc(
+        vm,
+        "Landroid/view/ViewTreeObserver;",
+        Native::List(Vec::new()),
+    )?;
     properties(vm, args[0])?.observer = observer;
     Ok(observer)
 }
@@ -412,8 +473,10 @@ fn tree_observer(vm: &mut Vm, args: &[JValue]) -> R {
 fn dimension<const WIDTH: bool>(vm: &mut Vm, args: &[JValue]) -> R {
     // Relative sizes have no pixel extent until measured by a renderer.
     let size = match properties(vm, args[0])?.layout {
-        JValue::Obj(id) => vm.instance_field(id, if WIDTH { "width" } else { "height" })
-            .map(|value| value.as_int().max(0)).unwrap_or(0),
+        JValue::Obj(id) => vm
+            .instance_field(id, if WIDTH { "width" } else { "height" })
+            .map(|value| value.as_int().max(0))
+            .unwrap_or(0),
         _ => 0,
     };
     Ok(JValue::Int(size))
@@ -440,12 +503,20 @@ fn builder_create(vm: &mut Vm, args: &[JValue], class: &str) -> R {
 }
 fn dialog_button(vm: &mut Vm, args: &[JValue]) -> R {
     match payload(vm, args[0]) {
-        Some(Native::AndroidDialog(dialog)) if dialog.showing && args[1].as_int() == BUTTON_NEGATIVE => Ok(dialog.negative_button),
+        Some(Native::AndroidDialog(dialog))
+            if dialog.showing && args[1].as_int() == BUTTON_NEGATIVE =>
+        {
+            Ok(dialog.negative_button)
+        }
         Some(Native::AndroidDialog(_)) => Ok(JValue::Null),
         _ => Err(npe(vm)),
     }
 }
-fn update_dialog(vm: &mut Vm, args: &[JValue], set: impl FnOnce(&mut AndroidDialogState, JValue)) -> R {
+fn update_dialog(
+    vm: &mut Vm,
+    args: &[JValue],
+    set: impl FnOnce(&mut AndroidDialogState, JValue),
+) -> R {
     require_payload!(mut vm, args[0] => Native::AndroidDialog(dialog));
     set(dialog, args[1]);
     Ok(JValue::Null)
@@ -492,7 +563,9 @@ fn content(vm: &mut Vm, args: &[JValue]) -> R {
     }
 }
 fn cancelable(vm: &mut Vm, args: &[JValue]) -> R {
-    update_dialog(vm, args, |dialog, value| dialog.cancelable = value.as_int() != 0)
+    update_dialog(vm, args, |dialog, value| {
+        dialog.cancelable = value.as_int() != 0
+    })
 }
 // A custom dialog often has a styled header instead of Dialog.setTitle.
 // Only export short, visible native labels, never DOM content or edit fields.
@@ -512,26 +585,47 @@ fn dialog_chrome(vm: &Vm, root: JValue) -> DialogChrome {
             before_page = false;
             continue;
         }
-        let Some(Native::AndroidView { children, properties, text, click, .. }) = payload(vm, view)
-        else { continue };
+        let Some(Native::AndroidView {
+            children,
+            properties,
+            text,
+            click,
+            ..
+        }) = payload(vm, view)
+        else {
+            continue;
+        };
         if properties.visibility != 0 || properties.alpha <= 0.0 || !properties.enabled {
             continue;
         }
         pending.extend(children.iter().rev().copied());
-        let Some(label) = peek_str(vm, *text).map(str::trim) else { continue };
-        if label.is_empty() || label.len() > 160 || label.chars().any(char::is_control) { continue; }
+        let Some(label) = peek_str(vm, *text).map(str::trim) else {
+            continue;
+        };
+        if label.is_empty() || label.len() > 160 || label.chars().any(char::is_control) {
+            continue;
+        }
         // class_desc_str returns a dotted display name. Compare raw descriptors
         // so the allowlist cannot accidentally include editable subclasses.
         let id = vm.arena.objects[view.as_obj() as usize].class;
         let class = vm.str_of(vm.classes[id as usize].descriptor);
-        if !matches!(class, "Landroid/widget/Button;" | "Landroid/widget/TextView;") { continue; }
+        if !matches!(
+            class,
+            "Landroid/widget/Button;" | "Landroid/widget/TextView;"
+        ) {
+            continue;
+        }
         if !click.is_null_ref() {
             if chrome.actions.len() < 12 && properties.clickable != JValue::Int(0) {
                 chrome.actions.push((view, label.to_owned()));
             }
-        } else if before_page && chrome.heading.is_none() && class == "Landroid/widget/TextView;"
+        } else if before_page
+            && chrome.heading.is_none()
+            && class == "Landroid/widget/TextView;"
             && !properties.typeface.is_null_ref()
-            && vm.instance_field(properties.typeface.as_obj(), "style").is_some_and(|s| s.as_int() & 1 != 0)
+            && vm
+                .instance_field(properties.typeface.as_obj(), "style")
+                .is_some_and(|s| s.as_int() & 1 != 0)
         {
             chrome.heading = Some(label.to_owned());
         }
@@ -542,13 +636,20 @@ fn dialog_chrome(vm: &Vm, root: JValue) -> DialogChrome {
 // Never dispatch an arbitrary arena handle supplied by the renderer. Recheck
 // membership, visibility, label and ownership against the live guest tree.
 pub(super) fn dialog_action(vm: &mut Vm, browser: JValue, event: &serde_json::Value) -> R {
-    let Some(Native::BrowserView(page)) = payload(vm, browser) else { return Ok(JValue::Null) };
-    let Some(Native::AndroidDialog(dialog)) = payload(vm, page.dialog) else { return Ok(JValue::Null) };
-    if !dialog.showing || dialog.browser != browser { return Ok(JValue::Null); }
+    let Some(Native::BrowserView(page)) = payload(vm, browser) else {
+        return Ok(JValue::Null);
+    };
+    let Some(Native::AndroidDialog(dialog)) = payload(vm, page.dialog) else {
+        return Ok(JValue::Null);
+    };
+    if !dialog.showing || dialog.browser != browser {
+        return Ok(JValue::Null);
+    }
     let chrome = dialog_chrome(vm, dialog.content);
     for (view, label) in chrome.actions {
         if event["id"].as_u64() == Some(u64::from(view.as_obj()))
-            && event["label"].as_str() == Some(label.as_str()) {
+            && event["label"].as_str() == Some(label.as_str())
+        {
             return click(vm, &[view]);
         }
     }
@@ -593,13 +694,21 @@ fn show(vm: &mut Vm, args: &[JValue]) -> R {
         }
     }
     let Some((view, session)) = browser else {
-        return Err(guest_exception(vm, "Ljava/lang/UnsupportedOperationException;", "dialog requires a browser host"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/UnsupportedOperationException;",
+            "dialog requires a browser host",
+        ));
     };
     let chrome = dialog_chrome(vm, root);
-    let title = dialog_title_text(vm, title)?.filter(|s| !s.trim().is_empty()).or(chrome.heading);
-    let actions: Vec<_> = chrome.actions.iter().map(|(view,label)| {
-        json!({"id":view.as_obj(),"label":label})
-    }).collect();
+    let title = dialog_title_text(vm, title)?
+        .filter(|s| !s.trim().is_empty())
+        .or(chrome.heading);
+    let actions: Vec<_> = chrome
+        .actions
+        .iter()
+        .map(|(view, label)| json!({"id":view.as_obj(),"label":label}))
+        .collect();
     request(
         vm,
         json!({"op":"dialog", "session":session, "visible":true, "title":title, "actions":actions}),
@@ -612,7 +721,13 @@ fn show(vm: &mut Vm, args: &[JValue]) -> R {
         dialog.browser = view;
         let listener = dialog.on_show;
         if !listener.is_null_ref() {
-            if let Err(error) = inv_virt(vm, listener, "onShow", "(Landroid/content/DialogInterface;)V", &[args[0]]) {
+            if let Err(error) = inv_virt(
+                vm,
+                listener,
+                "onShow",
+                "(Landroid/content/DialogInterface;)V",
+                &[args[0]],
+            ) {
                 let _ = dismiss(vm, args);
                 return Err(error);
             }
@@ -630,6 +745,35 @@ fn show(vm: &mut Vm, args: &[JValue]) -> R {
     }
     Ok(JValue::Null)
 }
+/// Present a single existing WebView with the ordinary host browser UI.
+pub(crate) fn present_settings_page(
+    vm: &mut Vm,
+    view: JValue,
+    title: JValue,
+    keep_open: impl Fn(&mut Vm) -> bool,
+) -> R {
+    require_payload!(vm, view => Native::BrowserView(_));
+    vm.with_native_roots(&[view, title], |vm, _| {
+        let dialog = opaque_object(vm, "Landroid/app/Dialog;")?;
+        dialog_init(vm, &[dialog])?;
+        if let Some(Native::AndroidDialog(state)) = payload_mut(vm, dialog) {
+            state.content = view;
+            state.title = title;
+        }
+        show(vm, &[dialog])?;
+        while matches!(payload(vm, dialog), Some(Native::AndroidDialog(state)) if state.showing) {
+            if !keep_open(vm) {
+                break;
+            }
+            if let Err(error) = crate::vm::browser::pump(vm) {
+                let _ = dismiss(vm, &[dialog]);
+                return Err(error);
+            }
+        }
+        dismiss(vm, &[dialog])
+    })
+}
+
 fn dismiss(vm: &mut Vm, args: &[JValue]) -> R {
     let (browser, callback) = match payload_mut(vm, args[0]) {
         Some(Native::AndroidDialog(dialog)) if !dialog.showing => return Ok(JValue::Null),
@@ -688,10 +832,23 @@ fn focus(vm: &mut Vm, args: &[JValue]) -> R {
         if old != args[0] {
             vm.retain_native_values(&[old, args[0]]);
             for (view, focused) in [(old, 0), (args[0], 1)] {
-                if view.is_null_ref() { continue; }
-                if focused == 1 && has_focus(vm, args)?.is_zero() { break; }
-                if let Some(listener) = vm.instance_field(view.as_obj(), "focusListener").filter(|v| !v.is_null_ref()) {
-                    inv_virt(vm, listener, "onFocusChange", "(Landroid/view/View;Z)V", &[view, JValue::Int(focused)])?;
+                if view.is_null_ref() {
+                    continue;
+                }
+                if focused == 1 && has_focus(vm, args)?.is_zero() {
+                    break;
+                }
+                if let Some(listener) = vm
+                    .instance_field(view.as_obj(), "focusListener")
+                    .filter(|v| !v.is_null_ref())
+                {
+                    inv_virt(
+                        vm,
+                        listener,
+                        "onFocusChange",
+                        "(Landroid/view/View;Z)V",
+                        &[view, JValue::Int(focused)],
+                    )?;
                 }
             }
         }
@@ -715,21 +872,36 @@ trait PropertySlot {
     fn write_register(&mut self, value: JValue);
 }
 impl PropertySlot for JValue {
-    fn read_register(self) -> JValue { self }
-    fn write_register(&mut self, value: JValue) { *self = value; }
+    fn read_register(self) -> JValue {
+        self
+    }
+    fn write_register(&mut self, value: JValue) {
+        *self = value;
+    }
 }
 impl PropertySlot for i32 {
-    fn read_register(self) -> JValue { JValue::Int(self) }
-    fn write_register(&mut self, value: JValue) { *self = value.as_int(); }
+    fn read_register(self) -> JValue {
+        JValue::Int(self)
+    }
+    fn write_register(&mut self, value: JValue) {
+        *self = value.as_int();
+    }
 }
 impl PropertySlot for bool {
-    fn read_register(self) -> JValue { JValue::Int(self.into()) }
-    fn write_register(&mut self, value: JValue) { *self = value.as_int() != 0; }
+    fn read_register(self) -> JValue {
+        JValue::Int(self.into())
+    }
+    fn write_register(&mut self, value: JValue) {
+        *self = value.as_int() != 0;
+    }
 }
 
 macro_rules! fluent {
     ($set:expr) => {
-        |vm, args| { $set(vm, args)?; Ok(args[0]) }
+        |vm, args| {
+            $set(vm, args)?;
+            Ok(args[0])
+        }
     };
 }
 
@@ -1115,16 +1287,30 @@ mod tests {
             ("setFocusableInTouchMode", 1, "isFocusable"),
             ("setFocusable", 0, "isFocusableInTouchMode"),
         ] {
-            vm.invoke_virtual_args(text, setter, "(Z)V", vec![JValue::Int(value)]).unwrap();
-            assert_eq!(vm.invoke_virtual_args(text, getter, "()Z", vec![]).unwrap(), JValue::Int(value));
+            vm.invoke_virtual_args(text, setter, "(Z)V", vec![JValue::Int(value)])
+                .unwrap();
+            assert_eq!(
+                vm.invoke_virtual_args(text, getter, "()Z", vec![]).unwrap(),
+                JValue::Int(value)
+            );
         }
         let transform = opaque_object(&mut vm, "Ljava/lang/Object;").unwrap();
-        vm.invoke_virtual_args(text, "setAllCaps", "(Z)V", vec![JValue::Int(1)]).unwrap();
-        vm.invoke_virtual_args(text, "setTransformationMethod",
-            "(Landroid/text/method/TransformationMethod;)V", vec![transform]).unwrap();
+        vm.invoke_virtual_args(text, "setAllCaps", "(Z)V", vec![JValue::Int(1)])
+            .unwrap();
+        vm.invoke_virtual_args(
+            text,
+            "setTransformationMethod",
+            "(Landroid/text/method/TransformationMethod;)V",
+            vec![transform],
+        )
+        .unwrap();
         assert_eq!(properties(&mut vm, text).unwrap().all_caps, JValue::Int(0));
-        vm.invoke_virtual_args(text, "setAllCaps", "(Z)V", vec![JValue::Int(1)]).unwrap();
-        assert!(properties(&mut vm, text).unwrap().transformation.is_null_ref());
+        vm.invoke_virtual_args(text, "setAllCaps", "(Z)V", vec![JValue::Int(1)])
+            .unwrap();
+        assert!(properties(&mut vm, text)
+            .unwrap()
+            .transformation
+            .is_null_ref());
     }
 
     #[test]
@@ -1132,20 +1318,49 @@ mod tests {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         let text = alloc(&mut vm, "Landroid/widget/TextView;", Native::Opaque).unwrap();
         view_init(&mut vm, &[text, JValue::Null]).unwrap();
-        let params = alloc(&mut vm, "Landroid/widget/LinearLayout$LayoutParams;", Native::Opaque).unwrap();
+        let params = alloc(
+            &mut vm,
+            "Landroid/widget/LinearLayout$LayoutParams;",
+            Native::Opaque,
+        )
+        .unwrap();
         let tag = new_str(&mut vm, "key");
         let value = new_str(&mut vm, "label");
         text_set(&mut vm, &[text, value]).unwrap();
-        vm.invoke_virtual_args(text, "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V", vec![params]).unwrap();
-        vm.invoke_virtual_args(text, "setTag", "(Ljava/lang/Object;)V", vec![tag]).unwrap();
+        vm.invoke_virtual_args(
+            text,
+            "setLayoutParams",
+            "(Landroid/view/ViewGroup$LayoutParams;)V",
+            vec![params],
+        )
+        .unwrap();
+        vm.invoke_virtual_args(text, "setTag", "(Ljava/lang/Object;)V", vec![tag])
+            .unwrap();
         let listener = alloc(&mut vm, "Ljava/lang/Object;", Native::Opaque).unwrap();
-        vm.invoke_virtual_args(text, "setOnTouchListener", "(Landroid/view/View$OnTouchListener;)V", vec![listener]).unwrap();
+        vm.invoke_virtual_args(
+            text,
+            "setOnTouchListener",
+            "(Landroid/view/View$OnTouchListener;)V",
+            vec![listener],
+        )
+        .unwrap();
         vm.gc(&[text.as_obj()]);
         assert!(matches!(payload(&vm, listener), Some(Native::Opaque)));
         assert_eq!(text_get(&mut vm, &[text]).unwrap(), value);
-        let saved = vm.invoke_virtual_args(text, "getTag", "()Ljava/lang/Object;", vec![]).unwrap();
+        let saved = vm
+            .invoke_virtual_args(text, "getTag", "()Ljava/lang/Object;", vec![])
+            .unwrap();
         assert_eq!(jstr(&mut vm, saved).unwrap(), "key");
-        assert_eq!(vm.invoke_virtual_args(text, "getLayoutParams", "()Landroid/view/ViewGroup$LayoutParams;", vec![]).unwrap(), params);
+        assert_eq!(
+            vm.invoke_virtual_args(
+                text,
+                "getLayoutParams",
+                "()Landroid/view/ViewGroup$LayoutParams;",
+                vec![]
+            )
+            .unwrap(),
+            params
+        );
     }
 
     #[test]
@@ -1153,91 +1368,205 @@ mod tests {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         let intent = alloc(&mut vm, "Landroid/content/Intent;", Native::Opaque).unwrap();
         let action = new_str(&mut vm, "android.intent.action.VIEW");
-        let uri = alloc(&mut vm, "Landroid/net/Uri;", Native::URI("content://fixture/item".into())).unwrap();
+        let uri = alloc(
+            &mut vm,
+            "Landroid/net/Uri;",
+            Native::URI("content://fixture/item".into()),
+        )
+        .unwrap();
         intent_init(&mut vm, &[intent, action, uri]).unwrap();
         let signature = "(I)Landroid/content/Intent;";
         for (method, mask) in [("addFlags", 1), ("setFlags", 4), ("addFlags", 2)] {
-            assert_eq!(vm.invoke_virtual_args(intent, method, signature, vec![JValue::Int(mask)]).unwrap(), intent);
+            assert_eq!(
+                vm.invoke_virtual_args(intent, method, signature, vec![JValue::Int(mask)])
+                    .unwrap(),
+                intent
+            );
         }
-        assert_eq!(vm.invoke_virtual_args(intent, "getFlags", "()I", vec![]).unwrap(), JValue::Int(6));
-        let action = vm.invoke_virtual_args(intent, "getAction", "()Ljava/lang/String;", vec![]).unwrap();
+        assert_eq!(
+            vm.invoke_virtual_args(intent, "getFlags", "()I", vec![])
+                .unwrap(),
+            JValue::Int(6)
+        );
+        let action = vm
+            .invoke_virtual_args(intent, "getAction", "()Ljava/lang/String;", vec![])
+            .unwrap();
         assert_eq!(jstr(&mut vm, action).unwrap(), "android.intent.action.VIEW");
         let data = intent_get_data(&mut vm, &[intent]).unwrap();
-        assert_eq!(uri_string_of(&mut vm, data).unwrap(), "content://fixture/item");
-        vm.invoke_virtual_args(intent, "setData", "(Landroid/net/Uri;)Landroid/content/Intent;", vec![JValue::Null]).unwrap();
+        assert_eq!(
+            uri_string_of(&mut vm, data).unwrap(),
+            "content://fixture/item"
+        );
+        vm.invoke_virtual_args(
+            intent,
+            "setData",
+            "(Landroid/net/Uri;)Landroid/content/Intent;",
+            vec![JValue::Null],
+        )
+        .unwrap();
         assert!(intent_get_data(&mut vm, &[intent]).unwrap().is_null_ref());
     }
 
     #[test]
     fn display_uses_host_dimensions() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        vm.environment = Some(std::sync::Arc::new(|_| Ok(json!({"widthPixels": 780,"heightPixels": 1688}))));
-        let display = alloc(&mut vm,"Landroid/view/Display;",Native::Opaque).unwrap();
-        let point = alloc(&mut vm,"Landroid/graphics/Point;",Native::Opaque).unwrap();
-        vm.invoke_virtual_args(display,"getSize","(Landroid/graphics/Point;)V",vec![point]).unwrap();
-        assert_eq!(vm.instance_field(point.as_obj(),"x"),Some(JValue::Int(780)));
-        assert_eq!(vm.instance_field(point.as_obj(),"y"),Some(JValue::Int(1688)));
+        vm.environment = Some(std::sync::Arc::new(|_| {
+            Ok(json!({"widthPixels": 780,"heightPixels": 1688}))
+        }));
+        let display = alloc(&mut vm, "Landroid/view/Display;", Native::Opaque).unwrap();
+        let point = alloc(&mut vm, "Landroid/graphics/Point;", Native::Opaque).unwrap();
+        vm.invoke_virtual_args(
+            display,
+            "getSize",
+            "(Landroid/graphics/Point;)V",
+            vec![point],
+        )
+        .unwrap();
+        assert_eq!(
+            vm.instance_field(point.as_obj(), "x"),
+            Some(JValue::Int(780))
+        );
+        assert_eq!(
+            vm.instance_field(point.as_obj(), "y"),
+            Some(JValue::Int(1688))
+        );
     }
 
     #[test]
     fn activity_window_preserves_content_tree_across_gc() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        vm.browser = Some(Rc::new(|_| Ok(json!({"available":true,"session":"fixture"}))));
+        vm.browser = Some(Rc::new(|_| {
+            Ok(json!({"available":true,"session":"fixture"}))
+        }));
         let activity = crate::vm::browser::activity(&mut vm).unwrap();
-        let window = vm.invoke_virtual_args(activity, "getWindow", "()Landroid/view/Window;", vec![]).unwrap();
-        vm.invoke_virtual_args(window, "setLayout", "(II)V", vec![JValue::Int(-1), JValue::Int(280)]).unwrap();
-        vm.invoke_virtual_args(window, "addFlags", "(I)V", vec![JValue::Int(7)]).unwrap();
-        vm.invoke_virtual_args(window, "setFlags", "(II)V", vec![JValue::Int(8), JValue::Int(10)]).unwrap();
-        vm.invoke_virtual_args(window, "clearFlags", "(I)V", vec![JValue::Int(1)]).unwrap();
-        vm.invoke_virtual_args(window, "setDimAmount", "(F)V", vec![JValue::Float(0.5)]).unwrap();
+        let window = vm
+            .invoke_virtual_args(activity, "getWindow", "()Landroid/view/Window;", vec![])
+            .unwrap();
+        vm.invoke_virtual_args(
+            window,
+            "setLayout",
+            "(II)V",
+            vec![JValue::Int(-1), JValue::Int(280)],
+        )
+        .unwrap();
+        vm.invoke_virtual_args(window, "addFlags", "(I)V", vec![JValue::Int(7)])
+            .unwrap();
+        vm.invoke_virtual_args(
+            window,
+            "setFlags",
+            "(II)V",
+            vec![JValue::Int(8), JValue::Int(10)],
+        )
+        .unwrap();
+        vm.invoke_virtual_args(window, "clearFlags", "(I)V", vec![JValue::Int(1)])
+            .unwrap();
+        vm.invoke_virtual_args(window, "setDimAmount", "(F)V", vec![JValue::Float(0.5)])
+            .unwrap();
         vm.gc(&[activity.as_obj()]);
-        let controller = insets_controller(&mut vm,&[window]).unwrap();
-        vm.invoke_virtual_args(controller,"hide","(I)V",vec![JValue::Int(3)]).unwrap();
-        vm.invoke_virtual_args(controller,"show","(I)V",vec![JValue::Int(1)]).unwrap();
+        let controller = insets_controller(&mut vm, &[window]).unwrap();
+        vm.invoke_virtual_args(controller, "hide", "(I)V", vec![JValue::Int(3)])
+            .unwrap();
+        vm.invoke_virtual_args(controller, "show", "(I)V", vec![JValue::Int(1)])
+            .unwrap();
         vm.gc(&[activity.as_obj()]);
-        assert_eq!(insets_controller(&mut vm,&[window]).unwrap(),controller);
-        assert_eq!(vm.instance_field(controller.as_obj(),"hiddenTypes"),Some(JValue::Int(2)));
+        assert_eq!(insets_controller(&mut vm, &[window]).unwrap(), controller);
+        assert_eq!(
+            vm.instance_field(controller.as_obj(), "hiddenTypes"),
+            Some(JValue::Int(2))
+        );
         let attrs = window_attributes(&mut vm, &[window]).unwrap().as_obj();
         assert_eq!(vm.instance_field(attrs, "flags"), Some(JValue::Int(12)));
         assert_eq!(vm.instance_field(attrs, "width"), Some(JValue::Int(-1)));
         assert_eq!(vm.instance_field(attrs, "height"), Some(JValue::Int(280)));
-        assert_eq!(vm.instance_field(attrs, "dimAmount"), Some(JValue::Float(0.5)));
+        assert_eq!(
+            vm.instance_field(attrs, "dimAmount"),
+            Some(JValue::Float(0.5))
+        );
         assert_eq!(activity_window(&mut vm, &[activity]).unwrap(), window);
-        let decor = vm.invoke_virtual_args(window, "getDecorView", "()Landroid/view/View;", vec![]).unwrap();
-        let content = activity_find_view(&mut vm, &[activity, JValue::Int(ANDROID_CONTENT_ID)]).unwrap();
+        let decor = vm
+            .invoke_virtual_args(window, "getDecorView", "()Landroid/view/View;", vec![])
+            .unwrap();
+        let content =
+            activity_find_view(&mut vm, &[activity, JValue::Int(ANDROID_CONTENT_ID)]).unwrap();
         assert_eq!(parent_of(&vm, content), decor);
         assert_eq!(child_count(&mut vm, &[decor]).unwrap(), JValue::Int(1));
-        assert_eq!(child_at(&mut vm, &[decor, JValue::Int(0)]).unwrap(), content);
-        assert_eq!(child_at(&mut vm, &[decor, JValue::Int(-1)]).unwrap(), JValue::Null);
+        assert_eq!(
+            child_at(&mut vm, &[decor, JValue::Int(0)]).unwrap(),
+            content
+        );
+        assert_eq!(
+            child_at(&mut vm, &[decor, JValue::Int(-1)]).unwrap(),
+            JValue::Null
+        );
     }
 
     #[test]
     fn appcompat_prompt_keeps_a_browser_and_handler_across_gc() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        vm.browser = Some(Rc::new(|_| Ok(json!({"available":true,"session":"fixture"}))));
+        vm.browser = Some(Rc::new(|_| {
+            Ok(json!({"available":true,"session":"fixture"}))
+        }));
         let activity = crate::vm::browser::activity(&mut vm).unwrap();
-        assert_eq!(vm.invoke_virtual_args(activity, "getRequestedOrientation", "()I", vec![]).unwrap(), JValue::Int(-1));
-        vm.invoke_virtual_args(activity, "setRequestedOrientation", "(I)V", vec![JValue::Int(6)]).unwrap();
-        assert_eq!(vm.invoke_virtual_args(activity, "getRequestedOrientation", "()I", vec![]).unwrap(), JValue::Int(6));
+        assert_eq!(
+            vm.invoke_virtual_args(activity, "getRequestedOrientation", "()I", vec![])
+                .unwrap(),
+            JValue::Int(-1)
+        );
+        vm.invoke_virtual_args(
+            activity,
+            "setRequestedOrientation",
+            "(I)V",
+            vec![JValue::Int(6)],
+        )
+        .unwrap();
+        assert_eq!(
+            vm.invoke_virtual_args(activity, "getRequestedOrientation", "()I", vec![])
+                .unwrap(),
+            JValue::Int(6)
+        );
         let frame = alloc(&mut vm, "Landroid/widget/FrameLayout;", Native::Opaque).unwrap();
         view_init(&mut vm, &[frame, activity]).unwrap();
         let progress = alloc(&mut vm, "Landroid/widget/ProgressBar;", Native::Opaque).unwrap();
         view_init(&mut vm, &[progress, activity]).unwrap();
-        vm.invoke_virtual_args(progress, "setIndeterminate", "(Z)V", vec![JValue::Int(1)]).unwrap();
+        vm.invoke_virtual_args(progress, "setIndeterminate", "(Z)V", vec![JValue::Int(1)])
+            .unwrap();
         add(&mut vm, &[frame, progress]).unwrap();
         let view = alloc(&mut vm, "Landroid/webkit/WebView;", Native::Opaque).unwrap();
         super::super::browser::webview_init(&mut vm, &[view, activity]).unwrap();
         add(&mut vm, &[frame, view]).unwrap();
-        let handler = vm.invoke_virtual_args(view, "getHandler", "()Landroid/os/Handler;", vec![]).unwrap();
-        let builder = alloc(&mut vm, "Landroidx/appcompat/app/AlertDialog$Builder;", Native::Opaque).unwrap();
+        let handler = vm
+            .invoke_virtual_args(view, "getHandler", "()Landroid/os/Handler;", vec![])
+            .unwrap();
+        let builder = alloc(
+            &mut vm,
+            "Landroidx/appcompat/app/AlertDialog$Builder;",
+            Native::Opaque,
+        )
+        .unwrap();
         dialog_init(&mut vm, &[builder, activity]).unwrap();
         content(&mut vm, &[builder, frame]).unwrap();
-        let dialog = vm.invoke_virtual_args(builder, "create", "()Landroidx/appcompat/app/AlertDialog;", vec![]).unwrap();
-        vm.invoke_virtual_args(dialog, "show", "()V", vec![]).unwrap();
+        let dialog = vm
+            .invoke_virtual_args(
+                builder,
+                "create",
+                "()Landroidx/appcompat/app/AlertDialog;",
+                vec![],
+            )
+            .unwrap();
+        vm.invoke_virtual_args(dialog, "show", "()V", vec![])
+            .unwrap();
         vm.gc(&[dialog.as_obj()]);
         assert!(vm.arena.is_allocated(handler.as_obj()));
-        assert_eq!(vm.invoke_virtual_args(view, "getHandler", "()Landroid/os/Handler;", vec![]).unwrap(), handler);
-        assert_eq!(vm.invoke_virtual_args(progress, "isIndeterminate", "()Z", vec![]).unwrap(), JValue::Int(1));
+        assert_eq!(
+            vm.invoke_virtual_args(view, "getHandler", "()Landroid/os/Handler;", vec![])
+                .unwrap(),
+            handler
+        );
+        assert_eq!(
+            vm.invoke_virtual_args(progress, "isIndeterminate", "()Z", vec![])
+                .unwrap(),
+            JValue::Int(1)
+        );
         assert_eq!(browser_attached(&mut vm, &[view]).unwrap(), JValue::Int(1));
         dismiss(&mut vm, &[dialog]).unwrap();
         assert_eq!(browser_attached(&mut vm, &[view]).unwrap(), JValue::Int(0));
@@ -1253,12 +1582,27 @@ mod tests {
             Ok(json!({"available":true,"session":"fixture"}))
         }));
         let activity = crate::vm::browser::activity(&mut vm).unwrap();
-        let resources = vm.invoke_virtual_args(
-            activity, "getResources", "()Landroid/content/res/Resources;", vec![],
-        ).unwrap();
+        let resources = vm
+            .invoke_virtual_args(
+                activity,
+                "getResources",
+                "()Landroid/content/res/Resources;",
+                vec![],
+            )
+            .unwrap();
         assert!(!resources.is_null_ref());
-        let root = vm.invoke_virtual_args(activity, "findViewById", "(I)Landroid/view/View;", vec![JValue::Int(ANDROID_CONTENT_ID)]).unwrap();
-        assert_eq!(activity_find_view(&mut vm, &[activity, JValue::Int(ANDROID_CONTENT_ID)]).unwrap(), root);
+        let root = vm
+            .invoke_virtual_args(
+                activity,
+                "findViewById",
+                "(I)Landroid/view/View;",
+                vec![JValue::Int(ANDROID_CONTENT_ID)],
+            )
+            .unwrap();
+        assert_eq!(
+            activity_find_view(&mut vm, &[activity, JValue::Int(ANDROID_CONTENT_ID)]).unwrap(),
+            root
+        );
         let view = alloc(&mut vm, "Landroid/webkit/WebView;", Native::Opaque).unwrap();
         super::super::browser::webview_init(&mut vm, &[view, activity]).unwrap();
         let frame = alloc(&mut vm, "Landroid/widget/FrameLayout;", Native::Opaque).unwrap();
@@ -1269,21 +1613,31 @@ mod tests {
             "addView",
             "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V",
             vec![frame, JValue::Int(0), JValue::Null],
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(parent_of(&vm, frame), root);
         assert_eq!(parent_of(&vm, view), frame);
         let other = alloc(&mut vm, "Landroid/widget/FrameLayout;", Native::Opaque).unwrap();
         view_init(&mut vm, &[other, activity]).unwrap();
         assert!(add_indexed(&mut vm, &[frame, other, JValue::Int(2)]).is_err());
         assert!(parent_of(&vm, other).is_null_ref());
-        vm.invoke_virtual_args(frame, "addView", "(Landroid/view/View;I)V", vec![other, JValue::Int(0)]).unwrap();
+        vm.invoke_virtual_args(
+            frame,
+            "addView",
+            "(Landroid/view/View;I)V",
+            vec![other, JValue::Int(0)],
+        )
+        .unwrap();
         assert_eq!(child_at(&mut vm, &[frame, JValue::Int(0)]).unwrap(), other);
-        vm.invoke_virtual_args(other, "bringToFront", "()V", vec![]).unwrap();
+        vm.invoke_virtual_args(other, "bringToFront", "()V", vec![])
+            .unwrap();
         assert_eq!(child_at(&mut vm, &[frame, JValue::Int(0)]).unwrap(), view);
-        vm.invoke_virtual_args(view, "bringToFront", "()V", vec![]).unwrap();
+        vm.invoke_virtual_args(view, "bringToFront", "()V", vec![])
+            .unwrap();
         assert_eq!(child_at(&mut vm, &[frame, JValue::Int(1)]).unwrap(), view);
         remove(&mut vm, &[frame, other]).unwrap();
-        vm.invoke_virtual_args(frame, "setLayoutDirection", "(I)V", vec![JValue::Int(1)]).unwrap();
+        vm.invoke_virtual_args(frame, "setLayoutDirection", "(I)V", vec![JValue::Int(1)])
+            .unwrap();
         assert_eq!(direction(&mut vm, &[view]).unwrap(), JValue::Int(1));
         set_direction(&mut vm, &[view, JValue::Int(0)]).unwrap();
         assert_eq!(direction(&mut vm, &[view]).unwrap(), JValue::Int(0));
@@ -1295,16 +1649,26 @@ mod tests {
         dialog_init(&mut vm, &[builder, activity]).unwrap();
         content(&mut vm, &[builder, frame]).unwrap();
         builder_negative_button(&mut vm, &[builder, JValue::Int(0), JValue::Null]).unwrap();
-        let dialog = vm.invoke_virtual_args(builder, "create", "()Landroid/app/AlertDialog;", vec![]).unwrap();
-        vm.invoke_virtual_args(dialog, "show", "()V", vec![]).unwrap();
+        let dialog = vm
+            .invoke_virtual_args(builder, "create", "()Landroid/app/AlertDialog;", vec![])
+            .unwrap();
+        vm.invoke_virtual_args(dialog, "show", "()V", vec![])
+            .unwrap();
         assert_eq!(is_showing(&mut vm, &[dialog]).unwrap(), JValue::Int(1));
         assert_eq!(browser_attached(&mut vm, &[view]).unwrap(), JValue::Int(1));
-        assert!(!dialog_button(&mut vm, &[dialog, JValue::Int(BUTTON_NEGATIVE)]).unwrap().is_null_ref());
+        assert!(
+            !dialog_button(&mut vm, &[dialog, JValue::Int(BUTTON_NEGATIVE)])
+                .unwrap()
+                .is_null_ref()
+        );
         dismiss(&mut vm, &[dialog]).unwrap();
         assert_eq!(browser_attached(&mut vm, &[view]).unwrap(), JValue::Int(0));
-        let visibility: Vec<_> = commands.borrow().iter()
+        let visibility: Vec<_> = commands
+            .borrow()
+            .iter()
             .filter(|command| command["op"] == "dialog")
-            .map(|command| command["visible"].clone()).collect();
+            .map(|command| command["visible"].clone())
+            .collect();
         assert_eq!(visibility, vec![json!(true), json!(false)]);
     }
 
@@ -1332,7 +1696,13 @@ mod tests {
         super::super::browser::webview_init(&mut vm, &[page, JValue::Null]).unwrap();
         let ty = vm.intern("Landroid/graphics/Typeface;");
         let name = vm.intern("DEFAULT_BOLD");
-        let face = vm.static_field_get(crate::vm::FieldRef { class_desc: ty, name, ty }).unwrap();
+        let face = vm
+            .static_field_get(crate::vm::FieldRef {
+                class_desc: ty,
+                name,
+                ty,
+            })
+            .unwrap();
         properties(&mut vm, heading).unwrap().typeface = face;
         properties(&mut vm, field).unwrap().typeface = face;
         let input = new_str(&mut vm, "private input");
@@ -1343,27 +1713,45 @@ mod tests {
         text_set(&mut vm, &[button, label]).unwrap();
         let class = "Lfixture/DialogAction;";
         vm.register_native(NativeEntry {
-            class, name: "onClick", sig: "(Landroid/view/View;)V", instance: true,
-            f: |vm,a| {
-                let Some(Native::List(values)) = payload_mut(vm,a[0]) else {return Err(npe(vm))};
+            class,
+            name: "onClick",
+            sig: "(Landroid/view/View;)V",
+            instance: true,
+            f: |vm, a| {
+                let Some(Native::List(values)) = payload_mut(vm, a[0]) else {
+                    return Err(npe(vm));
+                };
                 values.push(a[1]);
                 Ok(JValue::Null)
             },
-        }).unwrap();
+        })
+        .unwrap();
         let callback = alloc(&mut vm, class, Native::List(Vec::new())).unwrap();
         click_set(&mut vm, &[button, callback]).unwrap();
-        for child in [field, heading, page, button] { add(&mut vm, &[root, child]).unwrap(); }
+        for child in [field, heading, page, button] {
+            add(&mut vm, &[root, child]).unwrap();
+        }
         content(&mut vm, &[dialog, root]).unwrap();
         show(&mut vm, &[dialog]).unwrap();
-        let message = commands.borrow().iter().find(|c| c["op"]=="dialog").unwrap().clone();
+        let message = commands
+            .borrow()
+            .iter()
+            .find(|c| c["op"] == "dialog")
+            .unwrap()
+            .clone();
         assert_eq!(message["title"], "Open media");
         assert!(!message.to_string().contains("private input"));
         let event = &message["actions"][0];
         assert_eq!(event["label"], "Select");
-        dialog_action(&mut vm, page, &json!({"id":button.as_obj(),"label":"Other"})).unwrap();
-        properties(&mut vm,button).unwrap().enabled = false;
+        dialog_action(
+            &mut vm,
+            page,
+            &json!({"id":button.as_obj(),"label":"Other"}),
+        )
+        .unwrap();
+        properties(&mut vm, button).unwrap().enabled = false;
         dialog_action(&mut vm, page, event).unwrap();
-        properties(&mut vm,button).unwrap().enabled = true;
+        properties(&mut vm, button).unwrap().enabled = true;
         dialog_action(&mut vm, page, event).unwrap();
         dismiss(&mut vm, &[dialog]).unwrap();
         dialog_action(&mut vm, page, event).unwrap();

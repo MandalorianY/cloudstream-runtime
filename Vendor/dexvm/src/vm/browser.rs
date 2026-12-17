@@ -1,8 +1,8 @@
 //! Optional, host-owned browser capability. No renderer, ecosystem or networking implementation.
-use super::{error::JvmError, value::JValue, NatErr, Vm};
-use serde_json::json;
 #[cfg(feature = "android")]
 pub use super::native::android::browser::application_context;
+use super::{error::JvmError, value::JValue, NatErr, Vm};
+use serde_json::json;
 pub use serde_json::Value;
 use std::{
     io::{self, Write},
@@ -22,7 +22,9 @@ struct JsonBudget(usize);
 
 impl Write for JsonBudget {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self.0.checked_sub(bytes.len())
+        self.0 = self
+            .0
+            .checked_sub(bytes.len())
             .ok_or(io::ErrorKind::WriteZero)?;
         Ok(bytes.len())
     }
@@ -37,7 +39,11 @@ pub fn request(vm: &mut Vm, command: Value) -> Result<Value, NatErr> {
 }
 
 /// The broker transports versioned envelopes, not arbitrary synthetic HTTP requests.
-pub(crate) fn capability(vm: &mut Vm, capability: &'static str, command: Value) -> Result<Value, NatErr> {
+pub(crate) fn capability(
+    vm: &mut Vm,
+    capability: &'static str,
+    command: Value,
+) -> Result<Value, NatErr> {
     vm.check_coroutine_deadlines()?;
     let (shared, local) = match (capability, command["op"].as_str()) {
         ("websocket", _) => (vm.websocket.clone(), None),
@@ -47,12 +53,18 @@ pub(crate) fn capability(vm: &mut Vm, capability: &'static str, command: Value) 
     };
     use super::execution::Fault;
     if shared.is_none() && local.is_none() {
-        vm.execution.failure.set(Some(match (capability,command["op"].as_str()){
-            ("websocket",_)=>Fault::SocketUnavailable,
-            ("browser",Some("displayMetrics"|"networkPaths"))=>Fault::EnvironmentUnavailable,
-            _=>Fault::BrowserUnavailable
-        }));
-        return Err(NatErr::Fatal(JvmError::Resolution("host capability unavailable".into())));
+        vm.execution
+            .failure
+            .set(Some(match (capability, command["op"].as_str()) {
+                ("websocket", _) => Fault::SocketUnavailable,
+                ("browser", Some("displayMetrics" | "networkPaths")) => {
+                    Fault::EnvironmentUnavailable
+                }
+                _ => Fault::BrowserUnavailable,
+            }));
+        return Err(NatErr::Fatal(JvmError::Resolution(
+            "host capability unavailable".into(),
+        )));
     }
     // Measure escaped JSON without allocating a second copy of browser content.
     if serde_json::to_writer(JsonBudget(512 * 1024), &command).is_err() {
@@ -78,33 +90,61 @@ pub(crate) fn capability(vm: &mut Vm, capability: &'static str, command: Value) 
     // Keep long waits within both the guest deadline and renderer limits.
     if command["op"] == "poll" {
         if let Some(wait) = command["waitMillis"].as_u64() {
-            let maximum = if capability == "websocket" { 10000 } else { 5000 };
+            let maximum = if capability == "websocket" {
+                10000
+            } else {
+                5000
+            };
             command["waitMillis"] = json!(wait.min(maximum).min(budget.saturating_sub(1)));
         }
     }
     if capability == "browser" {
         let valid = match command["op"].as_str() {
-            Some("evaluate") => command["script"].as_str().is_some_and(|s| s.len() <= 256 * 1024),
-            Some("load") => matches!(command["method"].as_str(), Some("GET" | "POST"))
-                && command["headers"].as_array().is_some_and(|pairs| pairs.len() <= 128 &&
-                    pairs.iter().all(|p| p.as_array().is_some_and(|pair|pair.len()==2 && pair.iter().all(Value::is_string)))),
+            Some("evaluate") => command["script"]
+                .as_str()
+                .is_some_and(|s| s.len() <= 256 * 1024),
+            Some("load") => {
+                matches!(command["method"].as_str(), Some("GET" | "POST"))
+                    && command["headers"].as_array().is_some_and(|pairs| {
+                        pairs.len() <= 128
+                            && pairs.iter().all(|p| {
+                                p.as_array().is_some_and(|pair| {
+                                    pair.len() == 2 && pair.iter().all(Value::is_string)
+                                })
+                            })
+                    })
+            }
             _ => true,
         };
         if !valid {
-            return Err(NatErr::Throw(vm.throwable_of("Ljava/lang/IllegalArgumentException;", "invalid browser command")));
+            return Err(NatErr::Throw(vm.throwable_of(
+                "Ljava/lang/IllegalArgumentException;",
+                "invalid browser command",
+            )));
         }
     }
     let mut envelope = json!({"capability":capability, "version":1, "timeoutMillis":budget});
     envelope["command"] = command;
     let result = match shared {
-        Some(broker) if super::scheduler::active(vm) => super::scheduler::command(vm, broker, envelope)?,
+        Some(broker) if super::scheduler::active(vm) => {
+            super::scheduler::command(vm, broker, envelope)?
+        }
         Some(broker) => broker(&envelope),
         None => local.expect("checked capability")(&envelope),
     };
     vm.check_coroutine_deadlines()?;
     let result = result.map_err(|_| {
-        let err=NatErr::Throw(vm.throwable_of("Ljava/io/IOException;", "browser host operation failed"));
-        vm.host_exception(err,if capability=="websocket"{Fault::Network}else{Fault::Browser})
+        let err = NatErr::Throw(
+            vm.throwable_of("Ljava/io/IOException;", "browser host operation failed"),
+        );
+        vm.host_exception(
+            err,
+            if capability == "websocket" {
+                Fault::Network
+            } else {
+                Fault::Browser
+            },
+        )
     })?;
     if serde_json::to_writer(JsonBudget(1024 * 1024), &result).is_err() {
         return Err(NatErr::Fatal(JvmError::Fatal(
@@ -119,8 +159,20 @@ pub(crate) fn capability(vm: &mut Vm, capability: &'static str, command: Value) 
     }
     Ok(result)
 }
+#[cfg(feature = "android")]
+pub fn present_settings_page(
+    vm: &mut Vm,
+    view: JValue,
+    title: JValue,
+    keep_open: impl Fn(&mut Vm) -> bool,
+) -> Result<JValue, NatErr> {
+    super::native::android::ui::present_settings_page(vm, view, title, keep_open)
+}
+
 pub fn locale_rtl(vm: &mut Vm) -> Result<bool, NatErr> {
-    if vm.environment.is_none() { return Ok(false); }
+    if vm.environment.is_none() {
+        return Ok(false);
+    }
     let metrics = request(vm, serde_json::json!({"op":"displayMetrics"}))?;
     Ok(metrics["rtl"].as_bool().unwrap_or(false))
 }
@@ -207,7 +259,10 @@ mod deadline_tests {
             Ok(json!({"kind": "open"}))
         }));
         assert!(locale_rtl(&mut vm).unwrap());
-        assert_eq!(capability(&mut vm, "websocket", json!({"op":"connect"})).unwrap()["kind"], "open");
+        assert_eq!(
+            capability(&mut vm, "websocket", json!({"op":"connect"})).unwrap()["kind"],
+            "open"
+        );
         assert!(!available(&mut vm).unwrap());
         assert!(request(&mut vm, json!({"op":"create"})).is_err());
     }

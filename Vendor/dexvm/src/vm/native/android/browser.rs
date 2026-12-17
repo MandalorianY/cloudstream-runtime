@@ -66,19 +66,21 @@ pub(super) fn webview_init(vm: &mut Vm, args: &[JValue]) -> R {
     let JValue::Obj(view) = args[0] else {
         return Err(npe(vm));
     };
-    vm.arena.objects[view as usize].native = Some(Native::BrowserView(Box::new(BrowserViewState {
-        properties: Default::default(),
-        session: id,
-        translation: [0.0; 2],
-        interaction: [true; 5],
-        dialog: JValue::Null,
-        context: args[1],
-        parent: JValue::Null,
-        settings,
-        client: JValue::Null,
-        intercepts_requests: false,
-        interfaces: vec![],
-    })));
+    vm.arena.objects[view as usize].native =
+        Some(Native::BrowserView(Box::new(BrowserViewState {
+            settings_metadata: JValue::Null,
+            properties: Default::default(),
+            session: id,
+            translation: [0.0; 2],
+            interaction: [true; 5],
+            dialog: JValue::Null,
+            context: args[1],
+            parent: JValue::Null,
+            settings,
+            client: JValue::Null,
+            intercepts_requests: false,
+            interfaces: vec![],
+        })));
     vm.browser_views.push(view);
     Ok(JValue::Null)
 }
@@ -156,15 +158,21 @@ pub(super) fn default_user_agent(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(new_str(vm, reply["value"].as_str().unwrap_or("")))
 }
 const INTERCEPT_REQUEST: &str = "(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Landroid/webkit/WebResourceResponse;";
-const INTERCEPT_URL: &str = "(Landroid/webkit/WebView;Ljava/lang/String;)Landroid/webkit/WebResourceResponse;";
+const INTERCEPT_URL: &str =
+    "(Landroid/webkit/WebView;Ljava/lang/String;)Landroid/webkit/WebResourceResponse;";
 
 // A navigation-only WebViewClient never needs a round trip through the VM for
 // fetch(). In particular, waiting for that round trip can stall a page whose
 // guest is waiting for onPageFinished. Inherited overrides still count.
 fn intercepts_requests(vm: &mut Vm, client: JValue) -> bool {
-    let JValue::Obj(id) = client else { return false };
+    let JValue::Obj(id) = client else {
+        return false;
+    };
     let name = vm.intern("shouldInterceptRequest");
-    let keys = [(name, vm.intern(INTERCEPT_REQUEST)), (name, vm.intern(INTERCEPT_URL))];
+    let keys = [
+        (name, vm.intern(INTERCEPT_REQUEST)),
+        (name, vm.intern(INTERCEPT_URL)),
+    ];
     let mut class = Some(vm.arena.objects[id as usize].class);
     for _ in 0..vm.classes.len() {
         let Some(index) = class else { break };
@@ -185,7 +193,13 @@ pub(super) fn intercept_request(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[2] => Native::BrowserRequest { url, .. });
     let url = url.clone();
     let text = new_str(vm, &url);
-    inv_virt(vm, args[0], "shouldInterceptRequest", INTERCEPT_URL, &[args[1], text])
+    inv_virt(
+        vm,
+        args[0],
+        "shouldInterceptRequest",
+        INTERCEPT_URL,
+        &[args[1], text],
+    )
 }
 
 pub(super) fn webview_set_client(vm: &mut Vm, args: &[JValue]) -> R {
@@ -228,7 +242,15 @@ pub(super) fn web_settings_local_access(vm: &mut Vm, args: &[JValue]) -> R {
     session(vm, args[0])?;
     // A network-only host enforces its own scheme restrictions. Android
     // preferences cannot enable file/content URLs or change that policy.
-    if args[1].as_int() != 0 && !matches!(payload(vm, args[0]), Some(Native::BrowserSettings { network_only: true, .. })) {
+    if args[1].as_int() != 0
+        && !matches!(
+            payload(vm, args[0]),
+            Some(Native::BrowserSettings {
+                network_only: true,
+                ..
+            })
+        )
+    {
         return Err(iae(vm, "local browser access is unavailable"));
     }
     Ok(JValue::Null)
@@ -427,7 +449,10 @@ pub(crate) fn poll(vm: &mut Vm) -> Result<(), NatErr> {
     for view in vm.browser_views.clone() {
         let receiver = JValue::Obj(view);
         let browser_id = session(vm, receiver)?;
-        let response = request(vm, json!({"op":"poll","session":browser_id,"waitMillis":wait}))?;
+        let response = request(
+            vm,
+            json!({"op":"poll","session":browser_id,"waitMillis":wait}),
+        )?;
         let Some(events) = response["events"].as_array() else {
             continue;
         };
@@ -436,7 +461,11 @@ pub(crate) fn poll(vm: &mut Vm) -> Result<(), NatErr> {
         }
         for event in events {
             let (client, intercepts, interfaces) = match payload(vm, receiver) {
-                Some(Native::BrowserView(view)) => (view.client, view.intercepts_requests, view.interfaces.clone()),
+                Some(Native::BrowserView(view)) => (
+                    view.client,
+                    view.intercepts_requests,
+                    view.interfaces.clone(),
+                ),
                 _ => break,
             };
             let url = event["url"].as_str().unwrap_or("");
@@ -571,7 +600,13 @@ pub(crate) fn poll(vm: &mut Vm) -> Result<(), NatErr> {
                             main_frame: event["mainFrame"].as_bool().unwrap_or(false),
                         },
                     )?;
-                    let replacement = inv_virt(vm, client, "shouldInterceptRequest", INTERCEPT_REQUEST, &[receiver, resource])?;
+                    let replacement = inv_virt(
+                        vm,
+                        client,
+                        "shouldInterceptRequest",
+                        INTERCEPT_REQUEST,
+                        &[receiver, resource],
+                    )?;
                     if let Some(id) = event["requestID"].as_str() {
                         let response = super::resource::response_value(vm, replacement)?;
                         request(
@@ -600,11 +635,17 @@ pub(super) fn cookie_manager_get(vm: &mut Vm, args: &[JValue]) -> R {
 pub(super) fn cookie_manager_set(vm: &mut Vm, args: &[JValue]) -> R {
     let url = jstr(vm, args[1])?;
     let value = jstr(vm, args[2])?;
-    let response=request(vm, json!({"op":"setCookie","url":url,"value":value}))?;
-    if let Some(&callback)=args.get(3).filter(|v| !v.is_null_ref()) {
-        let accepted=response["accepted"].as_bool().unwrap_or(false);
-        let result=box_value::<bool>(vm, accepted)?;
-        inv_virt(vm,callback,"onReceiveValue","(Ljava/lang/Object;)V",&[result])?;
+    let response = request(vm, json!({"op":"setCookie","url":url,"value":value}))?;
+    if let Some(&callback) = args.get(3).filter(|v| !v.is_null_ref()) {
+        let accepted = response["accepted"].as_bool().unwrap_or(false);
+        let result = box_value::<bool>(vm, accepted)?;
+        inv_virt(
+            vm,
+            callback,
+            "onReceiveValue",
+            "(Ljava/lang/Object;)V",
+            &[result],
+        )?;
     }
     Ok(JValue::Null)
 }
@@ -628,7 +669,8 @@ pub(super) fn web_request_url(vm: &mut Vm, args: &[JValue]) -> R {
     super::uri_parse(vm, &[value])
 }
 pub(super) fn web_request_method(vm: &mut Vm, args: &[JValue]) -> R {
-    let method = require_payload!(vm, args[0] => Native::BrowserRequest { method, .. } => method.clone());
+    let method =
+        require_payload!(vm, args[0] => Native::BrowserRequest { method, .. } => method.clone());
     Ok(new_str(vm, &method))
 }
 pub(super) fn web_request_main(vm: &mut Vm, args: &[JValue]) -> R {
@@ -636,7 +678,8 @@ pub(super) fn web_request_main(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Int(i32::from(*main_frame)))
 }
 pub(super) fn web_request_headers(vm: &mut Vm, args: &[JValue]) -> R {
-    let pairs = require_payload!(vm, args[0] => Native::BrowserRequest { headers, .. } => headers.clone());
+    let pairs =
+        require_payload!(vm, args[0] => Native::BrowserRequest { headers, .. } => headers.clone());
     let entries = pairs
         .into_iter()
         .map(|(k, v)| (new_str(vm, &k), new_str(vm, &v)))
@@ -669,25 +712,58 @@ mod tests {
                 assert_eq!(jstr(vm, args[2])?, "https://example.org/media");
                 Ok(args[0])
             }
-        )).unwrap();
+        ))
+        .unwrap();
         let client = alloc(&mut vm, "Ltest/UrlClient;", Native::Opaque).unwrap();
-        vm.register_native(ne!("Ltest/InheritedClient;", "onPageFinished", "(Landroid/webkit/WebView;Ljava/lang/String;)V", true, return_void)).unwrap();
+        vm.register_native(ne!(
+            "Ltest/InheritedClient;",
+            "onPageFinished",
+            "(Landroid/webkit/WebView;Ljava/lang/String;)V",
+            true,
+            return_void
+        ))
+        .unwrap();
         let subclass = alloc(&mut vm, "Ltest/InheritedClient;", Native::Opaque).unwrap();
         let class = vm.object_class(client).unwrap();
         let sub = vm.object_class(subclass).unwrap();
         vm.classes[class as usize].superclass = vm.object_class(base);
         vm.classes[sub as usize].superclass = Some(class);
         assert!(intercepts_requests(&mut vm, subclass));
-        let resource = alloc(&mut vm, "Landroid/webkit/WebResourceRequest;", Native::BrowserRequest {
-            url: "https://example.org/media".into(),
-            method: "GET".into(),
-            headers: vec![],
-            main_frame: false,
-        }).unwrap();
+        let resource = alloc(
+            &mut vm,
+            "Landroid/webkit/WebResourceRequest;",
+            Native::BrowserRequest {
+                url: "https://example.org/media".into(),
+                method: "GET".into(),
+                headers: vec![],
+                main_frame: false,
+            },
+        )
+        .unwrap();
         let web = view(&mut vm);
         let args = [web, resource];
-        assert_eq!(inv_virt(&mut vm, subclass, "shouldInterceptRequest", INTERCEPT_REQUEST, &args).unwrap(), subclass);
-        assert_eq!(inv_virt(&mut vm, base, "shouldInterceptRequest", INTERCEPT_REQUEST, &args).unwrap(), JValue::Null);
+        assert_eq!(
+            inv_virt(
+                &mut vm,
+                subclass,
+                "shouldInterceptRequest",
+                INTERCEPT_REQUEST,
+                &args
+            )
+            .unwrap(),
+            subclass
+        );
+        assert_eq!(
+            inv_virt(
+                &mut vm,
+                base,
+                "shouldInterceptRequest",
+                INTERCEPT_REQUEST,
+                &args
+            )
+            .unwrap(),
+            JValue::Null
+        );
     }
 
     #[test]
@@ -713,16 +789,43 @@ mod tests {
         webview_init(&mut vm, &[view, JValue::Null]).unwrap();
         let settings = web_settings_instance(&mut vm, &[view]).unwrap();
         for suffix in ["AllowContentAccess", "AllowFileAccess"] {
-            vm.invoke_virtual_args(settings, &format!("set{suffix}"), "(Z)V", vec![JValue::Int(1)]).unwrap();
-            assert_eq!(vm.invoke_virtual_args(settings, &format!("get{suffix}"), "()Z", vec![]).unwrap(), JValue::Int(0));
+            vm.invoke_virtual_args(
+                settings,
+                &format!("set{suffix}"),
+                "(Z)V",
+                vec![JValue::Int(1)],
+            )
+            .unwrap();
+            assert_eq!(
+                vm.invoke_virtual_args(settings, &format!("get{suffix}"), "()Z", vec![])
+                    .unwrap(),
+                JValue::Int(0)
+            );
         }
-        vm.invoke_virtual_args(settings, "setMixedContentMode", "(I)V", vec![JValue::Int(0)]).unwrap();
-        assert_eq!(vm.invoke_virtual_args(settings, "getMixedContentMode", "()I", vec![]).unwrap(), JValue::Int(1));
-        assert_eq!(vm.invoke_virtual_args(view, "canGoBack", "()Z", vec![]).unwrap(), JValue::Int(1));
+        vm.invoke_virtual_args(
+            settings,
+            "setMixedContentMode",
+            "(I)V",
+            vec![JValue::Int(0)],
+        )
+        .unwrap();
+        assert_eq!(
+            vm.invoke_virtual_args(settings, "getMixedContentMode", "()I", vec![])
+                .unwrap(),
+            JValue::Int(1)
+        );
+        assert_eq!(
+            vm.invoke_virtual_args(view, "canGoBack", "()Z", vec![])
+                .unwrap(),
+            JValue::Int(1)
+        );
         for method in ["goBack", "reload", "clearHistory"] {
             vm.invoke_virtual_args(view, method, "()V", vec![]).unwrap();
         }
-        assert_eq!(*calls.borrow(), ["create", "canGoBack", "goBack", "reload", "clearHistory"]);
+        assert_eq!(
+            *calls.borrow(),
+            ["create", "canGoBack", "goBack", "reload", "clearHistory"]
+        );
     }
 
     #[test]
@@ -736,14 +839,37 @@ mod tests {
         }));
         let view = view(&mut vm);
         webview_init(&mut vm, &[view, JValue::Null]).unwrap();
-        assert_eq!(vm.invoke_virtual(view, "getAlpha", "()F").unwrap(), JValue::Float(1.0));
-        vm.invoke_virtual_args(view, "setAlpha", "(F)V", vec![JValue::Int(0.25f32.to_bits() as i32)]).unwrap();
-        assert_eq!(vm.invoke_virtual(view, "getAlpha", "()F").unwrap(), JValue::Float(0.25));
-        vm.invoke_virtual_args(view, "setTranslationX", "(F)V", vec![JValue::Float(5.0)]).unwrap();
-        assert_eq!(webview_get_translation::<0>(&mut vm, &[view]).unwrap(), JValue::Float(5.0));
-        assert_eq!(webview_get_translation::<1>(&mut vm, &[view]).unwrap(), JValue::Float(0.0));
-        vm.invoke_virtual_args(view, "setClickable", "(Z)V", vec![JValue::Int(0)]).unwrap();
-        assert_eq!(webview_get_flag::<0>(&mut vm, &[view]).unwrap(), JValue::Int(0));
+        assert_eq!(
+            vm.invoke_virtual(view, "getAlpha", "()F").unwrap(),
+            JValue::Float(1.0)
+        );
+        vm.invoke_virtual_args(
+            view,
+            "setAlpha",
+            "(F)V",
+            vec![JValue::Int(0.25f32.to_bits() as i32)],
+        )
+        .unwrap();
+        assert_eq!(
+            vm.invoke_virtual(view, "getAlpha", "()F").unwrap(),
+            JValue::Float(0.25)
+        );
+        vm.invoke_virtual_args(view, "setTranslationX", "(F)V", vec![JValue::Float(5.0)])
+            .unwrap();
+        assert_eq!(
+            webview_get_translation::<0>(&mut vm, &[view]).unwrap(),
+            JValue::Float(5.0)
+        );
+        assert_eq!(
+            webview_get_translation::<1>(&mut vm, &[view]).unwrap(),
+            JValue::Float(0.0)
+        );
+        vm.invoke_virtual_args(view, "setClickable", "(Z)V", vec![JValue::Int(0)])
+            .unwrap();
+        assert_eq!(
+            webview_get_flag::<0>(&mut vm, &[view]).unwrap(),
+            JValue::Int(0)
+        );
         let settings = web_settings_instance(&mut vm, &[view]).unwrap();
         for method in ["setAllowFileAccess", "setAllowContentAccess"] {
             vm.invoke_virtual_args(settings, method, "(Z)V", vec![JValue::Int(0)])
@@ -784,8 +910,13 @@ mod tests {
             runnable_post(&mut vm, &[receiver, other, JValue::Long(1000)]).unwrap();
         }
         let clear = |vm: &mut Vm, token| {
-            vm.invoke_virtual_args(handler, "removeCallbacksAndMessages",
-                "(Ljava/lang/Object;)V", vec![token]).unwrap();
+            vm.invoke_virtual_args(
+                handler,
+                "removeCallbacksAndMessages",
+                "(Ljava/lang/Object;)V",
+                vec![token],
+            )
+            .unwrap();
         };
         clear(&mut vm, other);
         assert_eq!(vm.deferred.len(), 3);
@@ -863,7 +994,10 @@ pub(super) fn web_settings_cache(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(super) fn webview_title(vm: &mut Vm, args: &[JValue]) -> R {
     let id = session(vm, args[0])?;
-    let reply = request(vm, json!({"op":"evaluate","session":id,"script":"document.title"}))?;
+    let reply = request(
+        vm,
+        json!({"op":"evaluate","session":id,"script":"document.title"}),
+    )?;
     let title = reply["value"]
         .as_str()
         .and_then(|v| serde_json::from_str::<String>(v).ok());
@@ -873,7 +1007,9 @@ pub(super) fn webview_title(vm: &mut Vm, args: &[JValue]) -> R {
 pub(super) fn webview_url(vm: &mut Vm, args: &[JValue]) -> R {
     let id = session(vm, args[0])?;
     let reply = request(vm, json!({"op":"currentURL", "session":id}))?;
-    Ok(reply["value"].as_str().map_or(JValue::Null, |url| new_str(vm, url)))
+    Ok(reply["value"]
+        .as_str()
+        .map_or(JValue::Null, |url| new_str(vm, url)))
 }
 
 pub(super) fn web_settings_zoom<const INDEX: usize>(vm: &mut Vm, args: &[JValue]) -> R {
@@ -886,7 +1022,10 @@ pub(super) fn web_settings_zoom<const INDEX: usize>(vm: &mut Vm, args: &[JValue]
     // The host provides pinch zoom, not Android's overlay buttons.
     if INDEX != 2 {
         let id = session(vm, args[0])?;
-        request(vm, json!({"op":"settings","session":id,"name":"pinchZoom","enabled":next[0] && next[1]}))?;
+        request(
+            vm,
+            json!({"op":"settings","session":id,"name":"pinchZoom","enabled":next[0] && next[1]}),
+        )?;
     }
     if let Some(Native::BrowserSettings { zoom, .. }) = payload_mut(vm, args[0]) {
         *zoom = next;
@@ -901,7 +1040,10 @@ pub(super) fn web_text_zoom(vm: &mut Vm, args: &[JValue]) -> R {
     }
     let value = args[1].as_int().clamp(25, 500);
     let id = session(vm, args[0])?;
-    request(vm, json!({"op":"settings","session":id,"name":"textZoom","value":value}))?;
+    request(
+        vm,
+        json!({"op":"settings","session":id,"name":"textZoom","value":value}),
+    )?;
     if let Some(Native::BrowserSettings { text_zoom, .. }) = payload_mut(vm, args[0]) {
         *text_zoom = value;
     }
