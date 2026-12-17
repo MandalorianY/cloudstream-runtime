@@ -94,7 +94,9 @@ mod tests {
         };
         let id = key("home", 1, &request);
         request.proxy = Some(dexvm::vm::native::http::HttpProxy {
-            kind: "http", host: "proxy.example".into(), port: 3128,
+            kind: "http",
+            host: "proxy.example".into(),
+            port: 3128,
         });
         assert_ne!(id, key("home", 1, &request));
         request.proxy = None;

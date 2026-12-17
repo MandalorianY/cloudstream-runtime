@@ -1,3 +1,4 @@
+use probe_compatibility::{episodes, first_episode};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -14,17 +15,25 @@ impl Drop for BrowserProbeChild {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    if args.first().is_some_and(|argument| argument == "--stdlib-native-classes") {
+    if args
+        .first()
+        .is_some_and(|argument| argument == "--stdlib-native-classes")
+    {
         return print_stdlib_native_classes();
     }
-    if args.first().is_some_and(|argument| argument == "--compatibility-offline") {
-        return probe_compatibility::run(&args[1..], None);
+    if let Some(mode @ ("--compatibility-offline" | "--compatibility-observations")) =
+        args.first().map(String::as_str)
+    {
+        return probe_compatibility::run(&args[1..], None, mode == "--compatibility-observations");
     }
-    if args.first().is_some_and(|argument| argument == "--compatibility-headless") {
+    if args
+        .first()
+        .is_some_and(|argument| argument == "--compatibility-headless")
+    {
         let [_, python, worker, ..] = args.as_slice() else {
             return Err("missing desktop HTTP transport".into());
         };
-        return probe_compatibility::run(&args[3..], Some((python, worker)));
+        return probe_compatibility::run(&args[3..], Some((python, worker)), false);
     }
     if args.len() < 2 {
         return Err("Usage: runtime-probe PACKAGE SDK.dex [LIBRARY.dex ...]".into());
@@ -43,7 +52,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var("CLOUDSTREAM_PROBE_SETTINGS").is_ok() {
         // Settings need the same platform facade installed before plugin load
         // as native host invocations; the legacy direct VM path omits it.
-        let mut request = serde_json::json!({"operation":"preferences", "pluginClass":plugin_class});
+        let mut request =
+            serde_json::json!({"operation":"preferences", "pluginClass":plugin_class});
         request["diagnostics"] = Value::Bool(std::env::var("CLOUDSTREAM_PROBE_LOG").is_ok());
         if let Ok(path) = std::env::var("CLOUDSTREAM_PROBE_PREFERENCES") {
             request["preferences"] = serde_json::from_str(&std::fs::read_to_string(path)?)?;
@@ -56,11 +66,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             private_files: Some(storage.private_files()),
             ..Default::default()
         };
-        let settings = cloudstream_adapter::operations::execute(&package, &libraries, &request, &host)?;
+        let settings =
+            cloudstream_adapter::operations::execute(&package, &libraries, &request, &host)?;
         if let Ok(path) = std::env::var("CLOUDSTREAM_PROBE_OUTPUT") {
             std::fs::write(path, settings.to_string())?;
         }
-        eprintln!("Settings: {settings}");
+        // Preference values belong only in the explicitly requested output file.
+        let value = &settings["value"];
+        let definitions = value["settings"].as_array().map_or(0, Vec::len);
+        let interface = value["interface"].is_object();
+        eprintln!("Settings: {definitions} definitions; custom interface: {interface}");
         return Ok(());
     }
     let mut runtime = cloudstream_runtime::Runtime::prepare(&package, &libraries)?;
@@ -111,10 +126,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         use dexvm::vm::native::http::HttpResp;
         use std::process::Command;
         if request.proxy.is_some() {
-            return HttpResp { code: 599, message: "proxy route requires platform broker".into(), headers: vec![], body: None, media_prefix: None, redirect: None };
+            return HttpResp {
+                code: 599,
+                message: "proxy route requires platform broker".into(),
+                headers: vec![],
+                body: None,
+                media_prefix: None,
+                redirect: None,
+            };
         }
         let index = request_index.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        let base = std::env::temp_dir().join(format!("cloudstream-probe-{}-{index}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("cloudstream-probe-{}-{index}", std::process::id()));
         let body = base.with_extension("body");
         let headers = base.with_extension("headers");
         let mut command = Command::new("/usr/bin/curl");
@@ -182,11 +205,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let result = if let Some(bytes) = &request.body {
             use std::{io::Write, process::Stdio};
-            command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().and_then(|mut child| {
-                let wrote = child.stdin.take().expect("curl stdin was piped").write_all(bytes);
-                let output = child.wait_with_output()?;
-                wrote.map(|()| output)
-            })
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .and_then(|mut child| {
+                    let wrote = child
+                        .stdin
+                        .take()
+                        .expect("curl stdin was piped")
+                        .write_all(bytes);
+                    let output = child.wait_with_output()?;
+                    wrote.map(|()| output)
+                })
         } else {
             command.output()
         };
@@ -210,8 +241,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::fs::read(&body).ok()
         };
         if let Some(directory) = &captures {
-            let metadata =
-                serde_json::json!({"url":request.url,"method":request.method,"headers":request.headers,"body":request.body,"status":code});
+            let metadata = serde_json::json!({"url":request.url,"method":request.method,"headers":request.headers,"body":request.body,"status":code});
             let _ = std::fs::write(
                 directory.join(format!("{index}.json")),
                 metadata.to_string(),
@@ -342,12 +372,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if std::env::var("CLOUDSTREAM_PROBE_DETAILS").is_ok()
             || std::env::var("CLOUDSTREAM_PROBE_STREAMS").is_ok()
         {
-            let show = items.iter().find(|i| i["name"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(query)))
-                .or_else(|| items.iter().find(|i| {
+            let show = items
+                .iter()
+                .find(|i| {
                     i["name"]
                         .as_str()
-                        .is_some_and(|s| s.to_lowercase().contains(&query.to_lowercase()))
-                }))
+                        .is_some_and(|s| s.eq_ignore_ascii_case(query))
+                })
+                .or_else(|| {
+                    items.iter().find(|i| {
+                        i["name"]
+                            .as_str()
+                            .is_some_and(|s| s.to_lowercase().contains(&query.to_lowercase()))
+                    })
+                })
                 .or_else(|| items.first())
                 .ok_or("content missing")?;
             let details_url = show["url"].as_str().ok_or("content URL missing")?;
@@ -358,27 +396,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("Heap: {:?}", runtime.heap_summary());
             save_diagnostics(&mut runtime)?;
             let details = details?;
-            let episodes: Vec<&Value> = match &details["episodes"] {
-                Value::Array(values) => values.iter().collect(),
-                Value::Object(groups) => groups.values().filter_map(Value::as_array).flatten().collect(),
-                _ => Vec::new(),
-            };
             eprintln!(
                 "Details: {} · {} episodes",
                 details["name"],
-                episodes.len()
+                episodes(&details).count()
             );
             if std::env::var("CLOUDSTREAM_PROBE_STREAMS").is_ok() {
-                let payload = if !episodes.is_empty() {
-                    episodes
-                        .iter()
-                        .find(|i| {
-                            i["season"].as_i64() == Some(1) && i["episode"].as_i64() == Some(1)
-                        })
-                        .or_else(|| episodes.first())
-                        .and_then(|i| i["data"].as_str())
-                } else {
-                    details["dataUrl"].as_str()
+                let payload = match first_episode(episodes(&details), None) {
+                    Some(episode) => episode["data"].as_str(),
+                    None => details["dataUrl"].as_str(),
                 }
                 .ok_or("playback data missing")?;
                 std::fs::write(
@@ -418,7 +444,10 @@ fn print_stdlib_native_classes() -> Result<(), Box<dyn std::error::Error>> {
         .map(|shim| shim.desc)
         .collect();
     classes.extend(vm.natives.keys().map(|&(class, _, _)| vm.str_of(class)));
-    for class in classes.into_iter().filter(|class| class.starts_with("Lkotlin/")) {
+    for class in classes
+        .into_iter()
+        .filter(|class| class.starts_with("Lkotlin/"))
+    {
         println!("{}.class", &class[1..class.len() - 1]);
     }
     Ok(())
