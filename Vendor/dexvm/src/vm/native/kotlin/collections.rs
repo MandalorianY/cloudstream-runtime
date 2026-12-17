@@ -23,7 +23,12 @@ pub(super) fn collections_reversed(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn collections_remove_all(vm: &mut Vm, args: &[JValue]) -> R {
-    if !matches!(payload(vm, args[0]), Some(Native::List(_) | Native::PriorityQueue { .. } | Native::Set(_) | Native::ArrayDeque(_))) {
+    if !matches!(
+        payload(vm, args[0]),
+        Some(
+            Native::List(_) | Native::PriorityQueue { .. } | Native::Set(_) | Native::ArrayDeque(_)
+        )
+    ) {
         return remove_matching_iterable(vm, args);
     }
     let values = coll_elems(vm, args[0])?;
@@ -32,7 +37,12 @@ pub(super) fn collections_remove_all(vm: &mut Vm, args: &[JValue]) -> R {
         Ok(!bool_of(vm, result))
     })?;
     match payload_mut(vm, args[0]) {
-        Some(Native::List(items) | Native::PriorityQueue { items, .. } | Native::Set(items) | Native::ArrayDeque(items)) => *items = kept,
+        Some(
+            Native::List(items)
+            | Native::PriorityQueue { items, .. }
+            | Native::Set(items)
+            | Native::ArrayDeque(items),
+        ) => *items = kept,
         _ => return Err(iae(vm, "collection changed during iteration")),
     }
     Ok(JValue::Int(removed as i32))
@@ -66,7 +76,9 @@ fn collections_sum_int(vm: &mut Vm, args: &[JValue]) -> R {
         items.iter().try_fold(0i32, |sum, &item| {
             (!item.is_null_ref()).then(|| sum.wrapping_add(int_of(vm, item)))
         })
-    })?.map(JValue::Int).ok_or_else(|| npe(vm))
+    })?
+    .map(JValue::Int)
+    .ok_or_else(|| npe(vm))
 }
 
 /// Eager operations share traversal; the declared result type chooses the guest wrapper.
@@ -76,7 +88,11 @@ pub(super) trait CollectionOutput {
     fn sorted<const DESCENDING: bool>(vm: &mut Vm, args: &[JValue]) -> R {
         let mut items = coll_elems(vm, args[0])?;
         sort_snapshot(vm, &mut items, |vm, a, b| {
-            if DESCENDING { java_cmp(vm, b, a) } else { java_cmp(vm, a, b) }
+            if DESCENDING {
+                java_cmp(vm, b, a)
+            } else {
+                java_cmp(vm, a, b)
+            }
         })?;
         Self::finish(vm, items)
     }
@@ -102,7 +118,12 @@ pub(super) trait CollectionOutput {
         Self::expand(vm, args, |_, value| Ok(value), None)
     }
 
-    fn expand(vm: &mut Vm, args: &[JValue], map: impl Fn(&mut Vm, JValue) -> R, limit: Option<usize>) -> R {
+    fn expand(
+        vm: &mut Vm,
+        args: &[JValue],
+        map: impl Fn(&mut Vm, JValue) -> R,
+        limit: Option<usize>,
+    ) -> R {
         let mut out = Vec::new();
         for value in coll_elems(vm, args[0])? {
             let nested = map(vm, value)?;
@@ -130,10 +151,16 @@ pub(super) trait CollectionOutput {
 
 pub(super) struct ListOutput;
 impl CollectionOutput for ListOutput {
-    fn finish(vm: &mut Vm, items: Vec<JValue>) -> R { list_alloc(vm, items) }
+    fn finish(vm: &mut Vm, items: Vec<JValue>) -> R {
+        list_alloc(vm, items)
+    }
 }
 
-fn list_range(vm: &mut Vm, args: &[JValue], bounds: impl FnOnce(usize, usize) -> (usize, usize)) -> R {
+fn list_range(
+    vm: &mut Vm,
+    args: &[JValue],
+    bounds: impl FnOnce(usize, usize) -> (usize, usize),
+) -> R {
     let count = int_of(vm, args[1]).max(0) as usize;
     let values = with_elements(vm, args[0], |_, items| {
         let (start, end) = bounds(items.len(), count.min(items.len()));
@@ -147,11 +174,19 @@ pub(super) fn collections_take(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn trace_classes(vm: &Vm, values: &[JValue]) -> String {
-    values.iter().map(|value| match value {
-        JValue::Obj(id) => vm.class_desc_str(vm.arena.objects[*id as usize].class)
-            .rsplit('/').next().unwrap_or("?").to_owned(),
-        other => format!("{other:?}"),
-    }).collect::<Vec<_>>().join(",")
+    values
+        .iter()
+        .map(|value| match value {
+            JValue::Obj(id) => vm
+                .class_desc_str(vm.arena.objects[*id as usize].class)
+                .rsplit('/')
+                .next()
+                .unwrap_or("?")
+                .to_owned(),
+            other => format!("{other:?}"),
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 pub(super) fn collections_plus_iterable(vm: &mut Vm, args: &[JValue]) -> R {
@@ -169,9 +204,14 @@ pub(super) fn collections_get_last_index(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn collections_minus_iterable(vm: &mut Vm, args: &[JValue]) -> R {
-    let collection = vm.ensure_class_by_desc("Ljava/util/Collection;").map_err(nat_fatal)?;
+    let collection = vm
+        .ensure_class_by_desc("Ljava/util/Collection;")
+        .map_err(nat_fatal)?;
     let excluded_class = vm.object_class(args[1]).ok_or_else(|| npe(vm))?;
-    let excluded = if vm.is_assignable(excluded_class, collection).map_err(nat_fatal)? {
+    let excluded = if vm
+        .is_assignable(excluded_class, collection)
+        .map_err(nat_fatal)?
+    {
         args[1]
     } else {
         let items = coll_elems(vm, args[1])?;
@@ -200,7 +240,9 @@ pub(super) fn collections_plus_obj(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(super) fn collections_contains(vm: &mut Vm, args: &[JValue]) -> R {
     let items = coll_elems(vm, args[0])?;
-    Ok(JValue::Int(i32::from(find_equal(vm, items, args[1], false)?.is_some())))
+    Ok(JValue::Int(i32::from(
+        find_equal(vm, items, args[1], false)?.is_some(),
+    )))
 }
 
 pub(super) fn collections_first(vm: &mut Vm, args: &[JValue]) -> R {
@@ -248,7 +290,11 @@ pub(super) fn collections_add_all(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn collections_throw_index_overflow(vm: &mut Vm, _args: &[JValue]) -> R {
-    Err(guest_exception(vm, "Ljava/lang/ArithmeticException;", "Index overflow has happened."))
+    Err(guest_exception(
+        vm,
+        "Ljava/lang/ArithmeticException;",
+        "Index overflow has happened.",
+    ))
 }
 
 pub(super) fn collections_size_or_default(vm: &mut Vm, args: &[JValue]) -> R {
@@ -349,8 +395,13 @@ pub(super) fn collections_last_or_null(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(with_elements(vm, args[0], |_, items| items.last().copied())?.unwrap_or(JValue::Null))
 }
 
-pub(super) fn sort_with_comparator(vm: &mut Vm, values: &mut [JValue], comparator: JValue) -> Result<(), NatErr> {
-    vm.check_array_allocation("Ljava/lang/Object;", values.len()).map_err(nat_fatal)?;
+pub(super) fn sort_with_comparator(
+    vm: &mut Vm,
+    values: &mut [JValue],
+    comparator: JValue,
+) -> Result<(), NatErr> {
+    vm.check_array_allocation("Ljava/lang/Object;", values.len())
+        .map_err(nat_fatal)?;
     let floor = vm.arena.generation;
     let mut collect_at = vm.arena.live_count().saturating_add(1024);
     sort_snapshot(vm, values, |vm, left, right| {
@@ -391,13 +442,25 @@ pub(super) fn ordered_unique(vm: &mut Vm, collection: JValue) -> Result<Vec<JVal
 
 fn grouping_each_count(vm: &mut Vm, args: &[JValue]) -> R {
     let grouping = args[0];
-    let iterator = inv_virt(vm, grouping, "sourceIterator", "()Ljava/util/Iterator;", &[])?;
+    let iterator = inv_virt(
+        vm,
+        grouping,
+        "sourceIterator",
+        "()Ljava/util/Iterator;",
+        &[],
+    )?;
     vm.retain_native_values(&[iterator]);
     let values = crate::vm::native::java::iterator_elems(vm, iterator)?;
     vm.retain_native_values(&values);
     let mut counts = Vec::new();
     for value in values {
-        let key = inv_virt(vm, grouping, "keyOf", "(Ljava/lang/Object;)Ljava/lang/Object;", &[value])?;
+        let key = inv_virt(
+            vm,
+            grouping,
+            "keyOf",
+            "(Ljava/lang/Object;)Ljava/lang/Object;",
+            &[value],
+        )?;
         vm.retain_native_values(&[key]);
         match KeyPolicy::Hashed.position(vm, &counts, key)? {
             Some(index) => counts[index].1 = JValue::Int(counts[index].1.as_int() + 1),
@@ -433,7 +496,8 @@ pub(super) fn collections_list_of_not_null(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn arrayskt_plus_bytes(vm: &mut Vm, args: &[JValue]) -> R {
-    let mut left = require_payload!(vm, args[0] => Native::Array(ArrayData::Byte(values)) => values.clone());
+    let mut left =
+        require_payload!(vm, args[0] => Native::Array(ArrayData::Byte(values)) => values.clone());
     require_payload!(vm, args[1] => Native::Array(ArrayData::Byte(right)));
     left.extend_from_slice(right);
     alloc_arr(vm, "B", left.len(), move || ArrayData::Byte(left))
@@ -466,12 +530,99 @@ fn put_pairs(vm: &mut Vm, map: JValue, pairs: Vec<JValue>) -> Result<(), NatErr>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::error::JvmError;
+
+    fn get_value(vm: &mut Vm, map: JValue, key: JValue) -> Result<JValue, JvmError> {
+        vm.invoke_static(
+            "Lkotlin/collections/MapsKt;",
+            "getValue",
+            "(Ljava/util/Map;Ljava/lang/Object;)Ljava/lang/Object;",
+            vec![map, key],
+        )
+    }
+
+    fn assert_missing(vm: &mut Vm, map: JValue, key: JValue) {
+        let Err(JvmError::Uncaught(exception)) = get_value(vm, map, key) else {
+            panic!("expected missing map entry");
+        };
+        let class = vm.object_class(JValue::Obj(exception)).unwrap();
+        assert_eq!(vm.class_desc_str(class), "java.util.NoSuchElementException");
+    }
+
+    #[test]
+    fn maps_get_value_respects_comparators_and_present_nulls() {
+        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+        let agent = vm.alloc_string("user-agent");
+        let language = vm.alloc_string("accept-language");
+        let title_case = vm.alloc_string("User-Agent");
+        let null_title_case = vm.alloc_string("Accept-Language");
+        let value = vm.alloc_string("fixture");
+        let missing = vm.alloc_string("absent");
+        let entries = vec![(agent, value), (language, JValue::Null)];
+        let ordinary = alloc(&mut vm, "Ljava/util/LinkedHashMap;", Native::Map(entries)).unwrap();
+        assert_eq!(get_value(&mut vm, ordinary, agent).unwrap(), value);
+        assert!(get_value(&mut vm, ordinary, language)
+            .unwrap()
+            .is_null_ref());
+        assert_missing(&mut vm, ordinary, title_case);
+
+        let cmp = lazy_string_case_insensitive_order(&mut vm);
+        let sorted = vm
+            .invoke_static(
+                "Lkotlin/collections/MapsKt;",
+                "toSortedMap",
+                "(Ljava/util/Map;Ljava/util/Comparator;)Ljava/util/SortedMap;",
+                vec![ordinary, cmp],
+            )
+            .unwrap();
+        assert_eq!(get_value(&mut vm, sorted, title_case).unwrap(), value);
+        assert!(get_value(&mut vm, sorted, null_title_case)
+            .unwrap()
+            .is_null_ref());
+        assert_missing(&mut vm, sorted, missing);
+    }
+
+    #[test]
+    fn maps_get_value_dispatches_guest_maps_and_the_default_contract() {
+        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+        let map_descriptor = "Lfixture/GuestMap;";
+        let default_descriptor = MAP_WITH_DEFAULT;
+        let signature = "(Ljava/lang/Object;)Ljava/lang/Object;";
+        let methods: [(&str, &str, NativeFn); 3] = [
+            (map_descriptor, "get", |_, args| Ok(args[1])),
+            (map_descriptor, "getOrImplicitDefault", |vm, _| {
+                Ok(new_str(vm, "default"))
+            }),
+            (default_descriptor, "getOrImplicitDefault", return_void),
+        ];
+        for (class, name, f) in methods {
+            vm.register_native(NativeEntry {
+                class,
+                name,
+                sig: signature,
+                instance: true,
+                f,
+            })
+            .unwrap();
+        }
+        let map = alloc(&mut vm, map_descriptor, Native::Opaque).unwrap();
+        let class = vm.object_class(map).unwrap();
+        let marker = vm.ensure_class_by_desc(default_descriptor).unwrap();
+        let key = vm.alloc_string("computed by get");
+        assert_eq!(get_value(&mut vm, map, key).unwrap(), key);
+        vm.classes[class as usize].interfaces.push(marker);
+        let result = get_value(&mut vm, map, key).unwrap();
+        assert_eq!(peek_str(&vm, result), Some("default"));
+    }
 
     #[test]
     fn extrema_keep_the_first_tie_and_return_null_for_empty_inputs() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         let empty = list_alloc(&mut vm, Vec::new()).unwrap();
-        assert_eq!(collections_min_or_null(&mut vm, &[empty]).unwrap(), JValue::Null);
+        assert_eq!(
+            collections_min_or_null(&mut vm, &[empty]).unwrap(),
+            JValue::Null
+        );
         let first = vm.alloc_string("same");
         let second = vm.alloc_string("same");
         let list = list_alloc(&mut vm, vec![first, second]).unwrap();
@@ -587,14 +738,22 @@ pub(super) fn collections_min_or_null(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn required_extreme<const MAX: bool>(vm: &mut Vm, args: &[JValue]) -> R {
-    let order = if MAX { Ordering::Less } else { Ordering::Greater };
+    let order = if MAX {
+        Ordering::Less
+    } else {
+        Ordering::Greater
+    };
     let best = select_extreme(vm, args[0], order, java_cmp, true)?;
-    if MAX && best.is_null() { return Err(no_such_elem(vm)); }
+    if MAX && best.is_null() {
+        return Err(no_such_elem(vm));
+    }
     Ok(best)
 }
 
 pub(super) fn collections_single(vm: &mut Vm, args: &[JValue]) -> R {
-    match with_elements(vm, args[0], |_, items| (items.len(), items.first().copied()))? {
+    match with_elements(vm, args[0], |_, items| {
+        (items.len(), items.first().copied())
+    })? {
         (1, Some(item)) => Ok(item),
         (0, _) => Err(no_such_elem(vm)),
         _ => Err(iae(vm, "Collection has more than one element.")),
@@ -609,18 +768,30 @@ pub(super) fn collections_single_or_null(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn primitive_array<T>(
-    vm: &mut Vm, source: JValue, descriptor: &str,
+    vm: &mut Vm,
+    source: JValue,
+    descriptor: &str,
     convert: impl Fn(&Vm, JValue) -> Option<T>,
     wrap: impl FnOnce(Vec<T>) -> ArrayData,
 ) -> R {
     let values = with_elements(vm, source, |vm, items| {
-        items.iter().map(|&item| convert(vm, item)).collect::<Option<Vec<_>>>()
-    })?.ok_or_else(|| npe(vm))?;
+        items
+            .iter()
+            .map(|&item| convert(vm, item))
+            .collect::<Option<Vec<_>>>()
+    })?
+    .ok_or_else(|| npe(vm))?;
     alloc_arr(vm, descriptor, values.len(), move || wrap(values))
 }
 
 fn collections_to_boolean_array(vm: &mut Vm, args: &[JValue]) -> R {
-    primitive_array(vm, args[0], "Z", |vm, v| (!v.is_null_ref()).then(|| bool_of(vm, v)), ArrayData::Bool)
+    primitive_array(
+        vm,
+        args[0],
+        "Z",
+        |vm, v| (!v.is_null_ref()).then(|| bool_of(vm, v)),
+        ArrayData::Bool,
+    )
 }
 
 /// `CollectionsKt.reverse(List)` — in-place.
@@ -680,7 +851,9 @@ pub(super) fn collections_union(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn shuffled_with_random(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[1].is_null_ref() { return Err(npe(vm)); }
+    if args[1].is_null_ref() {
+        return Err(npe(vm));
+    }
     let mut items = coll_elems(vm, args[0])?;
     vm.retain_native_values(&items);
     for i in (1..items.len()).rev() {
@@ -694,21 +867,52 @@ fn shuffled_with_random(vm: &mut Vm, args: &[JValue]) -> R {
 fn seeded_shuffle_matches_java_and_preserves_input_and_rng_position() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let rng = alloc(&mut vm, "Ljava/util/Random;", Native::Random(0)).unwrap();
-    vm.invoke_virtual_args(rng, "<init>", "(J)V", vec![JValue::Long(42)]).unwrap();
+    vm.invoke_virtual_args(rng, "<init>", "(J)V", vec![JValue::Long(42)])
+        .unwrap();
     let items = (0..10).map(JValue::Int).collect::<Vec<_>>();
     let original = list_alloc(&mut vm, items.clone()).unwrap();
     let copy = shuffled_with_random(&mut vm, &[original, rng]).unwrap();
     assert_eq!(coll_elems(&mut vm, original).unwrap(), items);
-    assert_eq!(coll_elems(&mut vm, copy).unwrap(), [4, 6, 2, 1, 7, 9, 8, 5, 3, 0].map(JValue::Int));
-    assert_eq!(vm.invoke_virtual_args(rng, "nextInt", "()I", vec![]).unwrap(), JValue::Int(392236186));
-    assert_eq!(vm.invoke_virtual_args(rng, "nextLong", "()J", vec![]).unwrap(), JValue::Long(-1782466964123969572));
-    assert_eq!(vm.invoke_virtual_args(rng, "nextDouble", "()D", vec![]).unwrap(), JValue::Double(0.36878291341130565));
-    assert_eq!(vm.invoke_virtual_args(rng, "nextFloat", "()F", vec![]).unwrap(), JValue::Float(0.275748));
-    assert_eq!(vm.invoke_virtual_args(rng, "nextBoolean", "()Z", vec![]).unwrap(), JValue::Int(1));
+    assert_eq!(
+        coll_elems(&mut vm, copy).unwrap(),
+        [4, 6, 2, 1, 7, 9, 8, 5, 3, 0].map(JValue::Int)
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(rng, "nextInt", "()I", vec![])
+            .unwrap(),
+        JValue::Int(392236186)
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(rng, "nextLong", "()J", vec![])
+            .unwrap(),
+        JValue::Long(-1782466964123969572)
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(rng, "nextDouble", "()D", vec![])
+            .unwrap(),
+        JValue::Double(0.36878291341130565)
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(rng, "nextFloat", "()F", vec![])
+            .unwrap(),
+        JValue::Float(0.275748)
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(rng, "nextBoolean", "()Z", vec![])
+            .unwrap(),
+        JValue::Int(1)
+    );
     let bytes = alloc_arr(&mut vm, "B", 6, || ArrayData::Byte(vec![0; 6])).unwrap();
-    vm.invoke_virtual_args(rng, "nextBytes", "([B)V", vec![bytes]).unwrap();
-    assert!(matches!(payload(&vm, bytes), Some(Native::Array(ArrayData::Byte(data))) if data[..] == [17, 0, -78, 118, 84, 87]));
-    assert_eq!(vm.invoke_virtual_args(rng, "nextInt", "()I", vec![]).unwrap(), JValue::Int(-932429809));
+    vm.invoke_virtual_args(rng, "nextBytes", "([B)V", vec![bytes])
+        .unwrap();
+    assert!(
+        matches!(payload(&vm, bytes), Some(Native::Array(ArrayData::Byte(data))) if data[..] == [17, 0, -78, 118, 84, 87])
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(rng, "nextInt", "()I", vec![])
+            .unwrap(),
+        JValue::Int(-932429809)
+    );
 }
 
 pub(super) fn collections_shuffled(vm: &mut Vm, args: &[JValue]) -> R {
@@ -795,12 +999,19 @@ pub(super) fn collections_windowed_default(vm: &mut Vm, args: &[JValue]) -> R {
 // Snapshot before boxing: guest allocation can move storage. Preserve the
 // primitive wrapper type for callbacks (Byte and Character are not Integer).
 fn boxed_prefix<T: ArrayElement + GuestPrimitive>(
-    vm: &mut Vm, array: JValue, limit: usize,
+    vm: &mut Vm,
+    array: JValue,
+    limit: usize,
 ) -> Result<Vec<JValue>, NatErr> {
     require_payload!(vm, array => Native::Array(data));
-    let Some(values) = T::slice(data) else { return Err(npe(vm)); };
+    let Some(values) = T::slice(data) else {
+        return Err(npe(vm));
+    };
     let snapshot = values[..limit.min(values.len())].to_vec();
-    snapshot.into_iter().map(|value| box_value(vm, value)).collect()
+    snapshot
+        .into_iter()
+        .map(|value| box_value(vm, value))
+        .collect()
 }
 
 fn join_array<T: ArrayElement + GuestPrimitive>(vm: &mut Vm, args: &[JValue]) -> R {
@@ -808,20 +1019,127 @@ fn join_array<T: ArrayElement + GuestPrimitive>(vm: &mut Vm, args: &[JValue]) ->
     join_to_string_with_items(vm, &items, args)
 }
 
+fn append_reference_array(vm: &mut Vm, left: JValue, tail: &[JValue]) -> R {
+    require_payload!(vm, left => Native::Array(ArrayData::Obj(values)));
+    let len = values.len().saturating_add(tail.len());
+    let class = vm.object_class(left).ok_or_else(|| npe(vm))?;
+    let descriptor = vm.str_of(vm.classes[class as usize].descriptor).to_owned();
+    let component = descriptor.strip_prefix('[').ok_or_else(|| npe(vm))?;
+    vm.execution.check().map_err(nat_fatal)?;
+    vm.check_array_allocation(component, len)
+        .map_err(nat_fatal)?;
+
+    // Kotlin copies the left array with its actual JVM class before appending.
+    // Validate new stores against that component, not the erased signature.
+    let mut component_class = None;
+    for (i, &item) in tail.iter().enumerate() {
+        if i % 256 == 0 {
+            vm.execution.check().map_err(nat_fatal)?;
+        }
+        if item.is_null_ref() {
+            continue;
+        }
+        let target = match component_class {
+            Some(target) => target,
+            None => {
+                let target = vm.ensure_class_by_desc(component).map_err(nat_fatal)?;
+                component_class = Some(target);
+                target
+            }
+        };
+        let actual = match item {
+            JValue::Obj(id) => vm.arena.get(id).map(|object| object.class),
+            _ => None,
+        };
+        if !matches!(actual, Some(actual) if vm.is_assignable(actual, target).map_err(nat_fatal)?) {
+            return Err(NatErr::Throw(vm.throwable_of(
+                "Ljava/lang/ArrayStoreException;",
+                "incompatible array element",
+            )));
+        }
+    }
+
+    require_payload!(vm, left => Native::Array(ArrayData::Obj(values)));
+    let mut result = Vec::with_capacity(len);
+    result.extend_from_slice(values);
+    result.extend_from_slice(tail);
+    Ok(JValue::Obj(vm.arena.alloc(
+        class,
+        Vec::new(),
+        Some(Native::Array(ArrayData::Obj(result))),
+    )))
+}
+
 pub(super) fn arrayskt_plus_all(vm: &mut Vm, args: &[JValue]) -> R {
-    let mut items = coll_elems(vm, args[0])?;
-    items.extend(coll_elems(vm, args[1])?);
-    object_array(vm, "Ljava/lang/Object;", items)
+    require_payload!(vm, args[0] => Native::Array(ArrayData::Obj(_)));
+    let tail = coll_elems(vm, args[1])?;
+    append_reference_array(vm, args[0], &tail)
 }
 
 pub(super) fn arrayskt_plus_elem(vm: &mut Vm, args: &[JValue]) -> R {
-    let mut items = coll_elems(vm, args[0])?;
-    items.push(args[1]);
-    object_array(vm, "Ljava/lang/Object;", items)
+    append_reference_array(vm, args[0], &args[1..2])
+}
+
+#[test]
+fn kotlin_array_plus_preserves_the_runtime_array_type_and_checks_stores() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let first = vm.alloc_string("first");
+    let second = vm.alloc_string("second");
+    let left = object_array(&mut vm, "Ljava/lang/String;", vec![first]).unwrap();
+    let rhs_array = object_array(&mut vm, "Ljava/lang/Object;", vec![second]).unwrap();
+    let rhs_list = list_alloc(&mut vm, vec![second]).unwrap();
+    let class = vm.object_class(left).unwrap();
+    let owner = "Lkotlin/collections/ArraysKt;";
+    let element = "([Ljava/lang/Object;Ljava/lang/Object;)[Ljava/lang/Object;";
+    let array = "([Ljava/lang/Object;[Ljava/lang/Object;)[Ljava/lang/Object;";
+    let collection = "([Ljava/lang/Object;Ljava/util/Collection;)[Ljava/lang/Object;";
+    for (sig, rhs) in [
+        (element, second),
+        (array, rhs_array),
+        (collection, rhs_list),
+    ] {
+        let added = vm
+            .invoke_static(owner, "plus", sig, vec![left, rhs])
+            .unwrap();
+        assert_ne!(left, added);
+        assert_eq!(vm.object_class(added), Some(class), "{sig}");
+        assert!(
+            matches!(payload(&vm, added), Some(Native::Array(ArrayData::Obj(values))) if values == &[first, second])
+        );
+    }
+
+    let wrong = opaque_object(&mut vm, "Ljava/lang/Object;").unwrap();
+    let wrong_array = object_array(&mut vm, "Ljava/lang/Object;", vec![second, wrong]).unwrap();
+    let wrong_list = list_alloc(&mut vm, vec![second, wrong]).unwrap();
+    for (sig, rhs) in [
+        (element, wrong),
+        (array, wrong_array),
+        (collection, wrong_list),
+    ] {
+        let error = vm
+            .invoke_static(owner, "plus", sig, vec![left, rhs])
+            .unwrap_err();
+        let JvmError::Uncaught(exception) = error else {
+            panic!("expected a Java exception: {error}")
+        };
+        let thrown = vm.object_class(JValue::Obj(exception)).unwrap();
+        assert_eq!(vm.class_desc_str(thrown), "java.lang.ArrayStoreException");
+    }
+    let added_null = vm
+        .invoke_static(owner, "plus", element, vec![left, JValue::Null])
+        .unwrap();
+    assert_eq!(vm.object_class(added_null), Some(class));
+    assert!(
+        matches!(payload(&vm, added_null), Some(Native::Array(ArrayData::Obj(values))) if values == &[first, JValue::Null])
+    );
+    assert!(
+        matches!(payload(&vm, left), Some(Native::Array(ArrayData::Obj(values))) if values == &[first])
+    );
 }
 
 pub(super) fn arrayskt_plus_byte_elem(vm: &mut Vm, args: &[JValue]) -> R {
-    let mut left = require_payload!(vm, args[0] => Native::Array(ArrayData::Byte(values)) => values.clone());
+    let mut left =
+        require_payload!(vm, args[0] => Native::Array(ArrayData::Byte(values)) => values.clone());
     left.push(int_of(vm, args[1]) as i8);
     alloc_arr(vm, "B", left.len(), move || ArrayData::Byte(left))
 }
@@ -859,26 +1177,44 @@ fn copy_into<T: ArrayElement>(vm: &mut Vm, args: &[JValue]) -> R {
     let (src, dst) = (args[0], args[1]);
     require_payload!(vm, src => Native::Array(a));
     require_payload!(vm, dst => Native::Array(b));
-    let (Some(a), Some(b)) = (T::slice(a), T::slice(b)) else { return Err(npe(vm)); };
+    let (Some(a), Some(b)) = (T::slice(a), T::slice(b)) else {
+        return Err(npe(vm));
+    };
     let (src_len, dst_len) = (a.len(), b.len());
     let mask = args.get(5).map_or(0, |&v| int_of(vm, v));
     let index = |i: usize, bit, default| {
-        if mask & bit != 0 { default } else { int_of(vm, args[i]).max(0) as usize }
+        if mask & bit != 0 {
+            default
+        } else {
+            int_of(vm, args[i]).max(0) as usize
+        }
     };
     let offset = index(2, 2, 0);
     let start = index(3, 4, 0);
     let end = index(4, 8, src_len).min(src_len);
-    let len = end.saturating_sub(start).min(dst_len.saturating_sub(offset));
+    let len = end
+        .saturating_sub(start)
+        .min(dst_len.saturating_sub(offset));
     copy_array_region(vm, src, start, dst, offset, len)?;
     Ok(dst)
 }
 
 fn fill_default<T: ArrayElement>(vm: &mut Vm, args: &[JValue], value: JValue) -> R {
     let mask = int_of(vm, args[4]);
-    let from = if mask & 2 != 0 { 0 } else { int_of(vm, args[2]).max(0) as usize };
-    let to = if mask & 4 != 0 { usize::MAX } else { int_of(vm, args[3]).max(0) as usize };
+    let from = if mask & 2 != 0 {
+        0
+    } else {
+        int_of(vm, args[2]).max(0) as usize
+    };
+    let to = if mask & 4 != 0 {
+        usize::MAX
+    } else {
+        int_of(vm, args[3]).max(0) as usize
+    };
     require_payload!(mut vm, args[0] => Native::Array(data));
-    if T::slice(data).is_none() { return Err(npe(vm)); }
+    if T::slice(data).is_none() {
+        return Err(npe(vm));
+    }
     let end = to.min(data.len());
     data.fill(from.min(end)..end, value);
     Ok(JValue::Null)
@@ -924,24 +1260,69 @@ pub(super) fn setskt_minus_iterable(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(super) fn setskt_minus_elem(vm: &mut Vm, args: &[JValue]) -> R {
     let values = coll_elems(vm, args[0])?;
-    let (kept, _) = filter_snapshot(vm, values, |vm, value| Ok(!java_equals(vm, value, args[1])?))?;
+    let (kept, _) = filter_snapshot(vm, values, |vm, value| {
+        Ok(!java_equals(vm, value, args[1])?)
+    })?;
     set_alloc(vm, kept)
 }
 
 // kotlin.collections.MapsKt audit-gap bridges
 // ---------------------------------------------------------------------------
 
+const MAP_WITH_DEFAULT: &str = "Lkotlin/collections/MapWithDefault;";
+
 pub(super) fn mapskt_get_value(vm: &mut Vm, args: &[JValue]) -> R {
-    require_payload!(vm, args[0] => Native::Map(entries));
-    let entries = entries.clone();
-    KeyPolicy::Equality.position(vm, &entries, args[1])?.map(|i| entries[i].1)
-        .ok_or_else(|| guest_exception(vm, "Ljava/util/NoSuchElementException;", "Key is missing in the map."))
+    let map = args[0];
+    let key = &args[1..2];
+    let JValue::Obj(receiver) = map else {
+        return Err(npe(vm));
+    };
+    // Guest wrappers load this interface before their instances can exist.
+    let default = vm
+        .intern_map
+        .get(MAP_WITH_DEFAULT)
+        .and_then(|id| vm.class_by_desc.get(id))
+        .copied();
+    let class = vm.arena.objects[receiver as usize].class;
+    if let Some(default) = default {
+        if vm.is_assignable(class, default).map_err(nat_fatal)? {
+            return inv_virt(
+                vm,
+                map,
+                "getOrImplicitDefault",
+                "(Ljava/lang/Object;)Ljava/lang/Object;",
+                key,
+            );
+        }
+    }
+
+    let value = inv_virt(
+        vm,
+        map,
+        "get",
+        "(Ljava/lang/Object;)Ljava/lang/Object;",
+        key,
+    )?;
+    if !value.is_null_ref() {
+        return Ok(value);
+    }
+    let present = inv_virt(vm, map, "containsKey", "(Ljava/lang/Object;)Z", key)?;
+    if bool_of(vm, present) {
+        return Ok(value);
+    }
+    Err(guest_exception(
+        vm,
+        "Ljava/util/NoSuchElementException;",
+        "Key is missing in the map.",
+    ))
 }
 
 fn mapskt_minus_key(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::Map(entries));
     let mut copy = entries.clone();
-    if let Some(i) = KeyPolicy::Equality.position(vm, &copy, args[1])? { copy.remove(i); }
+    if let Some(i) = KeyPolicy::Equality.position(vm, &copy, args[1])? {
+        copy.remove(i);
+    }
     alloc(vm, "Ljava/util/LinkedHashMap;", Native::Map(copy))
 }
 
@@ -1018,6 +1399,25 @@ pub(super) fn arraydeque_set(vm: &mut Vm, args: &[JValue]) -> R {
         None => Err(ioobe(vm, i)),
     }
 }
+fn arraydeque_get(vm: &mut Vm, args: &[JValue]) -> R {
+    require_payload!(vm, args[0] => Native::ArrayDeque(items));
+    let index = int_of(vm, args[1]);
+    items
+        .get(index as usize)
+        .copied()
+        .ok_or_else(|| ioobe(vm, index))
+}
+
+fn arraydeque_iterator(vm: &mut Vm, args: &[JValue]) -> R {
+    require_payload!(vm, args[0] => Native::ArrayDeque(_));
+    let list = args[0].as_obj();
+    alloc(
+        vm,
+        "Ljava/util/Iterator;",
+        Native::Iter(IterKind::List { list, idx: 0 }),
+    )
+}
+
 fn remove_last(vm: &mut Vm, list: JValue, nullable: bool) -> R {
     match collection_len(vm, list)? {
         0 if nullable => Ok(JValue::Null),
@@ -1027,7 +1427,9 @@ fn remove_last(vm: &mut Vm, list: JValue, nullable: bool) -> R {
 }
 
 fn arrays_require_no_nulls(vm: &mut Vm, args: &[JValue]) -> R {
-    if with_elements(vm, args[0], |_, values| values.iter().any(JValue::is_null_ref))? {
+    if with_elements(vm, args[0], |_, values| {
+        values.iter().any(JValue::is_null_ref)
+    })? {
         return Err(iae(vm, "null element in array"));
     }
     Ok(args[0])
@@ -1035,12 +1437,20 @@ fn arrays_require_no_nulls(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn double_extreme(vm: &mut Vm, source: JValue, max: bool) -> Result<Option<f64>, NatErr> {
     with_elements(vm, source, |vm, items| {
-        items.iter().map(|&item| double_of(vm, item)).reduce(|a, b| {
-            if a.is_nan() || b.is_nan() { f64::NAN }
-            else if max { a.max(b) }
-            else if a == 0.0 && b == 0.0 { f64::from_bits(a.to_bits() | b.to_bits()) }
-            else { a.min(b) }
-        })
+        items
+            .iter()
+            .map(|&item| double_of(vm, item))
+            .reduce(|a, b| {
+                if a.is_nan() || b.is_nan() {
+                    f64::NAN
+                } else if max {
+                    a.max(b)
+                } else if a == 0.0 && b == 0.0 {
+                    f64::from_bits(a.to_bits() | b.to_bits())
+                } else {
+                    a.min(b)
+                }
+            })
     })
 }
 
@@ -1082,7 +1492,11 @@ fn select_extreme(
     vm.retain_native_values(&snapshot);
     let mut values = snapshot.into_iter();
     let Some(mut best) = values.next() else {
-        return if required { Err(no_such_elem(vm)) } else { Ok(JValue::Null) };
+        return if required {
+            Err(no_such_elem(vm))
+        } else {
+            Ok(JValue::Null)
+        };
     };
     for value in values {
         if compare(vm, best, value)? == replace_on {
@@ -1093,11 +1507,21 @@ fn select_extreme(
 }
 
 fn extreme<const MAX: bool>(vm: &mut Vm, args: &[JValue]) -> R {
-    let replace_on = if MAX { Ordering::Less } else { Ordering::Greater };
-    select_extreme(vm, args[0], replace_on, |vm, best, value| {
-        let cmp = guest_compare(vm, args[1], best, value)?;
-        Ok(int_of(vm, cmp).cmp(&0))
-    }, false)
+    let replace_on = if MAX {
+        Ordering::Less
+    } else {
+        Ordering::Greater
+    };
+    select_extreme(
+        vm,
+        args[0],
+        replace_on,
+        |vm, best, value| {
+            let cmp = guest_compare(vm, args[1], best, value)?;
+            Ok(int_of(vm, cmp).cmp(&0))
+        },
+        false,
+    )
 }
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
@@ -1305,7 +1729,7 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         static "build" "(Ljava/util/Set;)Ljava/util/Set;" => return_first;
         static "createSetBuilder" "()Ljava/util/Set;" => |vm, _| set_alloc(vm, Vec::new());
     ["Lkotlin/collections/MapsKt;"]
-        static "getValue" "(Ljava/util/Map;Ljava/lang/Object;)Ljava/lang/Object;" => mapskt_get_value;
+        static "getValue" "(Ljava/util/Map;Ljava/lang/Object;)Ljava/lang/Object;" => rooted_native!(mapskt_get_value);
         static "toMap" "(Lkotlin/sequences/Sequence;)Ljava/util/Map;" => mapskt_map_of;
         static "toMap" "(Ljava/lang/Iterable;)Ljava/util/Map;" => mapskt_map_of;
         static "toMap" "([Lkotlin/Pair;)Ljava/util/Map;" => mapskt_map_of;
@@ -1331,6 +1755,8 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "<init>" ["()V", "(I)V", "(Ljava/util/Collection;)V"] => arraydeque_init;
         instance "firstOrNull" "()Ljava/lang/Object;" => deque_peek::<false, false>;
         instance "set" "(ILjava/lang/Object;)Ljava/lang/Object;" => arraydeque_set;
+        instance "get" "(I)Ljava/lang/Object;" => arraydeque_get;
+        instance "iterator" "()Ljava/util/Iterator;" => arraydeque_iterator;
         instance "isEmpty" "()Z" => DEQUE_IS_EMPTY;
         instance "size" "()I" => DEQUE_SIZE;
         instance "getSize" "()I" => DEQUE_SIZE;
@@ -1350,14 +1776,27 @@ fn guest_collection_operations_handle_empty_and_adjacent_values() {
     assert!(matches!(average_int(&mut vm, &[list]), Ok(JValue::Double(x)) if x.is_nan()));
     let values = alloc_arr(&mut vm, "Ljava/lang/Object;", 3, || {
         ArrayData::Obj(vec![JValue::Int(1), JValue::Int(2), JValue::Int(6)])
-    }).unwrap();
+    })
+    .unwrap();
     let owner = "Lkotlin/collections/CollectionsKt;";
-    vm.invoke_static(owner, "addAll", "(Ljava/util/Collection;[Ljava/lang/Object;)Z", vec![list, values]).unwrap();
-    assert!(matches!(average_int(&mut vm, &[list]), Ok(JValue::Double(3.0))));
+    vm.invoke_static(
+        owner,
+        "addAll",
+        "(Ljava/util/Collection;[Ljava/lang/Object;)Z",
+        vec![list, values],
+    )
+    .unwrap();
+    assert!(matches!(
+        average_int(&mut vm, &[list]),
+        Ok(JValue::Double(3.0))
+    ));
     let pairs = adjacent_pairs(&mut vm, &[list]).unwrap();
     let pairs = coll_elems(&mut vm, pairs).unwrap();
     assert_eq!(pairs.len(), 2);
-    assert!(matches!(payload(&vm, pairs[1]), Some(Native::Pair(JValue::Int(2), JValue::Int(6)))));
+    assert!(matches!(
+        payload(&vm, pairs[1]),
+        Some(Native::Pair(JValue::Int(2), JValue::Int(6)))
+    ));
 }
 
 #[test]
@@ -1366,15 +1805,30 @@ fn arrays_copy_defaults_overlap_and_integer_overflow() {
     with_vm(|vm| {
         let owner = "Lkotlin/collections/ArraysKt;";
         let a = alloc_arr(vm, "B", 4, || ArrayData::Byte(vec![1, 2, 3, 4])).unwrap();
-        let result = vm.invoke_static(owner, "copyInto", "([B[BIII)[B",
-            vec![a, a, Int(0), Int(1), Int(4)]).unwrap();
+        let result = vm
+            .invoke_static(
+                owner,
+                "copyInto",
+                "([B[BIII)[B",
+                vec![a, a, Int(0), Int(1), Int(4)],
+            )
+            .unwrap();
         assert_eq!(result, a);
-        assert!(matches!(payload(vm, a), Some(Native::Array(ArrayData::Byte(v))) if v == &[2, 3, 4, 4]));
+        assert!(
+            matches!(payload(vm, a), Some(Native::Array(ArrayData::Byte(v))) if v == &[2, 3, 4, 4])
+        );
         let src = alloc_arr(vm, "J", 2, || ArrayData::Long(vec![7, 9])).unwrap();
         let dst = alloc_arr(vm, "J", 2, || ArrayData::Long(vec![0; 2])).unwrap();
-        vm.invoke_static(owner, "copyInto$default", "([J[JIIIILjava/lang/Object;)[J",
-            vec![src, dst, Int(1), Int(1), Int(0), Int(14), Null]).unwrap();
-        assert!(matches!(payload(vm, dst), Some(Native::Array(ArrayData::Long(v))) if v == &[7, 9]));
+        vm.invoke_static(
+            owner,
+            "copyInto$default",
+            "([J[JIIIILjava/lang/Object;)[J",
+            vec![src, dst, Int(1), Int(1), Int(0), Int(14), Null],
+        )
+        .unwrap();
+        assert!(
+            matches!(payload(vm, dst), Some(Native::Array(ArrayData::Long(v))) if v == &[7, 9])
+        );
         let ints = alloc_arr(vm, "I", 2, || ArrayData::Int(vec![i32::MAX, 1])).unwrap();
         assert_eq!(arrayskt_sum_int(vm, &[ints]).unwrap(), Int(i32::MIN));
     });
@@ -1413,18 +1867,30 @@ fn bulk_add_respects_set_identity_order_and_list_aliasing() {
     let kotlin = "Lkotlin/collections/CollectionsKt;";
     let iterable = "(Ljava/util/Collection;Ljava/lang/Iterable;)Z";
     let varargs = "(Ljava/util/Collection;[Ljava/lang/Object;)Z";
-    for (owner, sig, input) in [(kotlin, iterable, source), ("Ljava/util/Collections;", varargs, array)] {
-        for (class, expected) in [("Ljava/util/HashSet;", [b, a]), ("Ljava/util/TreeSet;", [a, b])] {
+    for (owner, sig, input) in [
+        (kotlin, iterable, source),
+        ("Ljava/util/Collections;", varargs, array),
+    ] {
+        for (class, expected) in [
+            ("Ljava/util/HashSet;", [b, a]),
+            ("Ljava/util/TreeSet;", [a, b]),
+        ] {
             let set = alloc(&mut vm, class, Native::Set(Vec::new())).unwrap();
             for changed in [1, 0] {
-                let result = vm.invoke_static(owner, "addAll", sig, vec![set, input]).unwrap();
+                let result = vm
+                    .invoke_static(owner, "addAll", sig, vec![set, input])
+                    .unwrap();
                 assert_eq!(result, JValue::Int(changed));
                 assert_eq!(coll_elems(&mut vm, set).unwrap(), expected);
             }
         }
     }
-    vm.invoke_static(kotlin, "addAll", iterable, vec![source, source]).unwrap();
-    assert_eq!(coll_elems(&mut vm, source).unwrap(), [b, a, other_a, b, a, other_a]);
+    vm.invoke_static(kotlin, "addAll", iterable, vec![source, source])
+        .unwrap();
+    assert_eq!(
+        coll_elems(&mut vm, source).unwrap(),
+        [b, a, other_a, b, a, other_a]
+    );
 }
 
 #[test]
@@ -1434,11 +1900,26 @@ fn map_plus_preserves_original_keys_and_does_not_mutate_input() {
     let equal = vm.alloc_string("key");
     let old = JValue::Int(1);
     let new = JValue::Int(2);
-    let source = alloc(&mut vm, "Ljava/util/LinkedHashMap;", Native::Map(vec![(key, old)])).unwrap();
+    let source = alloc(
+        &mut vm,
+        "Ljava/util/LinkedHashMap;",
+        Native::Map(vec![(key, old)]),
+    )
+    .unwrap();
     let pair = alloc(&mut vm, "Lkotlin/Pair;", Native::Pair(equal, new)).unwrap();
-    let extra = alloc(&mut vm, "Ljava/util/HashMap;", Native::Map(vec![(equal, new)])).unwrap();
-    for result in [map_plus::<true>(&mut vm, &[source, pair]), map_plus::<false>(&mut vm, &[source, extra])] {
-        assert!(matches!(payload(&vm, result.unwrap()), Some(Native::Map(items)) if items == &[(key, new)]));
+    let extra = alloc(
+        &mut vm,
+        "Ljava/util/HashMap;",
+        Native::Map(vec![(equal, new)]),
+    )
+    .unwrap();
+    for result in [
+        map_plus::<true>(&mut vm, &[source, pair]),
+        map_plus::<false>(&mut vm, &[source, extra]),
+    ] {
+        assert!(
+            matches!(payload(&vm, result.unwrap()), Some(Native::Map(items)) if items == &[(key, new)])
+        );
     }
     assert!(matches!(payload(&vm, source), Some(Native::Map(items)) if items == &[(key, old)]));
 }
@@ -1449,18 +1930,82 @@ fn java_and_kotlin_fill_share_storage_but_not_range_policy() {
     with_vm(|vm| {
         for (element, java, kotlin, value) in [
             ("B", "([BIIB)V", "([BBIIILjava/lang/Object;)V", Int(-1)),
-            ("J", "([JIIJ)V", "([JJIIILjava/lang/Object;)V", Long(i64::MAX)),
+            (
+                "J",
+                "([JIIJ)V",
+                "([JJIIILjava/lang/Object;)V",
+                Long(i64::MAX),
+            ),
         ] {
             let array = alloc_arr(vm, element, 3, || ArrayData::new(element, 3)).unwrap();
             let bad = vec![array, Int(-1), Int(2), value];
-            assert!(vm.invoke_static("Ljava/util/Arrays;", "fill", java, bad).is_err());
+            assert!(vm
+                .invoke_static("Ljava/util/Arrays;", "fill", java, bad)
+                .is_err());
             let clamped = vec![array, value, Int(-1), Int(2), Int(0), Null];
-            vm.invoke_static("Lkotlin/collections/ArraysKt;", "fill$default", kotlin, clamped).unwrap();
-            let Some(Native::Array(data)) = payload(vm, array) else { panic!("missing array") };
-            assert_eq!(data.snapshot(), [value, value, ArrayData::new(element, 1).get(0)]);
+            vm.invoke_static(
+                "Lkotlin/collections/ArraysKt;",
+                "fill$default",
+                kotlin,
+                clamped,
+            )
+            .unwrap();
+            let Some(Native::Array(data)) = payload(vm, array) else {
+                panic!("missing array")
+            };
+            assert_eq!(
+                data.snapshot(),
+                [value, value, ArrayData::new(element, 1).get(0)]
+            );
             let tail = vec![array, Int(2), Int(3), value];
-            vm.invoke_static("Ljava/util/Arrays;", "fill", java, tail).unwrap();
-            assert!(matches!(payload(vm, array), Some(Native::Array(data)) if data.snapshot() == [value; 3]));
+            vm.invoke_static("Ljava/util/Arrays;", "fill", java, tail)
+                .unwrap();
+            assert!(
+                matches!(payload(vm, array), Some(Native::Array(data)) if data.snapshot() == [value; 3])
+            );
         }
     });
+}
+
+#[test]
+fn kotlin_array_deque_implements_list_and_iterates_in_order() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    vm.register_natives();
+    let class = vm
+        .ensure_class_by_desc("Lkotlin/collections/ArrayDeque;")
+        .unwrap();
+    let iterable = vm.ensure_class_by_desc("Ljava/lang/Iterable;").unwrap();
+    assert!(vm.is_assignable(class, iterable).unwrap());
+    let deque = JValue::Obj(vm.alloc_instance(class).unwrap());
+    vm.invoke_virtual_args(deque, "<init>", "()V", vec![])
+        .unwrap();
+    let first = vm.alloc_string("first");
+    let last = vm.alloc_string("last");
+    vm.invoke_virtual_args(deque, "addLast", "(Ljava/lang/Object;)V", vec![first])
+        .unwrap();
+    vm.invoke_virtual_args(deque, "addLast", "(Ljava/lang/Object;)V", vec![last])
+        .unwrap();
+    assert_eq!(
+        vm.invoke_virtual_args(deque, "get", "(I)Ljava/lang/Object;", vec![JValue::Int(1)])
+            .unwrap(),
+        last
+    );
+    let iter = vm
+        .invoke_virtual_args(deque, "iterator", "()Ljava/util/Iterator;", vec![])
+        .unwrap();
+    assert_eq!(
+        vm.invoke_virtual_args(iter, "next", "()Ljava/lang/Object;", vec![])
+            .unwrap(),
+        first
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(iter, "next", "()Ljava/lang/Object;", vec![])
+            .unwrap(),
+        last
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(iter, "hasNext", "()Z", vec![])
+            .unwrap(),
+        JValue::Int(0)
+    );
 }

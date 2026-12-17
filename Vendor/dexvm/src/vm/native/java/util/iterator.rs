@@ -15,7 +15,7 @@ pub(crate) fn iter_has_next(vm: &mut Vm, args: &[JValue]) -> R {
     };
     let len = match &k {
         IterKind::List { list, .. } => match payload(vm, JValue::Obj(*list)) {
-            Some(Native::List(items)) => items.len(),
+            Some(Native::List(items) | Native::ArrayDeque(items)) => items.len(),
             _ => return Err(npe(vm)),
         },
         IterKind::Set { set, .. } => match payload(vm, JValue::Obj(*set)) {
@@ -39,7 +39,9 @@ pub(crate) fn iter_next(vm: &mut Vm, args: &[JValue]) -> R {
     let k = k.clone();
     let item = match &k {
         IterKind::List { list, idx } => match payload(vm, JValue::Obj(*list)) {
-            Some(Native::List(items)) => items.get(*idx).copied().ok_or_else(|| no_such_elem(vm)),
+            Some(Native::List(items) | Native::ArrayDeque(items)) => {
+                items.get(*idx).copied().ok_or_else(|| no_such_elem(vm))
+            }
             _ => Err(npe(vm)),
         },
         IterKind::Set { set, idx } => match payload(vm, JValue::Obj(*set)) {
