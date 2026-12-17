@@ -50,7 +50,13 @@ fn show(vm: &mut Vm, a: &[JValue]) -> R {
     let fragment = a[0];
     transactions::attach(vm, a[1], fragment, a[2])?;
     let result = (|| {
-        invoke(vm, fragment, "onCreate", "(Landroid/os/Bundle;)V", vec![JValue::Null])?;
+        invoke(
+            vm,
+            fragment,
+            "onCreate",
+            "(Landroid/os/Bundle;)V",
+            vec![JValue::Null],
+        )?;
         let dialog = invoke(
             vm,
             fragment,

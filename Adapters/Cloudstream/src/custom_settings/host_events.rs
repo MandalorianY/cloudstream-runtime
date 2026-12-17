@@ -18,10 +18,12 @@ fn no_android_lifecycle(_: &mut Vm, _: &[JValue]) -> R {
     Ok(JValue::Null)
 }
 fn is_finished(vm: &mut Vm, args: &[JValue]) -> R {
-    Ok(JValue::Int(i32::from(get(vm, args[0], "finished") == JValue::Int(1))))
+    Ok(JValue::Int(i32::from(
+        get(vm, args[0], "finished") == JValue::Int(1),
+    )))
 }
 fn finish(vm: &mut Vm, args: &[JValue]) -> R {
-    super::lifecycle::destroy(vm,args[0])?;
+    super::lifecycle::destroy(vm, args[0])?;
     set(vm, args[0], "finished", JValue::Int(1));
     Ok(JValue::Null)
 }
@@ -37,18 +39,53 @@ fn event(vm: &mut Vm, key: &str) -> R {
     Ok(event)
 }
 pub fn install(vm: &mut Vm) -> Result<(), String> {
-    vm.define_host_class("Landroidx/lifecycle/LifecycleOwner;").map_err(|e| e.to_string())?;
-    let observer = vm.define_host_class("Landroidx/lifecycle/LifecycleObserver;").map_err(|e| e.to_string())?;
-    let default_observer = vm.define_host_class("Landroidx/lifecycle/DefaultLifecycleObserver;").map_err(|e| e.to_string())?;
-    vm.classes[default_observer as usize].interfaces.push(observer);
-    register(vm, ACTIVITY, "getLifecycle", "()Landroidx/lifecycle/Lifecycle;", true, lifecycle)?;
+    vm.define_host_class("Landroidx/lifecycle/LifecycleOwner;")
+        .map_err(|e| e.to_string())?;
+    let observer = vm
+        .define_host_class("Landroidx/lifecycle/LifecycleObserver;")
+        .map_err(|e| e.to_string())?;
+    let default_observer = vm
+        .define_host_class("Landroidx/lifecycle/DefaultLifecycleObserver;")
+        .map_err(|e| e.to_string())?;
+    vm.classes[default_observer as usize]
+        .interfaces
+        .push(observer);
+    register(
+        vm,
+        ACTIVITY,
+        "getLifecycle",
+        "()Landroidx/lifecycle/Lifecycle;",
+        true,
+        lifecycle,
+    )?;
     for name in ["addObserver", "removeObserver"] {
-        register(vm, LIFECYCLE, name, "(Landroidx/lifecycle/LifecycleObserver;)V", true, no_android_lifecycle)?;
+        register(
+            vm,
+            LIFECYCLE,
+            name,
+            "(Landroidx/lifecycle/LifecycleObserver;)V",
+            true,
+            no_android_lifecycle,
+        )?;
     }
     for name in ["isFinishing", "isDestroyed"] {
-        register(vm, "Landroidx/appcompat/app/AppCompatActivity;", name, "()Z", true, is_finished)?;
+        register(
+            vm,
+            "Landroidx/appcompat/app/AppCompatActivity;",
+            name,
+            "()Z",
+            true,
+            is_finished,
+        )?;
     }
-    register(vm, "Landroidx/appcompat/app/AppCompatActivity;", "finish", "()V", true, finish)?;
+    register(
+        vm,
+        "Landroidx/appcompat/app/AppCompatActivity;",
+        "finish",
+        "()V",
+        true,
+        finish,
+    )?;
     let main = vm.define_host_class(MAIN).map_err(|e| e.to_string())?;
     let activity = vm
         .ensure_class_by_desc("Landroidx/appcompat/app/AppCompatActivity;")
@@ -64,19 +101,37 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         |vm, _| event(vm, "reloadHomeEvent"),
     )?;
     register(
-        vm, COMPANION, "getBookmarksUpdatedEvent", "()Lcom/lagradost/cloudstream3/utils/Event;",
-        true, |vm, _| event(vm, "bookmarksUpdatedEvent"),
+        vm,
+        COMPANION,
+        "getBookmarksUpdatedEvent",
+        "()Lcom/lagradost/cloudstream3/utils/Event;",
+        true,
+        |vm, _| event(vm, "bookmarksUpdatedEvent"),
     )?;
     register(
-        vm, COMPANION, "getAfterPluginsLoadedEvent", "()Lcom/lagradost/cloudstream3/utils/Event;",
-        true, |vm, _| event(vm, "afterPluginsLoadedEvent"),
+        vm,
+        COMPANION,
+        "getAfterPluginsLoadedEvent",
+        "()Lcom/lagradost/cloudstream3/utils/Event;",
+        true,
+        |vm, _| event(vm, "afterPluginsLoadedEvent"),
     )?;
     register(
-        vm, COMPANION, "getMainPluginsLoadedEvent", "()Lcom/lagradost/cloudstream3/utils/Event;",
-        true, |vm, _| event(vm, "mainPluginsLoadedEvent"),
+        vm,
+        COMPANION,
+        "getMainPluginsLoadedEvent",
+        "()Lcom/lagradost/cloudstream3/utils/Event;",
+        true,
+        |vm, _| event(vm, "mainPluginsLoadedEvent"),
     )?;
-    register(vm, COMPANION, "getReloadAccountEvent", "()Lcom/lagradost/cloudstream3/utils/Event;",
-        true, |vm,_| event(vm, "reloadAccountEvent"))?;
+    register(
+        vm,
+        COMPANION,
+        "getReloadAccountEvent",
+        "()Lcom/lagradost/cloudstream3/utils/Event;",
+        true,
+        |vm, _| event(vm, "reloadAccountEvent"),
+    )?;
     let companion = new(vm, COMPANION).map_err(|e| format!("{e:?}"))?;
     let field = (vm.intern("Companion"), vm.intern(COMPANION));
     vm.classes[main as usize]
