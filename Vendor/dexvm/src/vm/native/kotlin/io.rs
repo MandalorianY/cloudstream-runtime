@@ -5,7 +5,9 @@ fn buffered_reader(vm: &mut Vm, source: JValue) -> R {
     if matches!(payload(vm, source), Some(Native::BufferedReader { .. })) {
         return Ok(source);
     }
-    let class = vm.ensure_class_by_desc("Ljava/io/BufferedReader;").map_err(nat_fatal)?;
+    let class = vm
+        .ensure_class_by_desc("Ljava/io/BufferedReader;")
+        .map_err(nat_fatal)?;
     let reader = JValue::Obj(vm.alloc_instance(class).map_err(nat_fatal)?);
     inv_virt(vm, reader, "<init>", "(Ljava/io/Reader;)V", &[source])?;
     Ok(reader)
@@ -14,19 +16,37 @@ fn buffered_reader(vm: &mut Vm, source: JValue) -> R {
 // A reader sequence is lazy, single-use, and never owns/automatically closes its reader.
 // Map-backed iterator state is traced by the ordinary guest collector.
 fn reader_line_sequence(vm: &mut Vm, args: &[JValue]) -> R {
-    if args[0].is_null_ref() { return Err(npe(vm)); }
-    let iterator = alloc(vm, "Lkotlin/io/LinesSequence$iterator$1;", Native::Map(vec![
-        (JValue::Int(0), args[0]), (JValue::Int(1), JValue::Null), (JValue::Int(2), JValue::Int(0))
-    ]))?;
-    alloc(vm, "Lkotlin/sequences/Sequence;", Native::IteratorSequence { iterator: Some(iterator) })
+    if args[0].is_null_ref() {
+        return Err(npe(vm));
+    }
+    let iterator = alloc(
+        vm,
+        "Lkotlin/io/LinesSequence$iterator$1;",
+        Native::Map(vec![
+            (JValue::Int(0), args[0]),
+            (JValue::Int(1), JValue::Null),
+            (JValue::Int(2), JValue::Int(0)),
+        ]),
+    )?;
+    alloc(
+        vm,
+        "Lkotlin/sequences/Sequence;",
+        Native::IteratorSequence {
+            iterator: Some(iterator),
+        },
+    )
 }
 fn reader_has_next(vm: &mut Vm, args: &[JValue]) -> R {
     let (reader, pending, done) = match payload(vm, args[0]) {
         Some(Native::Map(fields)) if fields.len() == 3 => (fields[0].1, fields[1].1, fields[2].1),
         _ => return Err(npe(vm)),
     };
-    if !pending.is_null_ref() { return Ok(JValue::Int(1)); }
-    if done == JValue::Int(1) { return Ok(JValue::Int(0)); }
+    if !pending.is_null_ref() {
+        return Ok(JValue::Int(1));
+    }
+    if done == JValue::Int(1) {
+        return Ok(JValue::Int(0));
+    }
     let line = inv_virt(vm, reader, "readLine", "()Ljava/lang/String;", &[])?;
     if let Some(Native::Map(fields)) = payload_mut(vm, args[0]) {
         fields[1].1 = line;
@@ -36,7 +56,11 @@ fn reader_has_next(vm: &mut Vm, args: &[JValue]) -> R {
 }
 fn reader_next_line(vm: &mut Vm, args: &[JValue]) -> R {
     if reader_has_next(vm, args)?.is_zero() {
-        return Err(guest_exception(vm, "Ljava/util/NoSuchElementException;", "No more lines"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/util/NoSuchElementException;",
+            "No more lines",
+        ));
     }
     if let Some(Native::Map(fields)) = payload_mut(vm, args[0]) {
         let line = fields[1].1;
@@ -47,8 +71,12 @@ fn reader_next_line(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 /// Close once, giving the original read or callback error priority over close errors.
-fn visit_lines(vm: &mut Vm, source: JValue, mut visit: impl FnMut(&mut Vm, JValue) -> Result<(), NatErr>,
-               collect_transients: bool) -> R {
+fn visit_lines(
+    vm: &mut Vm,
+    source: JValue,
+    mut visit: impl FnMut(&mut Vm, JValue) -> Result<(), NatErr>,
+    collect_transients: bool,
+) -> R {
     let floor = vm.arena.generation;
     let reader = buffered_reader(vm, source)?;
     let result = (|| {
@@ -59,7 +87,9 @@ fn visit_lines(vm: &mut Vm, source: JValue, mut visit: impl FnMut(&mut Vm, JValu
                 vm.collect_since(floor, &[reader.as_obj()]);
             }
             let line = inv_virt(vm, reader, "readLine", "()Ljava/lang/String;", &[])?;
-            if line.is_null() { break; }
+            if line.is_null() {
+                break;
+            }
             visit(vm, line)?;
             lines += 1;
         }
@@ -70,22 +100,34 @@ fn visit_lines(vm: &mut Vm, source: JValue, mut visit: impl FnMut(&mut Vm, JValu
 
 fn read_lines(vm: &mut Vm, args: &[JValue]) -> R {
     let mut lines = Vec::new();
-    visit_lines(vm, args[0], |vm, line| {
-        if lines.len() == lines.capacity() {
-            let additional = lines.capacity().max(4);
-            vm.check_array_allocation("Ljava/lang/String;", lines.len() + additional).map_err(nat_fatal)?;
-            lines.try_reserve_exact(additional).map_err(|_| ioe(vm, "Reader has too many lines"))?;
-        }
-        lines.push(line);
-        Ok(())
-    }, false)?;
+    visit_lines(
+        vm,
+        args[0],
+        |vm, line| {
+            if lines.len() == lines.capacity() {
+                let additional = lines.capacity().max(4);
+                vm.check_array_allocation("Ljava/lang/String;", lines.len() + additional)
+                    .map_err(nat_fatal)?;
+                lines
+                    .try_reserve_exact(additional)
+                    .map_err(|_| ioe(vm, "Reader has too many lines"))?;
+            }
+            lines.push(line);
+            Ok(())
+        },
+        false,
+    )?;
     list_alloc(vm, lines)
 }
 
 fn read_text(vm: &mut Vm, args: &[JValue]) -> R {
     let reader = args[0];
     if reader.is_null() {
-        return Err(guest_exception(vm, "Ljava/lang/IllegalStateException;", "null Reader in readText"));
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IllegalStateException;",
+            "null Reader in readText",
+        ));
     }
     if let Some(Native::Reader(text)) = payload(vm, reader) {
         return alloc(vm, "Ljava/lang/String;", Native::Str(text.clone()));
@@ -96,7 +138,13 @@ fn read_text(vm: &mut Vm, args: &[JValue]) -> R {
     })?;
     let mut output = Vec::new();
     loop {
-        let count = inv_virt(vm, reader, "read", "([CII)I", &[buffer, JValue::Int(0), JValue::Int(CAP)])?;
+        let count = inv_virt(
+            vm,
+            reader,
+            "read",
+            "([CII)I",
+            &[buffer, JValue::Int(0), JValue::Int(CAP)],
+        )?;
         let count = int_of(vm, count);
         if count <= 0 {
             break;
@@ -135,14 +183,23 @@ fn file_write_text(vm: &mut Vm, args: &[JValue]) -> R {
         normalize_charset(&jstr(vm, args[2])?).ok_or_else(|| ioe(vm, "unsupported charset"))?
     };
     let length = peek_str(vm, args[1]).map(str::len).ok_or_else(|| npe(vm))?;
-    let bound = if charset.starts_with("UTF-16") { length.saturating_mul(2).saturating_add(2) } else { length };
-    vm.execution.check_exact_allocation(bound).map_err(nat_fatal)?;
+    let bound = if charset.starts_with("UTF-16") {
+        length.saturating_mul(2).saturating_add(2)
+    } else {
+        length
+    };
+    vm.execution
+        .check_exact_allocation(bound)
+        .map_err(nat_fatal)?;
     let value = jstr(vm, args[1])?;
     let data = match charset.as_str() {
         "UTF-8" => value.into_bytes(),
         "US-ASCII" | "ISO-8859-1" => {
             let max = if charset == "US-ASCII" { 127 } else { 255 };
-            value.chars().map(|ch| if ch as u32 <= max { ch as u8 } else { b'?' }).collect()
+            value
+                .chars()
+                .map(|ch| if ch as u32 <= max { ch as u8 } else { b'?' })
+                .collect()
         }
         "UTF-16" | "UTF-16LE" | "UTF-16BE" => {
             let mut data = Vec::with_capacity(bound);
@@ -150,15 +207,21 @@ fn file_write_text(vm: &mut Vm, args: &[JValue]) -> R {
                 data.extend_from_slice(&[0xfe, 0xff]);
             }
             for unit in value.encode_utf16() {
-                let bytes = if charset == "UTF-16LE" { unit.to_le_bytes() } else { unit.to_be_bytes() };
+                let bytes = if charset == "UTF-16LE" {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                };
                 data.extend_from_slice(&bytes);
             }
             data
         }
         _ => return Err(ioe(vm, "unsupported charset")),
     };
-    crate::vm::native::private_files::write(vm, &path, data.len() as u64, || std::fs::write(&path, data))?
-        .map_err(|error| ioe(vm, error.to_string()))?;
+    crate::vm::native::private_files::write(vm, &path, data.len() as u64, || {
+        std::fs::write(&path, data)
+    })?
+    .map_err(|error| ioe(vm, error.to_string()))?;
     Ok(JValue::Null)
 }
 
@@ -194,13 +257,17 @@ fn file_read_lines(vm: &mut Vm, args: &[JValue]) -> R {
 #[cfg(feature = "android")]
 fn file_for_each_line(vm: &mut Vm, args: &[JValue]) -> R {
     let callback = args[2];
-    if callback.is_null_ref() { return Err(npe(vm)); }
+    if callback.is_null_ref() {
+        return Err(npe(vm));
+    }
     // The mask follows the lambda, unlike readLines$default.
     let mask = args.get(3).copied().unwrap_or(JValue::Int(0));
     let text = read_private_file_text(vm, &[args[0], args[1], mask])?;
     let floor = vm.arena.generation;
     for (count, line) in file_lines(&text).enumerate() {
-        if count % 128 == 0 { vm.collect_since(floor, &[callback.as_obj()]); }
+        if count % 128 == 0 {
+            vm.collect_since(floor, &[callback.as_obj()]);
+        }
         let value = vm.alloc_string(line);
         invoke_one(vm, callback, value)?;
     }
@@ -210,7 +277,10 @@ fn file_for_each_line(vm: &mut Vm, args: &[JValue]) -> R {
 #[cfg(all(test, feature = "android"))]
 #[test]
 fn private_file_lines_preserve_empty_lines_without_a_trailing_phantom() {
-    assert_eq!(file_lines("a\r\n\nb\rc\r\n").collect::<Vec<_>>(), ["a", "", "b", "c"]);
+    assert_eq!(
+        file_lines("a\r\n\nb\rc\r\n").collect::<Vec<_>>(),
+        ["a", "", "b", "c"]
+    );
     assert_eq!(file_lines("").count(), 0);
     assert_eq!(file_lines("\r\r\n").collect::<Vec<_>>(), ["", ""]);
 }
@@ -245,7 +315,11 @@ fn read_bytes(vm: &mut Vm, args: &[JValue]) -> R {
         _ => return Err(npe(vm)),
     };
     let class = vm.ensure_class_by_desc("[B").map_err(nat_fatal)?;
-    Ok(JValue::Obj(vm.arena.alloc(class, vec![], Some(Native::Array(ArrayData::Byte(data))))))
+    Ok(JValue::Obj(vm.arena.alloc(
+        class,
+        vec![],
+        Some(Native::Array(ArrayData::Byte(data))),
+    )))
 }
 
 fn copy_to_default(vm: &mut Vm, args: &[JValue]) -> R {
@@ -317,30 +391,68 @@ mod tests {
         let class = vm.ensure_class_by_desc("Ljava/io/StringReader;").unwrap();
         let source = JValue::Obj(vm.alloc_instance(class).unwrap());
         let text = new_str(&mut vm, "header\r\n\r😀é\nlast\n");
-        vm.invoke_virtual_args(source, "<init>", "(Ljava/lang/String;)V", vec![text]).unwrap();
+        vm.invoke_virtual_args(source, "<init>", "(Ljava/lang/String;)V", vec![text])
+            .unwrap();
         let reader = buffered_reader(&mut vm, source).unwrap();
-        let sequence = vm.invoke_static("Lkotlin/io/TextStreamsKt;", "lineSequence",
-            "(Ljava/io/BufferedReader;)Lkotlin/sequences/Sequence;", vec![reader]).unwrap();
+        let sequence = vm
+            .invoke_static(
+                "Lkotlin/io/TextStreamsKt;",
+                "lineSequence",
+                "(Ljava/io/BufferedReader;)Lkotlin/sequences/Sequence;",
+                vec![reader],
+            )
+            .unwrap();
         // Constructing a sequence does not consume the header.
-        let header = vm.invoke_virtual_args(reader, "readLine", "()Ljava/lang/String;", vec![]).unwrap();
+        let header = vm
+            .invoke_virtual_args(reader, "readLine", "()Ljava/lang/String;", vec![])
+            .unwrap();
         assert_eq!(jstr(&mut vm, header).unwrap(), "header");
-        let iterator = vm.invoke_virtual_args(sequence, "iterator", "()Ljava/util/Iterator;", vec![]).unwrap();
-        assert!(vm.invoke_virtual_args(sequence, "iterator", "()Ljava/util/Iterator;", vec![]).is_err());
+        let iterator = vm
+            .invoke_virtual_args(sequence, "iterator", "()Ljava/util/Iterator;", vec![])
+            .unwrap();
+        assert!(vm
+            .invoke_virtual_args(sequence, "iterator", "()Ljava/util/Iterator;", vec![])
+            .is_err());
         vm.collect_since(0, &[sequence.as_obj(), iterator.as_obj()]);
         for expected in ["", "😀é", "last"] {
             for _ in 0..2 {
-                assert_eq!(vm.invoke_virtual_args(iterator, "hasNext", "()Z", vec![]).unwrap().as_int(), 1);
+                assert_eq!(
+                    vm.invoke_virtual_args(iterator, "hasNext", "()Z", vec![])
+                        .unwrap()
+                        .as_int(),
+                    1
+                );
             }
-            let line = vm.invoke_virtual_args(iterator, "next", "()Ljava/lang/Object;", vec![]).unwrap();
+            let line = vm
+                .invoke_virtual_args(iterator, "next", "()Ljava/lang/Object;", vec![])
+                .unwrap();
             assert_eq!(jstr(&mut vm, line).unwrap(), expected);
         }
-        assert_eq!(vm.invoke_virtual_args(iterator, "hasNext", "()Z", vec![]).unwrap().as_int(), 0);
-        assert!(vm.invoke_virtual_args(iterator, "next", "()Ljava/lang/Object;", vec![]).is_err());
+        assert_eq!(
+            vm.invoke_virtual_args(iterator, "hasNext", "()Z", vec![])
+                .unwrap()
+                .as_int(),
+            0
+        );
+        assert!(vm
+            .invoke_virtual_args(iterator, "next", "()Ljava/lang/Object;", vec![])
+            .is_err());
         // A new one-shot sequence over the same still-open reader observes EOF.
         let again = reader_line_sequence(&mut vm, &[reader]).unwrap();
-        let empty = vm.invoke_static("Lkotlin/sequences/SequencesKt;", "toList",
-            "(Lkotlin/sequences/Sequence;)Ljava/util/List;", vec![again]).unwrap();
-        assert_eq!(vm.invoke_virtual_args(empty, "size", "()I", vec![]).unwrap().as_int(), 0);
+        let empty = vm
+            .invoke_static(
+                "Lkotlin/sequences/SequencesKt;",
+                "toList",
+                "(Lkotlin/sequences/Sequence;)Ljava/util/List;",
+                vec![again],
+            )
+            .unwrap();
+        assert_eq!(
+            vm.invoke_virtual_args(empty, "size", "()I", vec![])
+                .unwrap()
+                .as_int(),
+            0
+        );
         assert!(reader_line_sequence(&mut vm, &[JValue::Null]).is_err());
     }
     #[test]
@@ -349,21 +461,34 @@ mod tests {
         let class = vm.ensure_class_by_desc("Ljava/io/StringReader;").unwrap();
         let reader = JValue::Obj(vm.alloc_instance(class).unwrap());
         let text = new_str(&mut vm, "a\r\n\r😀é\nlast\n");
-        vm.invoke_virtual_args(reader, "<init>", "(Ljava/lang/String;)V", vec![text]).unwrap();
-        let lines = vm.invoke_static(
-            "Lkotlin/io/TextStreamsKt;",
-            "readLines",
-            "(Ljava/io/Reader;)Ljava/util/List;",
-            vec![reader],
-        ).unwrap();
-        let size = vm.invoke_virtual_args(lines, "size", "()I", vec![]).unwrap();
+        vm.invoke_virtual_args(reader, "<init>", "(Ljava/lang/String;)V", vec![text])
+            .unwrap();
+        let lines = vm
+            .invoke_static(
+                "Lkotlin/io/TextStreamsKt;",
+                "readLines",
+                "(Ljava/io/Reader;)Ljava/util/List;",
+                vec![reader],
+            )
+            .unwrap();
+        let size = vm
+            .invoke_virtual_args(lines, "size", "()I", vec![])
+            .unwrap();
         assert_eq!(size.as_int(), 4);
         for (index, expected) in ["a", "", "😀é", "last"].iter().enumerate() {
-            let value = vm.invoke_virtual_args(
-                lines, "get", "(I)Ljava/lang/Object;", vec![JValue::Int(index as i32)]
-            ).unwrap();
+            let value = vm
+                .invoke_virtual_args(
+                    lines,
+                    "get",
+                    "(I)Ljava/lang/Object;",
+                    vec![JValue::Int(index as i32)],
+                )
+                .unwrap();
             assert_eq!(jstr(&mut vm, value).unwrap(), *expected);
         }
-        assert!(matches!(payload(&vm, reader), Some(Native::CharacterReader { closed: true, .. })));
+        assert!(matches!(
+            payload(&vm, reader),
+            Some(Native::CharacterReader { closed: true, .. })
+        ));
     }
 }

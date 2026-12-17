@@ -17,7 +17,9 @@ fn check_not_null_parameter(vm: &mut Vm, args: &[JValue]) -> R {
 fn check_expression_value_is_not_null(vm: &mut Vm, args: &[JValue]) -> R {
     if args[0].is_null_ref() {
         let expression = jstr(vm, args[1])?;
-        return Err(NatErr::Throw(vm.err_ise(format!("{expression} must not be null"))));
+        return Err(NatErr::Throw(
+            vm.err_ise(format!("{expression} must not be null")),
+        ));
     }
     Ok(JValue::Null)
 }

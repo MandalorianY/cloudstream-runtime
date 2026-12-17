@@ -21,9 +21,9 @@ fn boxed_mark_now(vm: &mut Vm, _args: &[JValue]) -> R {
 }
 
 fn elapsed(vm: &mut Vm, args: &[JValue]) -> R {
-    Ok(JValue::Long(
-        super::time::encode_ns(i128::from(reading(vm)) - i128::from(long_of(vm, args[0]))),
-    ))
+    Ok(JValue::Long(super::time::encode_ns(
+        i128::from(reading(vm)) - i128::from(long_of(vm, args[0])),
+    )))
 }
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {

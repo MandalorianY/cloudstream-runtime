@@ -49,16 +49,26 @@ fn regex_replace(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn match_result(
-    vm: &mut Vm, pattern: std::rc::Rc<Regex>, text: std::rc::Rc<String>,
+    vm: &mut Vm,
+    pattern: std::rc::Rc<Regex>,
+    text: std::rc::Rc<String>,
     groups: Vec<Option<(usize, usize)>>,
 ) -> R {
     // Capture zero is the entire match; its end is the next search position.
     let Some(&Some((start, end))) = groups.first() else {
         return Err(iae(vm, "missing whole match"));
     };
-    alloc(vm, "Lkotlin/text/MatcherMatchResult;", Native::Matcher(MatcherState {
-        pattern, text, pos: end, last: Some((start, end)), groups,
-    }))
+    alloc(
+        vm,
+        "Lkotlin/text/MatcherMatchResult;",
+        Native::Matcher(MatcherState {
+            pattern,
+            text,
+            pos: end,
+            last: Some((start, end)),
+            groups,
+        }),
+    )
 }
 
 fn regex_replace_function(vm: &mut Vm, args: &[JValue]) -> R {
@@ -242,9 +252,13 @@ fn stringskt_starts_with_offset_default(vm: &mut Vm, args: &[JValue]) -> R {
 
 /// `StringsKt.isBlank(CharSequence)`.
 fn parse_or_null<T: GuestPrimitive + std::str::FromStr>(
-    vm: &mut Vm, value: JValue, read: fn(&Vm, JValue) -> Option<&str>,
+    vm: &mut Vm,
+    value: JValue,
+    read: fn(&Vm, JValue) -> Option<&str>,
 ) -> R {
-    let Some(text) = read(vm, value) else { return Err(npe(vm)); };
+    let Some(text) = read(vm, value) else {
+        return Err(npe(vm));
+    };
     match text.trim().parse::<T>() {
         Ok(number) => box_value(vm, number),
         Err(_) => Ok(JValue::Null),
@@ -266,7 +280,8 @@ fn stringskt_to_int_radix_or_null(vm: &mut Vm, args: &[JValue]) -> R {
 fn stringskt_char_list(vm: &mut Vm, args: &[JValue]) -> R {
     let text = charseq_of(vm, args[0])?;
     let count = text.encode_utf16().count();
-    vm.check_array_allocation("Ljava/lang/Character;", count).map_err(nat_fatal)?;
+    vm.check_array_allocation("Ljava/lang/Character;", count)
+        .map_err(nat_fatal)?;
     let mut chars = Vec::with_capacity(count);
     for unit in text.encode_utf16() {
         chars.push(box_value::<u16>(vm, unit)?);
@@ -316,13 +331,21 @@ fn stringskt_remove_surrounding(vm: &mut Vm, args: &[JValue]) -> R {
     let value = jstr(vm, args[0])?;
     let prefix = charseq_of(vm, args[1])?;
     let suffix = args.get(2).map(|arg| charseq_of(vm, *arg)).transpose()?;
-    match value.strip_prefix(&prefix).and_then(|rest| rest.strip_suffix(suffix.as_deref().unwrap_or(&prefix))) {
+    match value
+        .strip_prefix(&prefix)
+        .and_then(|rest| rest.strip_suffix(suffix.as_deref().unwrap_or(&prefix)))
+    {
         Some(stripped) => Ok(new_str(vm, stripped)),
         None => Ok(args[0]),
     }
 }
 
-fn text_matches(text: &str, part: &str, ignore: bool, test: impl FnOnce(&str, &str) -> bool) -> bool {
+fn text_matches(
+    text: &str,
+    part: &str,
+    ignore: bool,
+    test: impl FnOnce(&str, &str) -> bool,
+) -> bool {
     if ignore {
         test(&text.to_lowercase(), &part.to_lowercase())
     } else {
@@ -330,18 +353,40 @@ fn text_matches(text: &str, part: &str, ignore: bool, test: impl FnOnce(&str, &s
     }
 }
 
-const CONTAINS: NativeFn = typed!(|s: seq, part: seq, ignore: raw_int|
-    text_matches(s, part, ignore != 0, |s, p| s.contains(p)));
-const STARTS_WITH: NativeFn = typed!(|s: seq, part: seq, ignore: raw_int|
-    text_matches(s, part, ignore != 0, |s, p| s.starts_with(p)));
-const ENDS_WITH: NativeFn = typed!(|s: seq, part: seq, ignore: raw_int|
-    text_matches(s, part, ignore != 0, |s, p| s.ends_with(p)));
+const CONTAINS: NativeFn =
+    typed!(
+        |s: seq, part: seq, ignore: raw_int| text_matches(s, part, ignore != 0, |s, p| s
+            .contains(p))
+    );
+const STARTS_WITH: NativeFn =
+    typed!(
+        |s: seq, part: seq, ignore: raw_int| text_matches(s, part, ignore != 0, |s, p| s
+            .starts_with(p))
+    );
+const ENDS_WITH: NativeFn =
+    typed!(
+        |s: seq, part: seq, ignore: raw_int| text_matches(s, part, ignore != 0, |s, p| s
+            .ends_with(p))
+    );
 
 // The synthetic signatures use different default masks.
-const STARTS_WITH_DEFAULT: NativeFn = typed!(|s: seq, part: seq, ignore: raw_int, mask: raw_int|
-    text_matches(s, part, ignore != 0 && mask & 4 == 0, |s, p| s.starts_with(p)));
-const CONTAINS_DEFAULT: NativeFn = typed!(|s: seq, part: seq, ignore: raw_int, mask: raw_int|
-    text_matches(s, part, ignore != 0 && mask & 2 == 0, |s, p| s.contains(p)));
+const STARTS_WITH_DEFAULT: NativeFn = typed!(
+    |s: seq, part: seq, ignore: raw_int, mask: raw_int| text_matches(
+        s,
+        part,
+        ignore != 0 && mask & 4 == 0,
+        |s, p| s.starts_with(p)
+    )
+);
+const CONTAINS_DEFAULT: NativeFn =
+    typed!(
+        |s: seq, part: seq, ignore: raw_int, mask: raw_int| text_matches(
+            s,
+            part,
+            ignore != 0 && mask & 2 == 0,
+            |s, p| s.contains(p)
+        )
+    );
 
 fn stringskt_ends_with_default(vm: &mut Vm, args: &[JValue]) -> R {
     let ignore_case = if int_of(vm, args[3]) & 2 != 0 {
@@ -372,25 +417,41 @@ impl Substring {
 
     fn character(self, vm: &mut Vm, args: &[JValue]) -> R {
         let text = jstr(vm, args[0])?;
-        let invalid = if self == Self::After && args.len() > 3 { char::REPLACEMENT_CHARACTER } else { '\0' };
+        let invalid = if self == Self::After && args.len() > 3 {
+            char::REPLACEMENT_CHARACTER
+        } else {
+            '\0'
+        };
         let ch = char::from_u32(int_of(vm, args[1]) as u32).unwrap_or(invalid);
         let mut buf = [0; 4];
         self.finish(vm, args, &text, ch.encode_utf8(&mut buf), jstr)
     }
 
     fn string(self, vm: &mut Vm, args: &[JValue]) -> R {
-        let read = if self == Self::After { charseq_of } else { jstr };
+        let read = if self == Self::After {
+            charseq_of
+        } else {
+            jstr
+        };
         let text = read(vm, args[0])?;
         let delimiter = read(vm, args[1])?;
         self.finish(vm, args, &text, &delimiter, read)
     }
 
     fn finish(
-        self, vm: &mut Vm, args: &[JValue], text: &str, delimiter: &str,
+        self,
+        vm: &mut Vm,
+        args: &[JValue],
+        text: &str,
+        delimiter: &str,
         read: fn(&mut Vm, JValue) -> Result<String, NatErr>,
     ) -> R {
         let masked = args.get(3).is_some_and(|&mask| int_of(vm, mask) & 2 != 0);
-        let fallback = if masked { None } else { Some(read(vm, args[2])?) };
+        let fallback = if masked {
+            None
+        } else {
+            Some(read(vm, args[2])?)
+        };
         // The plain afterLast overload treats an empty delimiter as missing.
         let result = if delimiter.is_empty() && self == Self::AfterLast && args.len() == 3 {
             None
@@ -406,8 +467,16 @@ impl Substring {
 fn substring_after_default(vm: &mut Vm, args: &[JValue]) -> R {
     let text = charseq_of(vm, args[0])?;
     let delimiter = charseq_of(vm, args[1])?;
-    let fallback = if args[3].as_int() & 2 == 0 { Some(charseq_of(vm, args[2])?) } else { None };
-    let result = if delimiter.is_empty() { None } else { Substring::After.select(&text, &delimiter) };
+    let fallback = if args[3].as_int() & 2 == 0 {
+        Some(charseq_of(vm, args[2])?)
+    } else {
+        None
+    };
+    let result = if delimiter.is_empty() {
+        None
+    } else {
+        Substring::After.select(&text, &delimiter)
+    };
     let out = result.map(str::to_owned).or(fallback).unwrap_or(text);
     alloc(vm, "Ljava/lang/String;", Native::Str(out))
 }
@@ -533,32 +602,59 @@ fn stringskt_last_index_of(vm: &mut Vm, args: &[JValue]) -> R {
     let text = charseq_of(vm, args[0])?;
     let needle = charseq_of(vm, args[1])?;
     let mask = args.get(4).map_or(0, |v| int_of(vm, *v));
-    let start = if mask & 2 != 0 { u16len(&text) as i32 - 1 } else { int_of(vm, args[2]) };
-    if start < 0 { return Ok(JValue::Int(-1)); }
-    if needle.is_empty() { return Ok(JValue::Int(start.min(u16len(&text) as i32))); }
+    let start = if mask & 2 != 0 {
+        u16len(&text) as i32 - 1
+    } else {
+        int_of(vm, args[2])
+    };
+    if start < 0 {
+        return Ok(JValue::Int(-1));
+    }
+    if needle.is_empty() {
+        return Ok(JValue::Int(start.min(u16len(&text) as i32)));
+    }
     let ignore_case = mask & 4 == 0 && int_of(vm, args[3]) != 0;
     let end = (start as usize).saturating_add(u16len(&needle));
     let mut units = 0;
-    let boundary = text.char_indices().find_map(|(i, c)| {
-        units += c.len_utf16();
-        (units > end).then_some(i)
-    }).unwrap_or(text.len());
+    let boundary = text
+        .char_indices()
+        .find_map(|(i, c)| {
+            units += c.len_utf16();
+            (units > end).then_some(i)
+        })
+        .unwrap_or(text.len());
     let hay = &text[..boundary];
-    let found = if ignore_case { rfind_ignore_case(hay, &needle) } else { hay.rfind(&needle) };
+    let found = if ignore_case {
+        rfind_ignore_case(hay, &needle)
+    } else {
+        hay.rfind(&needle)
+    };
     Ok(JValue::Int(found.map_or(-1, |i| u16len(&text[..i]) as i32)))
 }
 
 fn stringskt_trim_margin_default(vm: &mut Vm, args: &[JValue]) -> R {
     let text = jstr(vm, args[0])?.replace("\r\n", "\n").replace('\r', "\n");
-    let prefix = if args[2].as_int() & 1 != 0 { "|".to_owned() } else { jstr(vm, args[1])? };
-    if prefix.trim().is_empty() { return Err(iae(vm, "blank margin prefix")); }
+    let prefix = if args[2].as_int() & 1 != 0 {
+        "|".to_owned()
+    } else {
+        jstr(vm, args[1])?
+    };
+    if prefix.trim().is_empty() {
+        return Err(iae(vm, "blank margin prefix"));
+    }
     let mut lines = text.split('\n').peekable();
     let mut result = String::new();
     let mut first = true;
-    if lines.peek().is_some_and(|s| s.trim().is_empty()) { lines.next(); }
+    if lines.peek().is_some_and(|s| s.trim().is_empty()) {
+        lines.next();
+    }
     while let Some(line) = lines.next() {
-        if lines.peek().is_none() && line.trim().is_empty() { break; }
-        if !first { result.push('\n'); }
+        if lines.peek().is_none() && line.trim().is_empty() {
+            break;
+        }
+        if !first {
+            result.push('\n');
+        }
         first = false;
         result.push_str(line.trim_start().strip_prefix(&prefix).unwrap_or(line));
     }
@@ -568,19 +664,34 @@ fn stringskt_trim_margin_default(vm: &mut Vm, args: &[JValue]) -> R {
 fn stringskt_index_of_any_default(vm: &mut Vm, args: &[JValue]) -> R {
     let text = charseq_of(vm, args[0])?;
     let mask = args[4].as_int();
-    let start = if mask & 2 != 0 { 0 } else { args[2].as_int().max(0) as usize };
+    let start = if mask & 2 != 0 {
+        0
+    } else {
+        args[2].as_int().max(0) as usize
+    };
     let ignore = mask & 4 == 0 && args[3].as_int() != 0;
     require_payload!(vm, args[1] => Native::Array(ArrayData::Char(chars)));
     let fold = |c: u16| {
-        if !ignore { return c; }
-        char::from_u32(u32::from(c)).and_then(|v| {
-            let mut upper = v.to_uppercase();
-            let first = upper.next()?;
-            if upper.next().is_some() { Some(c) } else { first.to_lowercase().next().map(|ch| ch as u16) }
-        }).unwrap_or(c)
+        if !ignore {
+            return c;
+        }
+        char::from_u32(u32::from(c))
+            .and_then(|v| {
+                let mut upper = v.to_uppercase();
+                let first = upper.next()?;
+                if upper.next().is_some() {
+                    Some(c)
+                } else {
+                    first.to_lowercase().next().map(|ch| ch as u16)
+                }
+            })
+            .unwrap_or(c)
     };
     let needles: std::collections::HashSet<_> = chars.iter().copied().map(fold).collect();
-    let i = text.encode_utf16().skip(start).position(|c| needles.contains(&fold(c)));
+    let i = text
+        .encode_utf16()
+        .skip(start)
+        .position(|c| needles.contains(&fold(c)));
     Ok(JValue::Int(i.map_or(-1, |i| (start + i) as i32)))
 }
 
@@ -613,7 +724,9 @@ fn stringskt_trim_indent(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn stringskt_equals(vm: &mut Vm, args: &[JValue]) -> R {
     if args[0].is_null_ref() || args[1].is_null_ref() {
-        return Ok(JValue::Int(i32::from(args[0].is_null_ref() && args[1].is_null_ref())));
+        return Ok(JValue::Int(i32::from(
+            args[0].is_null_ref() && args[1].is_null_ref(),
+        )));
     }
     let left = jstr(vm, args[0])?;
     let right = jstr(vm, args[1])?;
@@ -634,7 +747,9 @@ fn string_search(text: &str, needle: &str, start: usize, ignore_case: bool) -> i
     let mut units = 0;
     let mut suffix = text;
     while units < start {
-        let Some(ch) = suffix.chars().next() else { return -1; };
+        let Some(ch) = suffix.chars().next() else {
+            return -1;
+        };
         units += ch.len_utf16();
         suffix = &suffix[ch.len_utf8()..];
     }
@@ -650,11 +765,19 @@ fn stringskt_index_of_char_default(vm: &mut Vm, args: &[JValue]) -> R {
     let text = charseq_of(vm, args[0])?;
     let needle = int_of(vm, args[1]) as u16;
     let mask = int_of(vm, args[4]);
-    let start = if mask & 2 != 0 { 0 } else { int_of(vm, args[2]).max(0) as usize };
+    let start = if mask & 2 != 0 {
+        0
+    } else {
+        int_of(vm, args[2]).max(0) as usize
+    };
     let ignore = mask & 4 == 0 && int_of(vm, args[3]) != 0;
     let found = text.encode_utf16().skip(start).position(|unit| {
-        if unit == needle { return true; }
-        if !ignore { return false; }
+        if unit == needle {
+            return true;
+        }
+        if !ignore {
+            return false;
+        }
         match (char::from_u32(unit.into()), char::from_u32(needle.into())) {
             (Some(a), Some(b)) => a.to_lowercase().eq(b.to_lowercase()),
             _ => false,
@@ -666,8 +789,12 @@ fn stringskt_index_of_char_default(vm: &mut Vm, args: &[JValue]) -> R {
 fn stringskt_index_of_string_default(vm: &mut Vm, args: &[JValue]) -> R {
     let mask = int_of(vm, args[4]);
     let mut values = [args[0], args[1], args[2], args[3]];
-    if mask & 2 != 0 { values[2] = JValue::Int(0); }
-    if mask & 4 != 0 { values[3] = JValue::Int(0); }
+    if mask & 2 != 0 {
+        values[2] = JValue::Int(0);
+    }
+    if mask & 4 != 0 {
+        values[3] = JValue::Int(0);
+    }
     stringskt_index_of(vm, &values)
 }
 
@@ -816,7 +943,8 @@ fn match_groups_iterator(vm: &mut Vm, args: &[JValue]) -> R {
         .map(|index| match_groups_get(vm, &[args[0], JValue::Int(index)]))
         .collect::<Result<Vec<_>, _>>()?;
     let list = list_alloc(vm, groups)?;
-    vm.invoke_virtual_args(list, "iterator", "()Ljava/util/Iterator;", vec![]).map_err(nat_fatal)
+    vm.invoke_virtual_args(list, "iterator", "()Ljava/util/Iterator;", vec![])
+        .map_err(nat_fatal)
 }
 
 fn match_group_get_value(vm: &mut Vm, args: &[JValue]) -> R {
@@ -940,7 +1068,8 @@ fn stringskt_replace_char_default(vm: &mut Vm, args: &[JValue]) -> R {
 // char present in the (sparse) trim character array.
 fn stringskt_trim_start(vm: &mut Vm, args: &[JValue]) -> R {
     let s = jstr(vm, args[0])?;
-    let trim = require_payload!(vm, args[1] => Native::Array(ArrayData::Char(chars)) => chars.clone());
+    let trim =
+        require_payload!(vm, args[1] => Native::Array(ArrayData::Char(chars)) => chars.clone());
     let r = s.trim_start_matches(|c: char| trim.contains(&(c as u16)));
     alloc(vm, "Ljava/lang/String;", Native::Str(r.to_string()))
 }
@@ -1013,8 +1142,13 @@ fn stringskt_ends_with_char_default(vm: &mut Vm, args: &[JValue]) -> R {
 
 // Keep the existing scalar-count semantics without building a Vec<char>.
 fn tail_start(s: &str, count: i32) -> usize {
-    if count <= 0 { return s.len(); }
-    s.char_indices().rev().nth(count as usize - 1).map_or(0, |(i, _)| i)
+    if count <= 0 {
+        return s.len();
+    }
+    s.char_indices()
+        .rev()
+        .nth(count as usize - 1)
+        .map_or(0, |(i, _)| i)
 }
 
 fn stringskt_repeat(vm: &mut Vm, args: &[JValue]) -> R {
@@ -1099,7 +1233,11 @@ fn stringskt_chunked(vm: &mut Vm, args: &[JValue]) -> R {
 fn stringskt_first(vm: &mut Vm, args: &[JValue]) -> R {
     let s = charseq_of(vm, args[0])?;
     let Some(ch) = s.chars().next() else {
-        return Err(guest_exception(vm, "Ljava/util/NoSuchElementException;", "Char sequence is empty."));
+        return Err(guest_exception(
+            vm,
+            "Ljava/util/NoSuchElementException;",
+            "Char sequence is empty.",
+        ));
     };
     Ok(JValue::Int(ch as u32 as i32))
 }
@@ -1107,7 +1245,11 @@ fn stringskt_first(vm: &mut Vm, args: &[JValue]) -> R {
 fn stringskt_last(vm: &mut Vm, args: &[JValue]) -> R {
     let s = charseq_of(vm, args[0])?;
     let Some(ch) = s.chars().next_back() else {
-        return Err(guest_exception(vm, "Ljava/util/NoSuchElementException;", "Char sequence is empty."));
+        return Err(guest_exception(
+            vm,
+            "Ljava/util/NoSuchElementException;",
+            "Char sequence is empty.",
+        ));
     };
     Ok(JValue::Int(ch as u32 as i32))
 }
@@ -1115,8 +1257,12 @@ fn stringskt_last(vm: &mut Vm, args: &[JValue]) -> R {
 fn stringskt_zip(vm: &mut Vm, args: &[JValue]) -> R {
     let left = charseq_of(vm, args[0])?;
     let right = charseq_of(vm, args[1])?;
-    let count = left.encode_utf16().count().min(right.encode_utf16().count());
-    vm.check_array_allocation("Lkotlin/Pair;", count).map_err(nat_fatal)?;
+    let count = left
+        .encode_utf16()
+        .count()
+        .min(right.encode_utf16().count());
+    vm.check_array_allocation("Lkotlin/Pair;", count)
+        .map_err(nat_fatal)?;
     let mut pairs = Vec::with_capacity(count);
     for (left, right) in left.encode_utf16().zip(right.encode_utf16()) {
         let left = box_value::<u16>(vm, left)?;
@@ -1141,7 +1287,14 @@ fn stringskt_trim_end(vm: &mut Vm, args: &[JValue]) -> R {
 fn capitalize_preserves_the_rest_of_the_string() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let input = vm.alloc_string("myAPI");
-    let output = vm.invoke_static("Lkotlin/text/StringsKt;", "capitalize", "(Ljava/lang/String;)Ljava/lang/String;", vec![input]).unwrap();
+    let output = vm
+        .invoke_static(
+            "Lkotlin/text/StringsKt;",
+            "capitalize",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            vec![input],
+        )
+        .unwrap();
     assert_eq!(peek_str(&vm, output), Some("MyAPI"));
 }
 
@@ -1150,7 +1303,10 @@ fn stringskt_capitalize(vm: &mut Vm, args: &[JValue]) -> R {
     let mut chars = s.chars();
     let out = match chars.next() {
         Some(first) if first.is_lowercase() => {
-            let tag = args.get(1).map(|locale| locale_tag(vm, *locale)).unwrap_or_default();
+            let tag = args
+                .get(1)
+                .map(|locale| locale_tag(vm, *locale))
+                .unwrap_or_default();
             let prefix = match (first, tag.split('-').next()) {
                 ('i', Some("tr" | "az")) => "İ".to_owned(),
                 ('ß', _) => "Ss".to_owned(),
@@ -1236,7 +1392,12 @@ fn stringskt_index_of(vm: &mut Vm, args: &[JValue]) -> R {
     let needle = jstr(vm, args[1])?;
     let start = int_of(vm, args[2]).max(0) as usize;
     let ignore_case = int_of(vm, args[3]) != 0;
-    Ok(JValue::Int(string_search(&text, &needle, start, ignore_case)))
+    Ok(JValue::Int(string_search(
+        &text,
+        &needle,
+        start,
+        ignore_case,
+    )))
 }
 
 /// `StringsKt.withIndex(CharSequence)` — materializes a List of
@@ -1333,11 +1494,27 @@ fn stringskt_decode_to_string(vm: &mut Vm, args: &[JValue]) -> R {
         }
         _ => return Err(npe(vm)),
     };
-    let start = if mask & 1 == 0 { int_of(vm, args[1]) } else { 0 };
-    let end = if mask & 2 == 0 { int_of(vm, args[2]) } else { bytes.len() as i32 };
-    let range = bytes.get(start as usize..end as usize).ok_or_else(|| ioobe(vm, end))?;
+    let start = if mask & 1 == 0 {
+        int_of(vm, args[1])
+    } else {
+        0
+    };
+    let end = if mask & 2 == 0 {
+        int_of(vm, args[2])
+    } else {
+        bytes.len() as i32
+    };
+    let range = bytes
+        .get(start as usize..end as usize)
+        .ok_or_else(|| ioobe(vm, end))?;
     if mask & 4 == 0 && bool_of(vm, args[3]) {
-        let text = std::str::from_utf8(range).map_err(|_| guest_exception(vm, "Ljava/nio/charset/CharacterCodingException;", "malformed UTF-8"))?;
+        let text = std::str::from_utf8(range).map_err(|_| {
+            guest_exception(
+                vm,
+                "Ljava/nio/charset/CharacterCodingException;",
+                "malformed UTF-8",
+            )
+        })?;
         return Ok(new_str(vm, text));
     }
     Ok(new_str(vm, &String::from_utf8_lossy(range)))
@@ -1420,7 +1597,11 @@ fn stringskt_random(vm: &mut Vm, args: &[JValue]) -> R {
     let s = charseq_of(vm, args[0])?;
     let chars: Vec<char> = s.chars().collect();
     if chars.is_empty() {
-        return Err(guest_exception(vm, "Ljava/util/NoSuchElementException;", "Char sequence is empty."));
+        return Err(guest_exception(
+            vm,
+            "Ljava/util/NoSuchElementException;",
+            "Char sequence is empty.",
+        ));
     }
     let index = super::collections::kotlin_random_index(vm, args[1], chars.len() as i32)?;
     Ok(JValue::Int(chars[index as usize] as u32 as i32))

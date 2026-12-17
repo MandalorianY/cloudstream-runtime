@@ -23,12 +23,26 @@ fn whole(raw: i64, scale: i128) -> i64 {
     }
 }
 pub(crate) fn timeout_ms(raw: i64) -> i64 {
-    if raw <= 0 { 0 } else { whole(raw, 1_000_000).max(1) }
+    if raw <= 0 {
+        0
+    } else {
+        whole(raw, 1_000_000).max(1)
+    }
 }
 fn from_unit(vm: &mut Vm, value: i64, unit: JValue) -> R {
-    const FACTORS: [i128; 7] = [1, 1000, 1_000_000, 1_000_000_000, 60_000_000_000, 3_600_000_000_000, 86_400_000_000_000];
+    const FACTORS: [i128; 7] = [
+        1,
+        1000,
+        1_000_000,
+        1_000_000_000,
+        60_000_000_000,
+        3_600_000_000_000,
+        86_400_000_000_000,
+    ];
     require_payload!(vm, unit => Native::Enum { ordinal, .. });
-    let Some(factor) = FACTORS.get(*ordinal as usize) else { return Err(iae(vm, "invalid duration unit")); };
+    let Some(factor) = FACTORS.get(*ordinal as usize) else {
+        return Err(iae(vm, "invalid duration unit"));
+    };
     Ok(JValue::Long(encode_ns(i128::from(value) * factor)))
 }
 
@@ -110,9 +124,11 @@ pub(super) fn kotlin_instant_parse_or_null(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn duration_minus(vm: &mut Vm, args: &[JValue]) -> R {
-    let (a,b) = (long_of(vm, args[0]), long_of(vm, args[1]));
+    let (a, b) = (long_of(vm, args[0]), long_of(vm, args[1]));
     if matches!(a, i64::MAX | NEG_INF) {
-        if a == b { return Err(iae(vm, "undefined infinite duration difference")); }
+        if a == b {
+            return Err(iae(vm, "undefined infinite duration difference"));
+        }
         return Ok(JValue::Long(a));
     }
     Ok(JValue::Long(match b {
@@ -195,7 +211,11 @@ fn duration_to_string_impl(vm: &mut Vm, args: &[JValue]) -> R {
     let millis = whole(raw, 1_000_000);
     if millis == 0 && raw != 0 {
         let ns = nanos(raw);
-        let text = if ns.abs() < 1000 { format!("{ns}ns") } else { format!("{}us", ns as f64 / 1000.0) };
+        let text = if ns.abs() < 1000 {
+            format!("{ns}ns")
+        } else {
+            format!("{}us", ns as f64 / 1000.0)
+        };
         return Ok(new_str(vm, &text));
     }
     Ok(new_str(vm, &format_duration_millis(millis)))
@@ -245,7 +265,11 @@ fn instant_from_seconds_int(vm: &mut Vm, args: &[JValue]) -> R {
 fn epoch_seconds_floor_before_the_epoch() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
     let value = alloc(&mut vm, "Lkotlin/time/Instant;", Native::EpochMillis(-1)).unwrap();
-    assert_eq!(vm.invoke_virtual_args(value, "getEpochSeconds", "()J", vec![]).unwrap(), JValue::Long(-1));
+    assert_eq!(
+        vm.invoke_virtual_args(value, "getEpochSeconds", "()J", vec![])
+            .unwrap(),
+        JValue::Long(-1)
+    );
 }
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
@@ -297,7 +321,7 @@ mod tests {
     use super::*;
     #[test]
     fn duration_precision_and_bounds() {
-        for (ns, ms) in [(1, 1), (100_000_000,100), (1_000_000_000,1000), (-1,0)] {
+        for (ns, ms) in [(1, 1), (100_000_000, 100), (1_000_000_000, 1000), (-1, 0)] {
             assert_eq!(timeout_ms(encode_ns(ns)), ms);
         }
         assert_eq!(encode_ns(MAX_NS) & 1, 0);

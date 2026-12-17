@@ -7,5 +7,13 @@ pub(crate) fn unit_instance(vm: &mut Vm) -> JValue {
 }
 
 pub(crate) fn lazy_enum_value(vm: &mut Vm, class: &str, name: &str, ordinal: i32) -> JValue {
-    alloc(vm, class, Native::Enum { name: name.into(), ordinal }).unwrap_or(JValue::Null)
+    alloc(
+        vm,
+        class,
+        Native::Enum {
+            name: name.into(),
+            ordinal,
+        },
+    )
+    .unwrap_or(JValue::Null)
 }
