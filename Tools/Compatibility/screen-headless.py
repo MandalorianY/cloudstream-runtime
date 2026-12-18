@@ -183,7 +183,7 @@ def main():
         else:
             pending.append(row)
 
-    saved_count = 0
+    saved_count = None
     saved_at = None
 
     def save(*, force=False):
@@ -248,7 +248,8 @@ def main():
     finally:
         save(force=True)
     if args.resolve_only and any(
-        not row["providers"]
+        row.get("blocked")
+        or not row["providers"]
         or any(p["resolution"]["status"] != "resolved" for p in row["providers"])
         for row in rows
     ):

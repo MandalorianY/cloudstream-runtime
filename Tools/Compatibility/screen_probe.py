@@ -48,9 +48,9 @@ def prefix_pairs(stage_result):
         isinstance(prefix, str) for prefix in prefixes
     ):
         raise ValueError("invalid prefix list")
-    if "source_prefix_indices" not in stage_result:
-        return list(enumerate(prefixes))
-    indices = stage_result["source_prefix_indices"]
+    if not prefixes and "source_prefix_indices" not in stage_result:
+        return []
+    indices = stage_result.get("source_prefix_indices", list(range(len(prefixes))))
     count = stage_result.get("output_count")
     if (
         not isinstance(indices, list)
@@ -211,9 +211,13 @@ def inspect(row, args, catalog, queries):
             return report
         data = json.loads(proc.stdout)
         if (
-            data.get("transport")
+            not isinstance(data, dict)
+            or data.get("transport")
             != ("fixture_replay" if replay_dir else "headless_https")
             or not valid_probes(data)
+            or not isinstance(data.get("settings"), dict)
+            or not isinstance(data.get("providers"), list)
+            or any(not isinstance(provider.get("name"), str) for provider in data["providers"])
             or (resolve_only and data.get("resolve_only") is not True)
         ):
             raise ValueError("incomplete phase sequence")
@@ -275,7 +279,8 @@ def episode_matches(details, target):
 
 
 def resolution(phases, *, from_home, target_episode=None):
-    name = "home" if from_home else "search"
+    entry = "home" if from_home else "search"
+    name = entry
     if phases[name]["status"] == "output_observed":
         name = (
             "details" if phases["details"]["status"] != "output_observed" else "streams"
@@ -283,7 +288,7 @@ def resolution(phases, *, from_home, target_episode=None):
     stage_result = phases[name]
     status = stage_result["status"]
     if status == "links_only":
-        status = "partial" if stage_result.get("partial") else "resolved"
+        status = "resolved"
     count = phases["streams"].get("output_count", 0)
     if target_episode is not None and name == "streams":
         if (
@@ -291,10 +296,11 @@ def resolution(phases, *, from_home, target_episode=None):
             or stage_result.get("input") != "episode"
         ):
             name, status, count = "details", "episode_not_found", 0
-        elif status == "resolved" and any(
-            phases[p].get("partial") for p in ("search", "details")
-        ):
-            status = "partial"
+    if status == "resolved":
+        for phase in (entry, "details", "streams"):
+            if phases[phase].get("partial"):
+                name, status = phase, "partial"
+                break
     result = {
         "phase": name,
         "status": status,
