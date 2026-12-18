@@ -1,9 +1,6 @@
-use probe_compatibility::{episodes, first_episode};
+//! Manual runtime probe for local packages and explicitly supplied SDK files.
+use super::probe_compatibility::{episodes, first_episode, ProbeStorage};
 use serde_json::Value;
-use std::collections::BTreeSet;
-
-mod probe_compatibility;
-mod tool_sdk;
 
 struct BrowserProbeChild(std::process::Child);
 impl Drop for BrowserProbeChild {
@@ -13,28 +10,7 @@ impl Drop for BrowserProbeChild {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
-    if args
-        .first()
-        .is_some_and(|argument| argument == "--stdlib-native-classes")
-    {
-        return print_stdlib_native_classes();
-    }
-    if let Some(mode @ ("--compatibility-offline" | "--compatibility-observations")) =
-        args.first().map(String::as_str)
-    {
-        return probe_compatibility::run(&args[1..], None, mode == "--compatibility-observations");
-    }
-    if args
-        .first()
-        .is_some_and(|argument| argument == "--compatibility-headless")
-    {
-        let [_, python, worker, ..] = args.as_slice() else {
-            return Err("missing desktop HTTP transport".into());
-        };
-        return probe_compatibility::run(&args[3..], Some((python, worker)), false);
-    }
+pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() < 2 {
         return Err("Usage: runtime-probe PACKAGE SDK.dex [LIBRARY.dex ...]".into());
     }
@@ -61,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Ok(path) = std::env::var("CLOUDSTREAM_PROBE_SETTINGS_REQUEST") {
             request["query"] = Value::String(std::fs::read_to_string(path)?);
         }
-        let storage = probe_compatibility::ProbeStorage::new()?;
+        let storage = ProbeStorage::new()?;
         let host = extension_runtime_core::HostCapabilities {
             private_files: Some(storage.private_files()),
             ..Default::default()
@@ -433,23 +409,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    Ok(())
-}
-
-fn print_stdlib_native_classes() -> Result<(), Box<dyn std::error::Error>> {
-    let mut vm = dexvm::vm::Vm::new(Vec::new(), Box::new(std::io::sink()))?;
-    vm.register_natives();
-    let mut classes: BTreeSet<_> = dexvm::vm::class::SHIM_CLASSES
-        .iter()
-        .map(|shim| shim.desc)
-        .collect();
-    classes.extend(vm.natives.keys().map(|&(class, _, _)| vm.str_of(class)));
-    for class in classes
-        .into_iter()
-        .filter(|class| class.starts_with("Lkotlin/"))
-    {
-        println!("{}.class", &class[1..class.len() - 1]);
-    }
     Ok(())
 }
 
