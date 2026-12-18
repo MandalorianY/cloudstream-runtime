@@ -7,6 +7,7 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
+PORTABLE_RUST = ("Core", "Adapters", "Bridge", "Libraries")
 
 
 def check(root):
@@ -32,7 +33,8 @@ def check(root):
         "Bridge",
         "Contracts",
         "Hosts",
-        "Support",
+        "Libraries",
+        "Tools",
         "scripts",
         "Vendor/dexvm/src",
     ]:
@@ -104,12 +106,7 @@ def check(root):
                         number,
                         "generic host depends on an ecosystem or application model",
                     )
-                if path.suffix == ".rs" and folder in (
-                    "Core",
-                    "Adapters",
-                    "Bridge",
-                    "Contracts",
-                ):
+                if path.suffix == ".rs" and folder in (*PORTABLE_RUST, "Contracts"):
                     if re.search(
                         r"\btarget_(?:os|vendor|family)\s*=|\bcfg!?\s*\(\s*(?:windows|unix)\b",
                         line,
@@ -152,7 +149,7 @@ def check(root):
                         path, number, "execution core depends on an ecosystem adapter"
                     )
                 if (
-                    folder in ["Hosts", "Contracts", "Support"]
+                    folder in ["Hosts", "Contracts", "Libraries"]
                     and not path.is_relative_to(apple_adapter)
                     and re.search(
                         r"\b(?:cs|er)_runtime_\w+|\bimport\s+(?:CloudstreamRuntime|ExtensionRuntime)\b",
@@ -211,11 +208,10 @@ def check(root):
         ):
             continue
         manifest = tomllib.loads(path.read_text())
-        if path.relative_to(root).parts[0] in (
-            "Core",
-            "Adapters",
-            "Bridge",
-        ) and manifest.get("target"):
+        if (
+            path.relative_to(root).parts[0] in PORTABLE_RUST
+            and manifest.get("target")
+        ):
             report(path, 1, "target-specific dependencies belong in a host binding")
         entries = list(dependencies(manifest))
         entries.extend(manifest.get("workspace", {}).get("dependencies", {}).items())

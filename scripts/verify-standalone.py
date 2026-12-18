@@ -108,6 +108,20 @@ def main():
         subprocess.run(
             [
                 "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "cloudstream-runtime",
+                "--bin",
+                "runtime-probe",
+            ],
+            cwd=runtime,
+            env=environment,
+            check=True,
+        )
+        subprocess.run(
+            [
+                "cargo",
                 "check",
                 "--locked",
                 "--manifest-path",
