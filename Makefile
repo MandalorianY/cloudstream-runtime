@@ -19,16 +19,15 @@ fixtures-build:
 fixtures-verify:
 	@$(PYTHON) scripts/fixture_inventory.py --check
 
-test: check
+test: sdk-verify fixtures-verify check
 	$(PYTHON) -m unittest discover -s Tests -p 'test_*.py'
 	cargo test --locked --workspace --lib
 	cargo test --locked -p cloudstream-runtime --bin runtime-probe
 
-verify: check repository-check
-	$(PYTHON) scripts/verify-standalone.py
-
-verify-ios: check repository-check
-	$(PYTHON) scripts/verify-standalone.py --ios
+verify verify-ios: sdk-verify
+	$(MAKE) fixtures-build
+	$(MAKE) check repository-check
+	$(PYTHON) scripts/verify-standalone.py $(if $(filter verify-ios,$@),--ios)
 
 build-ios:
 	bash scripts/build-library.sh
@@ -37,7 +36,7 @@ build-ios:
 check-android:
 	@bash scripts/check-android.sh
 
-platform-report:
+platform-report: sdk-verify fixtures-verify
 	$(PYTHON) -m unittest discover -s Tests -p 'test_capabilities.py'
 	$(PYTHON) -m unittest discover -s Tests -p 'test_apple_exports.py'
 	$(PYTHON) -m unittest discover -s Tests -p 'test_platform_report.py'
@@ -63,7 +62,7 @@ security-check:
 	cargo audit
 
 .PHONY: sdk-check readiness
-sdk-check:
+sdk-check: sdk-verify
 	$(PYTHON) scripts/build-sdk-libraries.py --check
 
 readiness: security-check verify conformance

@@ -1,10 +1,11 @@
 import copy
+import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from Conformance.Runner import matrix
 
@@ -116,6 +117,10 @@ class PlatformReport(unittest.TestCase):
 
     def test_failed_probe_writes_both_reports_even_when_groups_pass(self):
         expected = json.loads((ROOT / "Expected/host.json").read_text())
+        fixture = json.loads((ROOT / "Fixtures/host.json").read_text())["package"]
+        expected["package"]["fingerprint"] = hashlib.sha256(
+            (ROOT.parents[1] / fixture["archive"]).read_bytes()
+        ).hexdigest()
         expected["http"] = json.loads((ROOT / "Expected/network.json").read_text())
         expected["capabilities"] = {
             "dex": {"status": "failed", "evidence": "fixture rejected"}
@@ -138,6 +143,7 @@ class PlatformReport(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
+                check=False,
             )
             self.assertEqual(result.returncode, 1, result.stderr)
             report = json.loads((folder / "report.json").read_text())

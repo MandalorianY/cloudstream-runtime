@@ -124,11 +124,15 @@ fn main() -> Result<(), String> {
         println!("{}", Value::Array(results));
         return Ok(());
     }
-    let mut session = Session::open(
-        bytes,
-        "10749c7e29f4a52ce8e8db428980d9fdd221c61c604856d491d606a00dc92298",
-        host,
-    )?;
+    let receipt: Value =
+        serde_json::from_str(include_str!("../../Tests/Fixtures/.built-fixtures.json"))
+            .map_err(|e| format!("invalid fixture build receipt: {e}"))?;
+    let fingerprint = |file: &str| {
+        receipt["files"][file]
+            .as_str()
+            .ok_or_else(|| format!("fixture build receipt has no fingerprint for {file}"))
+    };
+    let mut session = Session::open(bytes, fingerprint("concurrent-lookup.cs3")?, host)?;
     assert_eq!(session.run("discover", None)?.as_array().unwrap().len(), 1);
     assert!(session.run("search", Some("fixture"))?["items"].is_array());
     // This fixture returns no catalog rows. Real consumers pass item.url to details,
@@ -142,7 +146,7 @@ fn main() -> Result<(), String> {
     session.run("describe", None)?;
     let mut settings = Session::open(
         include_bytes!("../../Tests/Fixtures/custom-settings.cs3"),
-        "31432fea47df020be3747f950b55646614b96e3716b8728e48bed7596e2cf195",
+        fingerprint("custom-settings.cs3")?,
         HostCapabilities::default(),
     )?;
     assert!(settings.run("preferences", None)?["interface"].is_object());
