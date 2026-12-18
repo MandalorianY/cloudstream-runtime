@@ -1,9 +1,9 @@
-use super::*;
+use crate::vm::*;
 
 impl Vm {
     // ---- encoded values ----
 
-    pub(super) fn enc_to_value(
+    pub(in crate::vm) fn enc_to_value(
         &mut self,
         ev: &EncodedValue,
         dex_idx: u32,

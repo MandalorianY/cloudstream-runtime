@@ -2,8 +2,10 @@
 
 use crate::vm::value::JValue;
 
+mod allocation;
 mod arena;
 mod arrays;
+mod garbage_collection;
 mod native_payload;
 mod roots;
 mod state;

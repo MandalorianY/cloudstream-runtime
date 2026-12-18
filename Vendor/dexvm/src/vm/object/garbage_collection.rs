@@ -1,4 +1,4 @@
-use super::*;
+use crate::vm::*;
 
 impl Vm {
     // ---- garbage collection ----
@@ -21,7 +21,11 @@ impl Vm {
 
     /// Callers outside the current interpreter entry can hold opaque handles in native
     /// locals. Preserve every older slot and its outgoing edges until that entry returns.
-    pub(super) fn collect_since(&mut self, protected_generation: usize, extra: &[u32]) -> usize {
+    pub(in crate::vm) fn collect_since(
+        &mut self,
+        protected_generation: usize,
+        extra: &[u32],
+    ) -> usize {
         let n = self.arena.objects.len();
         if n == 0 {
             return 0;

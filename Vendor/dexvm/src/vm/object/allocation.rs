@@ -1,4 +1,4 @@
-use super::*;
+use crate::vm::*;
 
 impl Vm {
     // ---- objects ----
@@ -176,7 +176,7 @@ impl Vm {
         Ok(JValue::Obj(o))
     }
 
-    pub(super) fn primitive_class_obj(&mut self, code: u8) -> Result<JValue, JvmError> {
+    pub(in crate::vm) fn primitive_class_obj(&mut self, code: u8) -> Result<JValue, JvmError> {
         if let Some(&object) = self.primitive_class_objects.get(&code) {
             return Ok(JValue::Obj(object));
         }

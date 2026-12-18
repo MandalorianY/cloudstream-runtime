@@ -3,6 +3,14 @@
 //! Shim classes supply the host-provided JVM surface (`java.lang.*`,
 //! A shim class has no bytecode: every method resolves to a native function.
 
+mod assignability;
+mod encoded_values;
+mod fields;
+mod host_classes;
+mod loading;
+mod lookup;
+mod method_resolution;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 

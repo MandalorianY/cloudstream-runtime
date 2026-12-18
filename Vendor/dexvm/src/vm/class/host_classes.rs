@@ -1,7 +1,7 @@
-use super::*;
+use crate::vm::*;
 
 impl Vm {
-    pub(super) fn shim_or_native(&self, desc: &str) -> bool {
+    pub(in crate::vm) fn shim_or_native(&self, desc: &str) -> bool {
         if class::SHIM_CLASSES.iter().any(|d| d.desc == desc) {
             return true;
         }
@@ -21,7 +21,7 @@ impl Vm {
         self.load_shim_class(id)
     }
 
-    pub(super) fn load_shim_class(&mut self, desc_id: u32) -> Result<u32, JvmError> {
+    pub(in crate::vm) fn load_shim_class(&mut self, desc_id: u32) -> Result<u32, JvmError> {
         let desc = self.str_of(desc_id).to_string();
         let def = SHIM_CLASSES
             .iter()
@@ -181,7 +181,7 @@ impl Vm {
         Ok(id)
     }
 
-    pub(super) fn load_array_class(&mut self, desc_id: u32) -> Result<u32, JvmError> {
+    pub(in crate::vm) fn load_array_class(&mut self, desc_id: u32) -> Result<u32, JvmError> {
         let object = self.ensure_class_by_desc_id(self.hot.object)?;
         let cloneable = self.ensure_class_by_desc("Ljava/lang/Cloneable;")?;
         let serializable = self.ensure_class_by_desc("Ljava/io/Serializable;")?;

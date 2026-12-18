@@ -1,7 +1,11 @@
-use super::*;
+use crate::vm::*;
 
 impl Vm {
-    pub(super) fn load_dex_class(&mut self, dex_idx: u32, def_idx: usize) -> Result<u32, JvmError> {
+    pub(in crate::vm) fn load_dex_class(
+        &mut self,
+        dex_idx: u32,
+        def_idx: usize,
+    ) -> Result<u32, JvmError> {
         let def = self.dex_at(dex_idx).classes[def_idx].clone();
         if let Some(&c) = self.class_by_type.get(&(dex_idx, def.class_idx)) {
             return Ok(c);

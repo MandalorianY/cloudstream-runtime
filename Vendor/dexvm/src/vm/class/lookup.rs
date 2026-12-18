@@ -1,4 +1,4 @@
-use super::*;
+use crate::vm::*;
 
 impl Vm {
     /// The dex file whose id tables the given index refers to.
@@ -17,7 +17,7 @@ impl Vm {
         None
     }
 
-    pub(super) fn class_source_file(&self, desc: &str) -> Option<&str> {
+    pub(in crate::vm) fn class_source_file(&self, desc: &str) -> Option<&str> {
         let (dex_idx, def_idx) = self.class_location(desc)?;
         let dex = self.dex_at(dex_idx);
         let source = dex.classes.get(def_idx)?.source_file_idx;
@@ -62,7 +62,7 @@ impl Vm {
 
     /// Return the declaring class and slot, or the terminal class on a miss.
     /// Callers own interface fallback: inspection must never load Object.
-    pub(super) fn dispatch_slot(
+    pub(in crate::vm) fn dispatch_slot(
         &mut self,
         class: u32,
         key: &(u32, u32),
@@ -93,7 +93,7 @@ impl Vm {
         Ok(result)
     }
 
-    pub(super) fn hierarchy_slot(
+    pub(in crate::vm) fn hierarchy_slot(
         &self,
         mut class: u32,
         key: &(u32, u32),

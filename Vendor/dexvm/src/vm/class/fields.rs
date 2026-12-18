@@ -1,4 +1,4 @@
-use super::*;
+use crate::vm::*;
 
 impl Vm {
     // ---- field resolution ----
@@ -63,7 +63,7 @@ impl Vm {
         Ok(())
     }
 
-    pub(super) fn static_field_owner(
+    pub(in crate::vm) fn static_field_owner(
         &mut self,
         start: u32,
         fr: FieldRef,

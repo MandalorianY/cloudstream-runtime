@@ -1,4 +1,4 @@
-use super::*;
+use crate::vm::*;
 
 impl Vm {
     // ---- prototypes/signatures ----
@@ -52,7 +52,7 @@ impl Vm {
 
     // No host dynamic loading. Let the guest catch linkage failures and
     // choose its own fallback, without marking the method as implemented.
-    pub(super) fn missing_jni(&mut self, name: &str, sig: &str) -> JvmError {
+    pub(in crate::vm) fn missing_jni(&mut self, name: &str, sig: &str) -> JvmError {
         let message = format!("native method {name} {sig} has no JNI bridge (JNI unsupported)");
         JvmError::Uncaught(self.throwable_of("Ljava/lang/UnsatisfiedLinkError;", message))
     }
@@ -138,7 +138,7 @@ impl Vm {
         })
     }
 
-    pub(super) fn search_interfaces(
+    pub(in crate::vm) fn search_interfaces(
         &self,
         class_id: u32,
         key: &(u32, u32),
