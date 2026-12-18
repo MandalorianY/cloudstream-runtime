@@ -61,6 +61,38 @@ class IOSExportTests(unittest.TestCase):
             if path.is_file() and path != self.manifest
         }
 
+    def export_in_process(self, *extra):
+        return subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts/prepare-ios-host.py"),
+                "--in-process-only",
+                "--client-output",
+                str(self.client),
+                "--adapter-manifest",
+                str(self.manifest),
+                *extra,
+            ],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_in_process_export_does_not_require_helper_metadata(self):
+        self.manifest.write_text('{"clientSources": [], "inProcessSources": []}')
+        result = self.export_in_process()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.client / "InProcessRuntimeClient.swift").is_file())
+        self.assertFalse((self.client / "IsolatedRuntimeClient.swift").exists())
+        self.assertFalse((self.client / "RuntimeHelperHandler.swift").exists())
+        self.assertFalse(self.helper.exists())
+
+    def test_in_process_only_rejects_helper_flags_without_writing(self):
+        result = self.export_in_process("--helper-output", str(self.helper))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot be combined", result.stderr)
+        self.assertFalse(self.client.exists())
+        self.assertFalse(self.helper.exists())
+
     def test_missing_helper_source_does_not_partially_update_client(self):
         self.assertEqual(self.export().returncode, 0)
         before = self.snapshot()
