@@ -12,7 +12,14 @@ sdk-fetch:
 sdk-verify:
 	@$(PYTHON) scripts/sdk_inventory.py --check
 
-test: sdk-verify check
+.PHONY: fixtures-fetch fixtures-verify
+fixtures-fetch:
+	@$(PYTHON) scripts/fixture_inventory.py --fetch
+
+fixtures-verify:
+	@$(PYTHON) scripts/fixture_inventory.py --check
+
+test: sdk-verify fixtures-verify check
 	$(PYTHON) -m unittest discover -s Tests -p 'test_*.py'
 	cargo test --locked --workspace --lib
 	cargo test --locked -p cloudstream-runtime --bin runtime-probe
@@ -30,7 +37,7 @@ build-ios:
 check-android:
 	@bash scripts/check-android.sh
 
-platform-report:
+platform-report: sdk-verify fixtures-verify
 	$(PYTHON) -m unittest discover -s Tests -p 'test_capabilities.py'
 	$(PYTHON) -m unittest discover -s Tests -p 'test_apple_exports.py'
 	$(PYTHON) -m unittest discover -s Tests -p 'test_platform_report.py'
@@ -38,7 +45,7 @@ platform-report:
 		$(if $(EVIDENCE),--evidence "$(EVIDENCE)") $(if $(SCAN),--scan "$(SCAN)") $(if $(BASELINE),--baseline "$(BASELINE)") \
 		$(if $(PLATFORM),--platform "$(PLATFORM)") $(if $(HOST_PROBE),--host $(HOST_PROBE))
 
-conformance: sdk-verify platform-report
+conformance: platform-report
 	$(PYTHON) scripts/test-c-host.py
 
 .PHONY: repository-check distribution-check security-check

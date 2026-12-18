@@ -18,12 +18,13 @@
 !Libraries/**
 !scripts/
 !scripts/sdk_inventory.py
+!scripts/fixture_inventory.py
 !Resources/
 !Resources/Cloudstream/
 Resources/Cloudstream/*.dex
 !Tests/
 !Tests/Fixtures/
-!Tests/Fixtures/**
+!Tests/Fixtures/packages.json
 !Tests/Conformance/
 !Tests/Conformance/platforms.json
 !Tests/Conformance/Runner/

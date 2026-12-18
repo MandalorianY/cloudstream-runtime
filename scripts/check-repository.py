@@ -5,9 +5,11 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import tomllib
 from urllib.parse import urlsplit
 
+import fixture_inventory
 import sdk_inventory
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,8 +19,44 @@ REQUIRED = {
 }
 
 
+COMPILED_SUFFIXES = (
+    ".a",
+    ".aar",
+    ".aab",
+    ".apk",
+    ".class",
+    ".cs3",
+    ".dex",
+    ".dll",
+    ".dylib",
+    ".exe",
+    ".jar",
+    ".lib",
+    ".o",
+    ".obj",
+    ".so",
+)
+
+
+def tracked_compiled_files():
+    # Standalone exports have no Git index. Check tracked files in real checkouts.
+    if not (ROOT / ".git").exists():
+        return []
+    paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT, text=True)
+    return [
+        path for path in paths.split("\0") if path.lower().endswith(COMPILED_SUFFIXES)
+    ]
+
+
 def problems(distribution):
+    tracked = tracked_compiled_files()
+    if tracked:
+        yield from (
+            f"{path}: compiled artifact must not be tracked" for path in tracked
+        )
+        return
     sdk_inventory.verify()
+    approved = fixture_inventory.verify()
     for name in (
         "LICENSE",
         "README.md",
@@ -48,10 +86,6 @@ def problems(distribution):
     if package["description"] != (ROOT / "README.md").read_text().split("\n\n")[1]:
         yield "README introduction and Cargo description differ"
     fixtures = ROOT / "Tests/Fixtures"
-    approved = json.loads((fixtures / "packages.json").read_text())
-    for name in approved:
-        if not (fixtures / name).is_file():
-            yield f"{name}: missing original fixture"
     for folder, directories, files in ROOT.walk():
         directories[:] = [
             name for name in directories if name not in {".git", "build", "target"}
@@ -59,12 +93,7 @@ def problems(distribution):
         for name in files:
             if name.lower().endswith((".cs3", ".apk")):
                 path = folder / name
-                if (
-                    folder != fixtures
-                    or path.is_symlink()
-                    or approved.get(name)
-                    != hashlib.sha256(path.read_bytes()).hexdigest()
-                ):
+                if folder != fixtures or path.is_symlink() or name not in approved:
                     yield f"{path.relative_to(ROOT)}: unreviewed package; keep external inputs outside the checkout"
             if not name.endswith(".md"):
                 continue

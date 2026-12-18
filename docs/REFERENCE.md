@@ -82,7 +82,8 @@ dependencies, see [bundled library bytecode](#bundled-library-bytecode).
 ## Verification
 
 Run the smallest check that covers your change. The portable suite runs from
-a copy of this workspace without a consuming application.
+a copy of this workspace without a consuming application. Install the pinned
+SDK and test fixtures first with `make sdk-fetch fixtures-fetch`.
 
 | Command | What it checks |
 | --- | --- |
@@ -93,6 +94,7 @@ a copy of this workspace without a consuming application.
 | `make verify-ios` | Portable checks plus Swift tests and Apple host exports, including the isolated helper. |
 | `make check-android` | Android cross-compilation with the NDK, not Android app parity. |
 | `make sdk-fetch` | Install missing or mismatched SDK binaries; `make sdk-verify` checks binaries, generated bindings and notices offline. |
+| `make fixtures-fetch` | Install pinned test packages and DEX files; `make fixtures-verify` checks the local bytes offline. |
 | `make sdk-check` | Read-only comparison against pinned SDK library inputs. |
 
 A platform profile describes intended support. For measured results, follow the
@@ -127,6 +129,7 @@ Start with a local fixture or point the same command at an unchanged package
 outside the checkout. Never commit third-party packages, signed URLs or live traces.
 
 ```sh
+make fixtures-fetch  # if the test fixtures are not installed
 make diagnose PACKAGE=Tests/Fixtures/concurrent-lookup.cs3
 ```
 

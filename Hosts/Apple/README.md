@@ -55,7 +55,9 @@ python3 scripts/prepare-ios-host.py \
 
 To include both execution modes in one iOS source export, pass
 `--in-process-condition` with the Swift compilation condition for in-process mode.
-Use `stage_apple_tests` for a test target linked with the native library and supply the consumer module name and helper test configuration.
+Run `make fixtures-fetch` before exporting the shared test fixtures. Use
+`stage_apple_tests` for a test target linked with the native library and
+supply the consumer module name and helper test configuration.
 The optional desktop HTTP probe lives in `Tools/Compatibility/headless_http.py`.
 
 For optional iOS isolation, the consumer defines and embeds its signed helper target, defines the matching extension point, links the archive in the helper, and adds `Bridge/include` to its import path. The runtime does not edit Xcode projects or install dependencies. The current application integrates these exports through its existing synchronized folders and build pre-actions.

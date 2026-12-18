@@ -1,4 +1,11 @@
 # Build from the standalone Runtime root.
+FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS python
+FROM python AS fixtures
+WORKDIR /src
+COPY Tests/Fixtures/packages.json Tests/Fixtures/
+COPY scripts/fixture_inventory.py scripts/sdk_inventory.py scripts/
+RUN python3.14 scripts/fixture_inventory.py --fetch
+
 FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends clang libclang-dev pkg-config \
@@ -11,7 +18,7 @@ COPY Contracts/ Contracts/
 COPY Core/ Core/
 COPY Hosts/Reference/ Hosts/Reference/
 COPY Libraries/ Libraries/
-COPY Tests/Fixtures/ Tests/Fixtures/
+COPY --from=fixtures /src/Tests/Fixtures/ Tests/Fixtures/
 COPY Vendor/ Vendor/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --locked --release -p cloudstream-runtime \
@@ -19,7 +26,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && install -D -t /out target/release/runtime-probe \
         target/release/examples/reference target/release/examples/headless
 
-FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+FROM python
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/* \

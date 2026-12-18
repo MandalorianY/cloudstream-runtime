@@ -32,19 +32,37 @@ jobs:
           python-version: "3.14"
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: Resources/Cloudstream/*.dex
-          key: cloudstream-sdk-${{ hashFiles('Adapters/Cloudstream/SDK/inventory.json') }}
-      - run: make sdk-fetch
+          path: |
+            Resources/Cloudstream/*.dex
+            Tests/Fixtures/*.apk
+            Tests/Fixtures/*.cs3
+            Tests/Fixtures/*.dex
+          key: runtime-assets-${{ hashFiles('Adapters/Cloudstream/SDK/inventory.json', 'Tests/Fixtures/packages.json') }}
+      - run: make sdk-fetch fixtures-fetch
       - run: rustup toolchain install stable --profile minimal
       - name: Require reviewed redistribution records
         if: github.event_name == 'workflow_dispatch' && inputs.distribution
         run: make distribution-check
       - name: Install native build and local media test prerequisites
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config ffmpeg
+          has_seekable_ffmpeg() {
+            ffmpeg -hide_banner -protocols 2>/dev/null | sed -n '/^Input:/,/^Output:/p' | grep -Ex '[[:space:]]+fd[[:space:]]*'
+          }
+          missing=()
+          for package in clang libclang-dev pkg-config; do
+            if [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" != 'install ok installed' ]]; then
+              missing+=("$package")
+            fi
+          done
+          if ! has_seekable_ffmpeg; then
+            missing+=(ffmpeg)
+          fi
+          if (( ${#missing[@]} )); then
+            sudo apt-get update
+            sudo apt-get install -y "${missing[@]}"
+          fi
           # Require seekable local input so the decode test cannot silently skip.
-          ffmpeg -hide_banner -protocols | sed -n '/^Input:/,/^Output:/p' | grep -Ex '[[:space:]]+fd[[:space:]]*'
+          has_seekable_ffmpeg
       - name: Check standalone runtime without an Apple SDK
         run: make verify
       - name: Diagnose and replay an original offline extension fixture
@@ -84,9 +102,13 @@ jobs:
           python-version: "3.14"
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: Resources/Cloudstream/*.dex
-          key: cloudstream-sdk-${{ hashFiles('Adapters/Cloudstream/SDK/inventory.json') }}
-      - run: make sdk-fetch
+          path: |
+            Resources/Cloudstream/*.dex
+            Tests/Fixtures/*.apk
+            Tests/Fixtures/*.cs3
+            Tests/Fixtures/*.dex
+          key: runtime-assets-${{ hashFiles('Adapters/Cloudstream/SDK/inventory.json', 'Tests/Fixtures/packages.json') }}
+      - run: make sdk-fetch fixtures-fetch
       - run: rustup toolchain install stable --profile minimal
       - name: Check Swift bindings and both iOS host exports
         run: |

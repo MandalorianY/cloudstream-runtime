@@ -59,8 +59,10 @@ instructions alongside downloads; see [GPLv3 §6](https://opensource.org/license
 Keep third-party notices and verify that a clean export passes `make verify`.
 Do not publish local caches, captures, signing material or private catalogs.
 
-Only original test packages belong in `Tests/Fixtures/`. Review their sources and
-update `Tests/Fixtures/packages.json` with the SHA-256 after rebuilding.
+Only original test packages belong in the fixture inventory. Keep rebuilt
+binaries out of the checkout's tracked files. Review their sources, record the
+SHA-256 in `Tests/Fixtures/packages.json`, and pin reviewed bytes at an immutable
+source in `scripts/fixture_inventory.py`.
 
 ## From an issue to a patch
 

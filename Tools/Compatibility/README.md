@@ -1,7 +1,7 @@
 # Diagnosing a Cloudstream extension
 
-Run these commands from the standalone runtime root after [SDK setup](../../README.md#run-without-an-app). Cargo builds the locked
-probe. The scanner never edits a CS3. Use a public HTTPS repository manifest
+Run these commands from the standalone runtime root after [SDK and fixture
+setup](../../README.md#run-without-an-app). Cargo builds the locked probe. The scanner never edits a CS3. Use a public HTTPS repository manifest
 (not a web page) or a local package. Use only inputs you intend to run:
 the probe runs guest bytecode in a local subprocess, not a security sandbox.
 
@@ -36,12 +36,15 @@ docker build -t cloudstream-runtime -f Tools/Compatibility/Dockerfile .
 docker run --rm --network none cloudstream-runtime
 ```
 
-From the checkout, diagnose the included fixture with no network. Run these
-commands in a POSIX shell (on Windows, use a WSL2 terminal with Docker
+Diagnose a downloaded fixture with no network. For the sample below, run
+`make fixtures-fetch` once in the checkout (requires Python 3.14); to use
+Docker without local Python, substitute your own local CS3 path instead. Run
+the container command in a POSIX shell (on Windows, use a WSL2 terminal with Docker
 integration). The scanner copies the bundled probe to `/tmp`, so that mount
 must allow execution:
 
 ```sh
+test -f Tests/Fixtures/concurrent-lookup.cs3
 mkdir -p results
 docker run --rm --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=128m,exec \

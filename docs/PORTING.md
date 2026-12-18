@@ -1,6 +1,7 @@
 # Implement a host without the Apple app
 
 Start with [the offline reference](../Hosts/Reference/main.rs). Run
+`make sdk-fetch fixtures-fetch` once, then
 `cargo run --locked -p cloudstream-runtime --example reference` and
 `make conformance` in this checkout. The fixture makes eight independent HTTP
 requests against an injected mock. It returns **empty search results, null

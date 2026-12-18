@@ -1,7 +1,11 @@
+import hashlib
+import json
 from pathlib import Path
 import runpy
+import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 api = runpy.run_path(
     str(Path(__file__).resolve().parents[1] / "scripts/apple_exports.py")
@@ -66,6 +70,32 @@ class AppleExports(unittest.TestCase):
             certificate.write_bytes(b"local")
             api["stage_fixtures"](Path(tmp))
             self.assertEqual(certificate.read_bytes(), b"local")
+
+    def test_missing_fixture_preserves_previous_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "runtime"
+            fixtures = root / "Tests/Fixtures"
+            fixtures.mkdir(parents=True)
+            package = fixtures / "reference.cs3"
+            package.write_bytes(b"fixture")
+            (fixtures / "packages.json").write_text(json.dumps({
+                package.name: hashlib.sha256(package.read_bytes()).hexdigest(),
+            }))
+            scripts = root / "scripts"
+            scripts.mkdir()
+            for script in ("fixture_inventory.py", "sdk_inventory.py"):
+                shutil.copyfile(api["ROOT"] / "scripts" / script, scripts / script)
+            out = Path(tmp) / "out"
+            stage_fixtures = api["stage_fixtures"]
+            with patch.dict(stage_fixtures.__globals__, {"ROOT": root}):
+                stage_fixtures(out)
+                record = out / ".runtime-resources.json"
+                previous = record.read_bytes()
+                package.unlink()
+                with self.assertRaisesRegex(ValueError, "make fixtures-fetch"):
+                    stage_fixtures(out)
+            self.assertEqual((out / package.name).read_bytes(), b"fixture")
+            self.assertEqual(record.read_bytes(), previous)
 
     def test_bind_shared_suites_to_a_consumer_module(self):
         with tempfile.TemporaryDirectory() as tmp:

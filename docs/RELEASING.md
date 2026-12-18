@@ -44,6 +44,7 @@ Python 3.14, Rust stable, cargo-audit, Gitleaks and actionlint in addition
 to the [build prerequisites](../README.md#run-without-an-app).
 
 ```sh
+make sdk-fetch fixtures-fetch
 make repository-check
 make security-check
 make verify

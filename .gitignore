@@ -14,3 +14,6 @@ __pycache__/
 *.profraw
 /private/
 /Resources/Cloudstream/*.dex
+/Tests/Fixtures/*.apk
+/Tests/Fixtures/*.cs3
+/Tests/Fixtures/*.dex
