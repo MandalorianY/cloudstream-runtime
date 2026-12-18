@@ -1,16 +1,19 @@
 //! Execute sealed Rhino script scopes in the bundled native JavaScript engine.
 //! Ordinary Rhino contexts continue to use their Java implementations.
 use super::*;
-use crate::vm::{execution::ExecutionControl, object::NativeHeapBudget, FieldRef};
+use crate::vm::FieldRef;
 use rquickjs::{
-    allocator::{Allocator, RustAllocator},
-    function::{Args, Rest},
-    ArrayBuffer, Context, Ctx, Exception, Function, IntoJs, Persistent, Runtime, Value,
+    function::Args, ArrayBuffer, Context, Ctx, Exception, Function, Persistent, Runtime, Value,
 };
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+
+mod allocator;
+use allocator::*;
+mod values;
+use values::*;
 
 const CONTEXT: &str = "Lorg/mozilla/javascript/Context;";
 const OBJECT: &str = "Lorg/mozilla/javascript/NativeObject;";
@@ -19,131 +22,6 @@ const FUNCTION: &str = "Lorg/mozilla/javascript/InterpretedFunction;";
 const BUFFER: &str = "Lorg/mozilla/javascript/typedarrays/NativeArrayBuffer;";
 const UNDEFINED: &str = "Lorg/mozilla/javascript/Undefined;";
 const CALL: &str = "(Lorg/mozilla/javascript/Context;Lorg/mozilla/javascript/Scriptable;Lorg/mozilla/javascript/Scriptable;[Ljava/lang/Object;)Ljava/lang/Object;";
-const MAX_SCRIPT_HEAP: usize = 12 * 1024 * 1024;
-
-struct ScriptAllocator {
-    execution: ExecutionControl,
-    budget: Rc<NativeHeapBudget>,
-    since_check: usize,
-    denied: Rc<Cell<usize>>,
-}
-
-impl ScriptAllocator {
-    // RustAllocator aligns to u64 and stores one aligned size header.
-    const ALIGNMENT: usize = std::mem::align_of::<u64>();
-    const HEADER: usize = if Self::ALIGNMENT > std::mem::size_of::<usize>() {
-        Self::ALIGNMENT
-    } else {
-        std::mem::size_of::<usize>()
-    };
-
-    fn admit(&mut self, size: usize, previous: usize) -> bool {
-        if size > MAX_SCRIPT_HEAP
-            || !self.budget.permits_growth(
-                (size.next_multiple_of(Self::ALIGNMENT) + Self::HEADER).saturating_sub(previous),
-            )
-        {
-            self.denied.set(self.denied.get().max(size));
-            return false;
-        }
-        self.since_check += size;
-        if self.since_check < 64 * 1024 && size < 16 * 1024 {
-            return true;
-        }
-        let growth = std::mem::take(&mut self.since_check);
-        if self.execution.permits_exact_allocation(growth) {
-            return true;
-        }
-        self.denied.set(self.denied.get().max(size));
-        false
-    }
-
-    unsafe fn charged_size(pointer: *mut u8) -> usize {
-        (unsafe { RustAllocator::usable_size(pointer) }) + Self::HEADER
-    }
-
-    fn record(&self, pointer: *mut u8, previous: usize) -> *mut u8 {
-        if !pointer.is_null() {
-            self.budget
-                .resize(previous, unsafe { Self::charged_size(pointer) });
-        }
-        pointer
-    }
-}
-
-// Every pointer and its allocation metadata come from RustAllocator.
-unsafe impl Allocator for ScriptAllocator {
-    fn alloc(&mut self, size: usize) -> *mut u8 {
-        if !self.admit(size, 0) {
-            return std::ptr::null_mut();
-        }
-        self.record(RustAllocator.alloc(size), 0)
-    }
-
-    fn calloc(&mut self, count: usize, size: usize) -> *mut u8 {
-        if !count
-            .checked_mul(size)
-            .is_some_and(|bytes| self.admit(bytes, 0))
-        {
-            return std::ptr::null_mut();
-        }
-        self.record(RustAllocator.calloc(count, size), 0)
-    }
-
-    unsafe fn dealloc(&mut self, pointer: *mut u8) {
-        let previous = unsafe { Self::charged_size(pointer) };
-        unsafe { RustAllocator.dealloc(pointer) };
-        self.budget.resize(previous, 0);
-    }
-
-    unsafe fn realloc(&mut self, pointer: *mut u8, size: usize) -> *mut u8 {
-        if pointer.is_null() {
-            return self.alloc(size);
-        }
-        if size == 0 {
-            unsafe { self.dealloc(pointer) };
-            return std::ptr::null_mut();
-        }
-        let previous = unsafe { Self::charged_size(pointer) };
-        if size > previous - Self::HEADER && !self.admit(size, previous) {
-            return std::ptr::null_mut();
-        }
-        self.record(unsafe { RustAllocator.realloc(pointer, size) }, previous)
-    }
-
-    unsafe fn usable_size(pointer: *mut u8) -> usize {
-        unsafe { RustAllocator::usable_size(pointer) }
-    }
-}
-
-#[test]
-fn script_realms_share_live_bytes_and_return_freed_capacity() {
-    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-    vm.arena.enforce_limits = true;
-    vm.arena.limits.bytes = 128;
-    let budget = vm.arena.native_heap_budget();
-    let allocator = || ScriptAllocator {
-        execution: ExecutionControl::default(),
-        budget: budget.clone(),
-        since_check: 0,
-        denied: Rc::new(Cell::new(0)),
-    };
-    let mut first = allocator();
-    let mut second = allocator();
-    let a = first.alloc(80);
-    assert!(!a.is_null());
-    assert!(second.calloc(1, 48).is_null());
-    let shrunk = unsafe { first.realloc(a, 32) };
-    assert!(!shrunk.is_null());
-    let b = second.calloc(1, 48);
-    assert!(!b.is_null());
-    assert!(unsafe { second.realloc(b, 96) }.is_null());
-    unsafe {
-        first.dealloc(shrunk);
-        second.dealloc(b);
-    }
-    assert_eq!(vm.arena.remaining_charged_bytes(), 128);
-}
 
 struct Scope {
     current: Cell<*mut Vm>,
@@ -437,182 +315,6 @@ fn scope_link(vm: &mut Vm, args: &[JValue]) -> R {
     } else {
         original(vm, args)
     }
-}
-
-fn js_object<'js>(
-    vm: &mut Vm,
-    ctx: &Ctx<'js>,
-    scope: &Rc<Scope>,
-    value: JValue,
-) -> Result<rquickjs::Object<'js>, NatErr> {
-    to_js(vm, ctx, scope, value)
-        .map_err(|error| js_error(vm, ctx, error))?
-        .into_object()
-        .ok_or_else(|| iae(vm, "script value is not an object"))
-}
-
-fn obj_args(vm: &Vm, value: JValue) -> Vec<JValue> {
-    match payload(vm, value) {
-        Some(Native::Array(ArrayData::Obj(values))) => values.clone(),
-        _ => Vec::new(),
-    }
-}
-
-fn from_js(vm: &mut Vm, scope: &Rc<Scope>, value: Value<'_>) -> R {
-    if value.is_null() {
-        return Ok(JValue::Null);
-    }
-    if value.is_undefined() {
-        let owner = vm.intern(UNDEFINED);
-        let name = vm.intern("instance");
-        let ty = vm.intern("Ljava/lang/Object;");
-        return vm
-            .static_field_get(FieldRef {
-                class_desc: owner,
-                name,
-                ty,
-            })
-            .map_err(nat_fatal);
-    }
-    if let Some(string) = value.as_string() {
-        let text = string
-            .to_string()
-            .map_err(|_| iae(vm, "invalid script string"))?;
-        return Ok(vm.alloc_owned_string(text));
-    }
-    if let Some(boolean) = value.as_bool() {
-        return box_value::<bool>(vm, boolean);
-    }
-    if let Some(number) = value.as_number() {
-        return box_value::<f64>(vm, number);
-    }
-    if let Some(buffer) = ArrayBuffer::from_value(value.clone()) {
-        // SAFETY: only check the allocation budget and copy while borrowing JS memory.
-        // Neither operation can execute JS or detach the buffer.
-        let bytes =
-            unsafe { buffer.as_bytes() }.ok_or_else(|| iae(vm, "detached script buffer"))?;
-        vm.check_array_allocation("B", bytes.len())
-            .map_err(nat_fatal)?;
-        let bytes = bytes.iter().map(|&byte| byte as i8).collect::<Vec<_>>();
-        let value = alloc_arr(vm, "B", bytes.len(), || ArrayData::Byte(bytes))?;
-        return stored(vm, BUFFER, Representation::Buffer(value));
-    }
-    let class = if value.is_function() {
-        FUNCTION
-    } else {
-        OBJECT
-    };
-    let ctx = value.ctx().clone();
-    stored(
-        vm,
-        class,
-        Representation::Value(Persistent::save(&ctx, value), scope.clone()),
-    )
-}
-
-fn to_js<'js>(
-    vm: &mut Vm,
-    ctx: &Ctx<'js>,
-    scope: &Rc<Scope>,
-    value: JValue,
-) -> rquickjs::Result<Value<'js>> {
-    match value {
-        JValue::Null => return Ok(Value::new_null(ctx.clone())),
-        JValue::Int(value) => return value.into_js(ctx),
-        JValue::Long(value) => return (value as f64).into_js(ctx),
-        JValue::Float(value) => return value.into_js(ctx),
-        JValue::Double(value) => return value.into_js(ctx),
-        JValue::Obj(_) => {}
-    }
-    match payload(vm, value) {
-        Some(Native::Str(text)) => return text.as_str().into_js(ctx),
-        Some(Native::IntBox(n)) => return n.into_js(ctx),
-        Some(Native::LongBox(n)) => return (*n as f64).into_js(ctx),
-        Some(Native::FloatBox(n)) => return n.into_js(ctx),
-        Some(Native::DoubleBox(n)) => return n.into_js(ctx),
-        Some(Native::BoolBox(n)) => return n.into_js(ctx),
-        Some(Native::Rhino(RhinoValue(Representation::Scope(other))))
-            if Rc::ptr_eq(scope, other) =>
-        {
-            return Ok(ctx.globals().into_value());
-        }
-        Some(Native::Rhino(RhinoValue(Representation::Value(handle, other))))
-            if Rc::ptr_eq(scope, other) =>
-        {
-            return handle.clone().restore(ctx);
-        }
-        Some(Native::Rhino(RhinoValue(Representation::Buffer(bytes)))) => {
-            return ArrayBuffer::new(ctx.clone(), bytes_of(vm, *bytes).unwrap_or_default())
-                .map(ArrayBuffer::into_value);
-        }
-        _ => {}
-    }
-    let class = vm.arena.objects[value.as_obj() as usize].class;
-    let descriptor = vm.str_of(vm.classes[class as usize].descriptor);
-    if descriptor == UNDEFINED {
-        return Ok(Value::new_undefined(ctx.clone()));
-    }
-    let base_function = vm
-        .ensure_class_by_desc("Lorg/mozilla/javascript/BaseFunction;")
-        .map_err(|_| Exception::throw_type(ctx, "unsupported guest callback"))?;
-    if !vm.is_assignable(class, base_function).unwrap_or(false) {
-        return Err(Exception::throw_type(
-            ctx,
-            "unsupported Java object in script scope",
-        ));
-    }
-    {
-        let mut callbacks = scope.callbacks.borrow_mut();
-        if !callbacks.contains(&value) {
-            if callbacks.len() >= 256 {
-                return Err(Exception::throw_range(ctx, "too many script callbacks"));
-            }
-            callbacks.push(value);
-        }
-    }
-    let weak = Rc::downgrade(scope);
-    Function::new(
-        ctx.clone(),
-        move |ctx: Ctx<'js>, Rest(values): Rest<Value<'js>>| {
-            let scope = weak
-                .upgrade()
-                .ok_or_else(|| Exception::throw_message(&ctx, "script scope expired"))?;
-            let active = scope.current.get();
-            if active.is_null() {
-                return Err(Exception::throw_message(
-                    &ctx,
-                    "script execution is inactive",
-                ));
-            }
-            // JavaScript invokes callbacks synchronously on the thread executing
-            // the realm. The outer Rust borrow is suspended for the C call.
-            let vm = unsafe { &mut *active };
-            let result =
-                vm.with_native_roots(&[value, scope.root.get(), scope.guest_context], |vm, _| {
-                    let values = values
-                        .into_iter()
-                        .map(|value| from_js(vm, &scope, value))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let values = object_array(vm, "Ljava/lang/Object;", values)?;
-                    inv_virt(
-                        vm,
-                        value,
-                        "call",
-                        CALL,
-                        &[
-                            scope.guest_context,
-                            scope.root.get(),
-                            scope.root.get(),
-                            values,
-                        ],
-                    )
-                });
-            let value = result
-                .map_err(|_| Exception::throw_message(&ctx, "guest script callback failed"))?;
-            to_js(vm, &ctx, &scope, value)
-        },
-    )
-    .map(Function::into_value)
 }
 
 fn with_scope<T>(
