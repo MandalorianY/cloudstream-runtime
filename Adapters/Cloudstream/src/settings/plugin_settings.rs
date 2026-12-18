@@ -190,6 +190,15 @@ impl Runtime {
             .transpose()
             .map_err(|_| "invalid settings request")?
             .unwrap_or(Value::Null);
+        self.plugin_settings_parsed(&request, transport, cancel)
+    }
+
+    pub(crate) fn plugin_settings_parsed(
+        &mut self,
+        request: &Value,
+        transport: Option<dexvm::vm::scheduler::Transport>,
+        cancel: impl Fn(),
+    ) -> Result<Value, String> {
         let interaction = request.get("interaction");
         let replay = interaction.map(settings_actions).transpose()?;
         let initial_preferences = interaction

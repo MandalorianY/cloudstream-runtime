@@ -29,10 +29,15 @@ The [fixture request](example.json) works with the original
 | `streams`       | Provider index, opaque playback data in query                                      | Links and subtitles; firstLink requests early resolution |
 | `preferences`   | Saved preferences, optional serialized interaction in query                        | Settings interface and action result                     |
 
-Provider indices are zero-based, defaulting to zero. Preserve opaque playback
-data exactly. Do not send `initialStreams` as an operation. Set `firstLink`
-on `streams` instead. Partial updates requested with `reportHome`,
-`reportDetails` or `reportLinks` never replace the final reply.
+Provider indices are zero-based, defaulting to zero when omitted. The adapter
+checks the provider index, required query and page, and execution timeout before
+loading the guest. Invalid fields return `invalidRequest`. Unknown fields remain
+allowed. Android provider payloads are not interpreted as invocation controls:
+pass playback data as a string without trimming, URL validation or re-encoding
+its contents. Do not send `initialStreams` as an operation. Set `firstLink` on
+`streams` instead.
+Partial updates requested with `reportHome`, `reportDetails` or `reportLinks`
+never replace the final reply.
 
 Use `cs_runtime_archive` to read the manifest, descriptor and fingerprint
 without executing code. If supplying `discoveryManifest` on `discover`, include
@@ -59,7 +64,9 @@ For guest playback, request `guestMedia: "plan"` first. Send the resulting
 token and segment count as `guestPlan: {token, count}` with `guestMedia: "serve"`.
 The regenerated timeline must match both before serving segments.
 
-An omitted `preferences` field means no change. Keep returned preferences
-separate from `value` and send the scoped
-snapshot on the next call. See [the host contract](../../../../Contracts/v1/README.md)
+An omitted reply `preferences` field means no change. Keep returned preferences
+separate from `value` and send the scoped snapshot on the next call. A preference
+entry pairs its `kind` with the corresponding value field, such as
+`{"kind":"boolean","boolean":false}`. Preference file and key names remain
+extension-owned. See [the host contract](../../../../Contracts/v1/README.md)
 for cancellation, storage, network and callback ownership.

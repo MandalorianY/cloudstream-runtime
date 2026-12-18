@@ -126,7 +126,26 @@
         "integer": { "type": "integer" },
         "decimal": { "type": "number" },
         "boolean": { "type": "boolean" }
-      }
+      },
+      "oneOf": [
+        { "properties": { "kind": { "const": "boolean" } }, "required": ["boolean"] },
+        { "properties": { "kind": { "const": "string" } }, "required": ["text"] },
+        {
+          "properties": {
+            "kind": { "const": "integer" },
+            "integer": { "minimum": -2147483648, "maximum": 2147483647 }
+          },
+          "required": ["integer"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "long" },
+            "integer": { "minimum": -9223372036854775808, "maximum": 9223372036854775807 }
+          },
+          "required": ["integer"]
+        },
+        { "properties": { "kind": { "const": "float" } }, "required": ["decimal"] }
+      ]
     },
     "files": {
       "type": "object",

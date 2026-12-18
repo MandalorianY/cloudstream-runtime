@@ -10,30 +10,112 @@ use extension_runtime_core::{
 };
 use serde_json::{json, Value};
 
+pub(super) struct Invocation<'a> {
+    class: &'a str,
+    provider: usize,
+    timeout: Option<std::time::Duration>,
+    inputs: Inputs<'a>,
+    settings: Value,
+}
+
+#[derive(Clone, Copy)]
+enum Inputs<'a> {
+    Discover,
+    Describe,
+    Sources,
+    Home(i32),
+    Search(&'a str, i32),
+    Details(&'a str, Option<i32>),
+    Streams(&'a str),
+    Preferences,
+}
+
+impl<'a> Invocation<'a> {
+    pub(super) fn parse(operation: Operation, request: &'a Value) -> Result<Self, AdapterFailure> {
+        let invalid = |message| AdapterFailure::new(Status::InvalidRequest, message);
+        let class = request["pluginClass"]
+            .as_str()
+            .ok_or_else(|| invalid("missing plugin class"))?;
+        let provider = match request.get("provider") {
+            None => 0,
+            Some(value) => value
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .ok_or_else(|| invalid("invalid provider"))?,
+        };
+        let timeout = request
+            .get("executionTimeoutMillis")
+            .map(|budget| {
+                budget
+                    .as_u64()
+                    .filter(|value| (1000..=180_000).contains(value))
+                    .map(std::time::Duration::from_millis)
+                    .ok_or_else(|| invalid("invalid execution timeout"))
+            })
+            .transpose()?;
+        let query = |message| request["query"].as_str().ok_or_else(|| invalid(message));
+        let page = request["page"].as_i64().and_then(|n| i32::try_from(n).ok());
+        let inputs = match operation {
+            Operation::Discover => Inputs::Discover,
+            Operation::Describe => Inputs::Describe,
+            Operation::Sources => Inputs::Sources,
+            Operation::Home => Inputs::Home(page.ok_or_else(|| invalid("invalid page"))?),
+            Operation::Search => Inputs::Search(
+                query("missing query")?,
+                page.ok_or_else(|| invalid("invalid page"))?,
+            ),
+            Operation::Details => Inputs::Details(query("missing content URL")?, None),
+            Operation::SeasonDetails => Inputs::Details(
+                query("missing content URL")?,
+                Some(
+                    page.filter(|value| *value >= -2)
+                        .ok_or_else(|| invalid("invalid season"))?,
+                ),
+            ),
+            Operation::Streams => Inputs::Streams(query("missing playback data")?),
+            Operation::Preferences => Inputs::Preferences,
+        };
+        let settings = match (inputs, &request["query"]) {
+            (Inputs::Preferences, Value::String(query)) => {
+                serde_json::from_str(query).map_err(|_| invalid("invalid settings request"))?
+            }
+            (Inputs::Preferences, value) if !value.is_null() => {
+                return Err(invalid("invalid settings request"));
+            }
+            _ => Value::Null,
+        };
+        Ok(Self {
+            class,
+            provider,
+            timeout,
+            inputs,
+            settings,
+        })
+    }
+}
+
 pub(super) fn execute_operation(
     program: &PreparedProgram,
-    operation: Operation,
+    invocation: &Invocation<'_>,
     request: &Value,
     host: &HostCapabilities,
     stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     deadline: Option<std::time::Instant>,
 ) -> Result<Value, AdapterFailure> {
-    let class = request["pluginClass"]
-        .as_str()
-        .ok_or_else(|| AdapterFailure::new(Status::InvalidRequest, "missing plugin class"))?;
+    let Invocation {
+        class,
+        provider,
+        timeout,
+        inputs,
+        ref settings,
+    } = *invocation;
     let mut policy = if stop.is_some() {
         ExecutionPolicy::parallel_worker()
     } else {
         ExecutionPolicy::default()
     };
-    if let Some(budget) = request.get("executionTimeoutMillis") {
-        let millis = budget
-            .as_u64()
-            .filter(|value| (1000..=180_000).contains(value))
-            .ok_or_else(|| {
-                AdapterFailure::new(Status::InvalidRequest, "invalid execution timeout")
-            })?;
-        policy.deadline = std::time::Duration::from_millis(millis);
+    if let Some(timeout) = timeout {
+        policy.deadline = timeout;
     }
     let mut runtime = Runtime::prepare_program_with_policy(program, policy)?;
     if let Some(directory) = &host.private_files {
@@ -92,31 +174,25 @@ pub(super) fn execute_operation(
         runtime.context.vm().shared_browser = Some(browser.clone());
         runtime.context.vm().browser = Some(std::rc::Rc::new(move |request| browser(request)));
     }
-    let settings_query: Option<Value> = if operation == Operation::Preferences {
+    if matches!(inputs, Inputs::Preferences) {
         custom_settings::install(runtime.context.vm())?;
-        request["query"]
-            .as_str()
-            .map(serde_json::from_str)
-            .transpose()
-            .map_err(|_| AdapterFailure::new(Status::InvalidRequest, "invalid settings request"))?
     } else {
         custom_settings::install_prompt_styles(runtime.context.vm())?;
-        None
-    };
-    let replay = settings_query
-        .as_ref()
-        .and_then(|query| query.get("interaction"));
+    }
+    let replay = settings.get("interaction");
     runtime.seed_plugin_preferences(
         replay
             .map(|interaction| &interaction["preferences"])
             .unwrap_or(&request["preferences"]),
     )?;
     let audit = host.tooling && capture_diagnostics && request["traceDependencyLookups"] == true;
-    let activation = runtime.initialize_plugin_with_transport(class, host.http.clone(), || {
+    let cancel_http = || {
         if let Some(cancel) = &host.cancel_http {
             cancel();
         }
-    });
+    };
+    let activation =
+        runtime.initialize_plugin_with_transport(class, host.http.clone(), cancel_http);
     if let Err(error) = activation {
         let mut failure = vm_failure(runtime.context.vm(), error);
         if capture_diagnostics {
@@ -130,7 +206,6 @@ pub(super) fn execute_operation(
         }
         return Err(failure);
     }
-    let provider = request["provider"].as_u64().unwrap_or(0) as usize;
     let overlays = if let Some(settings) = request
         .get("sourceOverrides")
         .filter(|s| s.as_array().is_none_or(|a| !a.is_empty()))
@@ -142,14 +217,14 @@ pub(super) fn execute_operation(
         None
     };
     if !matches!(
-        operation,
-        Operation::Sources | Operation::Describe | Operation::Discover
+        inputs,
+        Inputs::Sources | Inputs::Describe | Inputs::Discover
     ) && runtime.disabled_providers.contains(&provider)
     {
         return Err("source disabled".into());
     }
     let mut concurrent_http = None;
-    if operation == Operation::Streams && request["parallelSources"] != false {
+    if matches!(inputs, Inputs::Streams(_)) && request["parallelSources"] != false {
         if let Some(http) = &host.http {
             // Registered providers can launch their own Kotlin jobs without exposing
             // per-source settings. Let the guest decide which checks to schedule.
@@ -163,44 +238,35 @@ pub(super) fn execute_operation(
                     request,
                     sources,
                     |request, stop| {
-                        execute_operation(program, operation, &request, host, Some(stop), deadline)
+                        execute_operation(program, invocation, &request, host, Some(stop), deadline)
                     },
-                    |request| execute_operation(program, operation, &request, host, None, deadline),
-                    || {
-                        if let Some(cancel) = &host.cancel_http {
-                            cancel();
-                        }
+                    |request| {
+                        execute_operation(program, invocation, &request, host, None, deadline)
                     },
+                    cancel_http,
                 );
             }
         }
     }
-    if audit && operation != Operation::Discover {
+    if audit && !matches!(inputs, Inputs::Discover) {
         lookup_audit::begin(runtime.context.vm());
     }
-    let value = match operation {
-        Operation::Discover => runtime.discover_providers(),
-        Operation::Describe => runtime.descriptors(),
-        Operation::Sources => runtime.extension_sources(provider).and_then(|sources| {
+    let value = match inputs {
+        Inputs::Discover => runtime.discover_providers(),
+        Inputs::Describe => runtime.descriptors(),
+        Inputs::Sources => runtime.extension_sources(provider).and_then(|sources| {
             source_settings::confirm_overrides(sources, &request["sourceOverrides"])
         }),
-        Operation::Home => runtime.home_with_transport(
+        Inputs::Home(page) => runtime.home_with_transport(
             provider,
-            request["page"]
-                .as_i64()
-                .and_then(|v| i32::try_from(v).ok())
-                .ok_or("invalid page")?,
+            page,
             host.http.clone(),
             request["reportHome"] == true,
-            || {
-                if let Some(cancel) = &host.cancel_http {
-                    cancel();
-                }
-            },
+            cancel_http,
         ),
-        Operation::Streams => runtime.streams_with_transport(
+        Inputs::Streams(data) => runtime.streams_with_transport(
             provider,
-            request["query"].as_str().ok_or("missing playback data")?,
+            data,
             concurrent_http,
             stream_callbacks::LinkOptions {
                 first_link: request["firstLink"] == true,
@@ -227,57 +293,24 @@ pub(super) fn execute_operation(
                     _ => guest_playlists::Mode::Finite,
                 },
             },
-            || {
-                if let Some(cancel) = &host.cancel_http {
-                    cancel();
-                }
-            },
+            cancel_http,
         ),
-        Operation::Details | Operation::SeasonDetails => runtime.details_with_transport(
+        Inputs::Details(url, season) => runtime.details_with_transport(
             provider,
-            request["query"].as_str().ok_or("missing content URL")?,
+            url,
             host.http.clone(),
             request["reportDetails"] == true,
             request["preferredSeason"]
                 .as_u64()
                 .and_then(|season| i32::try_from(season).ok()),
-            if operation == Operation::SeasonDetails {
-                Some(
-                    request["page"]
-                        .as_i64()
-                        .and_then(|value| i32::try_from(value).ok())
-                        .filter(|value| *value >= -2)
-                        .ok_or("invalid season")?,
-                )
-            } else {
-                None
-            },
-            || {
-                if let Some(cancel) = &host.cancel_http {
-                    cancel();
-                }
-            },
+            season,
+            cancel_http,
         ),
-        Operation::Search => runtime.search_with_transport(
-            provider,
-            request["query"].as_str().ok_or("missing query")?,
-            request["page"]
-                .as_i64()
-                .and_then(|v| i32::try_from(v).ok())
-                .ok_or("invalid page")?,
-            host.http.clone(),
-            || {
-                if let Some(cancel) = &host.cancel_http {
-                    cancel();
-                }
-            },
-        ),
-        Operation::Preferences => {
-            runtime.plugin_settings(request["query"].as_str(), host.http.clone(), || {
-                if let Some(cancel) = &host.cancel_http {
-                    cancel();
-                }
-            })
+        Inputs::Search(query, page) => {
+            runtime.search_with_transport(provider, query, page, host.http.clone(), cancel_http)
+        }
+        Inputs::Preferences => {
+            runtime.plugin_settings_parsed(settings, host.http.clone(), cancel_http)
         }
     };
     let mut response = json!({});
@@ -297,7 +330,7 @@ pub(super) fn execute_operation(
             return Err(failure);
         }
         Ok(value) => {
-            if runtime.context.vm().preferences_dirty || operation == Operation::Preferences {
+            if runtime.context.vm().preferences_dirty || matches!(inputs, Inputs::Preferences) {
                 let preferences = runtime.settings_result_preferences(&request["preferences"]);
                 response["preferences"] = match overlays {
                     Some((before, after)) => {

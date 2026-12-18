@@ -2,17 +2,17 @@
 use super::*;
 pub use crate::operation::Operation;
 
-mod lookup_audit;
 mod invocation;
+mod lookup_audit;
 mod sdk;
-use invocation::execute_operation;
-pub use sdk::{install_sdk, matching_bundled_main_sdk, sdk_libraries, SDK_HASHES};
+use extension_runtime_core::{HostCapabilities, PreparedProgram};
+use invocation::{execute_operation, Invocation};
 use sdk::bundled_program;
 #[cfg(test)]
-pub use sdk::BUNDLED_SDK;
-#[cfg(test)]
 use sdk::prepared_sdk_libraries;
-use extension_runtime_core::{HostCapabilities, PreparedProgram};
+#[cfg(test)]
+pub use sdk::BUNDLED_SDK;
+pub use sdk::{install_sdk, matching_bundled_main_sdk, sdk_libraries, SDK_HASHES};
 use std::sync::Arc;
 
 fn package_failure(error: dexvm::ContextError) -> AdapterFailure {
@@ -248,15 +248,7 @@ impl extension_runtime_core::ExtensionAdapter for CloudstreamAdapter {
     ) -> Result<String, AdapterFailure> {
         let request: Value = serde_json::from_str(request)
             .map_err(|_| AdapterFailure::new(Status::InvalidRequest, "invalid adapter request"))?;
-        if request
-            .get("schemaVersion")
-            .is_some_and(|version| version != 1)
-        {
-            return Err(AdapterFailure::new(
-                Status::UnsupportedOperation,
-                "unsupported adapter schema version",
-            ));
-        }
+        check_schema_version(&request)?;
         if let Some(required) = &host.required_operation {
             if request["operation"].as_str() != Some(required)
                 || (required == "discover" && request["discoveryManifest"].is_null())
@@ -286,12 +278,26 @@ impl extension_runtime_core::ExtensionAdapter for CloudstreamAdapter {
         Ok(response.to_string())
     }
 }
+fn check_schema_version(request: &Value) -> Result<(), AdapterFailure> {
+    if request
+        .get("schemaVersion")
+        .is_some_and(|version| version != 1)
+    {
+        return Err(AdapterFailure::new(
+            Status::UnsupportedOperation,
+            "unsupported adapter schema version",
+        ));
+    }
+    Ok(())
+}
+
 pub fn execute(
     bytes: &[u8],
     libraries: &[&[u8]],
     request: &Value,
     host: &HostCapabilities,
 ) -> Result<Value, String> {
+    check_schema_version(request).map_err(|failure| failure.message)?;
     match dispatch(bytes, libraries, request, host) {
         Ok(value) => Ok(value),
         Err(failure) => match failure.diagnostics {
@@ -346,6 +352,7 @@ fn dispatch(
             return Ok(json!({"error":"package metadata mismatch","failure":"invalidManifest"}));
         }
     }
+    let invocation = Invocation::parse(operation, request)?;
     let program = if request["useBundledSDK"] == true {
         if !libraries.is_empty() {
             return Err(AdapterFailure::new(
@@ -377,7 +384,7 @@ fn dispatch(
     } else {
         host
     };
-    let mut output = execute_operation(&program, operation, request, host, None, None)?;
+    let mut output = execute_operation(&program, &invocation, request, host, None, None)?;
     if let Some(value) = output.get_mut("value") {
         canonical::normalize(operation, value);
         if operation == Operation::Streams {
@@ -389,6 +396,8 @@ fn dispatch(
 
 #[cfg(test)]
 mod home_latency;
+#[cfg(test)]
+mod request_tests;
 
 #[cfg(test)]
 #[test]

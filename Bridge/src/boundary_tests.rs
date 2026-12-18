@@ -117,6 +117,28 @@ fn invalid_guest_inputs_fail_before_execution() {
 }
 
 #[test]
+fn cloudstream_controls_are_validated_before_preparing_a_guest() {
+    for request in [
+        json!({"operation":"home","pluginClass":"Lfixture/Plugin;","provider":-1,"page":1}),
+        json!({"operation":"home","pluginClass":"Lfixture/Plugin;","page":2147483648u64}),
+        json!({"operation":"streams","pluginClass":"Lfixture/Plugin;","query":{"id":"fixture"}}),
+    ] {
+        let request = request.to_string();
+        let invocation = host::Invocation {
+            adapter: "cloudstream",
+            package: &[],
+            libraries: &[],
+            request: &request,
+        };
+        let rust = invocation.execute(&Default::default()).unwrap_err();
+        assert_eq!(rust.code, status::Status::InvalidRequest, "{rust:?}");
+        let c = response(c"cloudstream", &request, &[]);
+        assert_eq!(c["error"], rust.message);
+        assert_eq!(c["issue"]["code"], "invalidRequest");
+    }
+}
+
+#[test]
 fn library_descriptor_and_aggregate_limits() {
     for (count, length, expected) in [
         (17, 0, "runtime library limit"),
