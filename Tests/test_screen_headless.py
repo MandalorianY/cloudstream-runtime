@@ -24,6 +24,9 @@ def module(filename):
 
 screen = module("screen-headless.py")
 
+import screen_probe
+import screen_replay
+
 
 class HeadlessTests(unittest.TestCase):
     def test_scope_is_explicit_in_transport_environment_and_report(self):
@@ -174,7 +177,7 @@ class HeadlessTests(unittest.TestCase):
         )
         alt = dict(p, streams=dict(status="links_only"))
         with patch.object(
-            screen,
+            screen_probe,
             "inspect",
             side_effect=[
                 dict(providers=[p]),
@@ -497,6 +500,34 @@ class HeadlessTests(unittest.TestCase):
             self.assertIsNone(
                 screen.replay_key("config1", row, {"Fixture": None}, path)
             )
+
+    def test_replay_configuration_binds_extracted_probe_code(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools = root / "Tools/Compatibility"
+            tools.mkdir(parents=True)
+            for name in screen_replay.REPLAY_SOURCE_FILES:
+                (tools / name).write_text(name)
+            sdk = root / "Resources/Cloudstream"
+            sdk.mkdir(parents=True)
+            library = sdk / "fixture.dex"
+            library.write_bytes(b"fixture bytecode")
+            inventory = root / "Adapters/Cloudstream/SDK/inventory.json"
+            inventory.parent.mkdir(parents=True)
+            inventory.write_text(json.dumps([{"name": "fixture", "sha256": screen.scan.sha256(library)}]))
+            probe = root / "runtime-probe"
+            probe.write_bytes(b"fixture probe")
+            args = argparse.Namespace(probe=probe, jobs=1, timeout=1)
+            with (
+                patch.object(screen_replay, "HERE", tools),
+                patch.dict(os.environ, {"CLOUDSTREAM_SDK_DIR": str(sdk)}),
+            ):
+                old = screen.replay_config(args)
+                self.assertIsNotNone(old)
+                (tools / "screen_probe.py").write_text("changed probe behavior")
+                self.assertNotEqual(screen.replay_config(args), old)
+                (tools / "scan_linkage.py").unlink()
+                self.assertIsNone(screen.replay_config(args))
 
     def test_resume_rejects_duplicate_rows_and_live_report(self):
         with TemporaryDirectory() as directory:
