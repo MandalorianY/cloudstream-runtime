@@ -94,15 +94,47 @@ def main():
         help="Export the optional subtitle synchronization binding",
     )
     parser.add_argument("--client-output", type=Path, required=True)
-    parser.add_argument("--helper-output", type=Path, required=True)
-    parser.add_argument("--host-bundle-id", required=True)
-    parser.add_argument("--extension-point", required=True)
+    parser.add_argument("--helper-output", type=Path)
+    parser.add_argument("--host-bundle-id")
+    parser.add_argument("--extension-point")
+    parser.add_argument(
+        "--in-process-only",
+        action="store_true",
+        help="Export client sources without an isolated iOS helper",
+    )
     parser.add_argument("--adapter-manifest", type=Path, required=True)
     parser.add_argument(
         "--in-process-condition",
         help="Swift compilation condition for the optional in-process client",
     )
     args = parser.parse_args()
+    client = args.client_output.resolve()
+    media = (
+        sorted((RUNTIME / "Hosts/Apple/Media").glob("*.swift"))
+        if args.subtitles
+        else []
+    )
+    helper_args = (args.helper_output, args.host_bundle_id, args.extension_point)
+    if args.in_process_only:
+        if any(
+            value is not None for value in (*helper_args, args.in_process_condition)
+        ):
+            parser.error(
+                "--in-process-only cannot be combined with helper arguments "
+                "or --in-process-condition"
+            )
+        client_sources = sources("apple-in-process", args.adapter_manifest) + media
+        stage(plan(client, contents(client_sources)))
+        return
+    if (
+        args.helper_output is None
+        or args.host_bundle_id is None
+        or args.extension_point is None
+    ):
+        parser.error(
+            "--helper-output, --host-bundle-id and --extension-point "
+            "are required unless --in-process-only is set"
+        )
     if not re.fullmatch(r"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*", args.host_bundle_id):
         parser.error("Invalid host bundle identifier")
     if (
@@ -115,7 +147,6 @@ def main():
         r"[A-Za-z_][A-Za-z0-9_]*", args.in_process_condition
     ):
         parser.error("Invalid in-process compilation condition")
-    client = args.client_output.resolve()
     helper = args.helper_output.resolve()
     if client.is_relative_to(helper) or helper.is_relative_to(client):
         parser.error("Client and helper destinations must not overlap")
@@ -134,9 +165,7 @@ def main():
         lambda match: replacements[match.group(1)],
         template,
     )
-    client_sources = sources("ios-isolated-client", args.adapter_manifest)
-    if args.subtitles:
-        client_sources += sorted((RUNTIME / "Hosts/Apple/Media").glob("*.swift"))
+    client_sources = sources("ios-isolated-client", args.adapter_manifest) + media
     in_process = []
     if args.in_process_condition:
         in_process = [

@@ -27,8 +27,14 @@ output = subprocess.check_output(
     text=True,
 )
 library = flags = None
+search_paths = {}
 for line in output.splitlines():
     event = json.loads(line)
+    if event["reason"] == "build-script-executed":
+        for path in event["linked_paths"]:
+            kind, _, directory = path.partition("=")
+            if kind in ("native", "all") and directory:
+                search_paths[directory] = None
     if event.get("target", {}).get("name") != "cloudstream_runtime":
         continue
     if event["reason"] == "compiler-artifact":
@@ -43,7 +49,7 @@ if sys.platform == "darwin":
     # The Apple compiler driver already links libSystem. Keep other flags in Cargo order.
     flags = [flag for flag in flags if flag != "-lSystem"]
 with tempfile.TemporaryDirectory() as work:
-    executable = Path(work) / "contract"
+    executable = Path(work) / ("contract.exe" if os.name == "nt" else "contract")
     subprocess.run(
         [
             *shlex.split(os.environ.get("CC", "cc")),
@@ -51,6 +57,7 @@ with tempfile.TemporaryDirectory() as work:
             "Bridge/include",
             "Bridge/examples/contract.c",
             library,
+            *("-L" + path for path in search_paths),
             *flags,
             "-o",
             executable,

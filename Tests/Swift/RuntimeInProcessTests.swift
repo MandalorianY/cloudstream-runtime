@@ -59,6 +59,40 @@ struct RuntimeInProcessTests {
 		#expect(!right.cancelled.withLock { $0 })
 	}
 
+	@Test("Host replies carry state changes only with a successful bounded response")
+	func replyBounds() async throws {
+		let request = RuntimeHelperRequest(
+			kind: RuntimeHelperRequest.Kind(rawValue: "example"),
+			package: Data(),
+			libraries: [],
+			request: Data()
+		)
+		for count in [1, RuntimeHelperLimits.response + 1] {
+			let client = InProcessRuntimeClient { _ in ResultProbe(count: count) }
+			let reply = try await client.perform(request)
+			if count == 1 {
+				#expect(reply.data == Data([42]))
+				#expect(reply.failure == nil)
+				#expect(reply.stateChanged)
+			} else {
+				#expect(reply.data.isEmpty)
+				#expect(reply.failure == .tooLarge)
+				#expect(!reply.stateChanged)
+			}
+		}
+	}
+
+	private struct ResultProbe: RuntimeHelperExecuting {
+		let count: Int
+
+		func perform(
+			_: RuntimeHelperRequest,
+			isCancelled _: @escaping @Sendable () -> Bool
+		) async throws -> RuntimeExecutionResult {
+			RuntimeExecutionResult(data: Data(repeating: 42, count: count), stateChanged: true)
+		}
+	}
+
 	private struct Probe: RuntimeHelperExecuting {
 		let network: (any RuntimeHTTPBroker)?
 

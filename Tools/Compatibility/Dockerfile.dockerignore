@@ -29,6 +29,16 @@
 !Tools/
 !Tools/Compatibility/
 !Tools/Compatibility/*.py
+!Tools/Compatibility/catalog/
+!Tools/Compatibility/catalog/*.py
+!Tools/Compatibility/evidence/
+!Tools/Compatibility/evidence/*.py
+!Tools/Compatibility/reporting/
+!Tools/Compatibility/reporting/*.py
+!Tools/Compatibility/scanner/
+!Tools/Compatibility/scanner/*.py
+!Tools/Compatibility/screening/
+!Tools/Compatibility/screening/*.py
 !Vendor/
 !Vendor/**
 **/.git

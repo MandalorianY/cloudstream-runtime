@@ -42,6 +42,14 @@ impl Failure {
         out
     }
 }
+impl std::fmt::Display for Failure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Failure {}
+
 impl From<&str> for Failure {
     fn from(message: &str) -> Self {
         Self::from(message.to_owned())
@@ -69,5 +77,21 @@ impl From<String> for Failure {
 impl From<Failure> for String {
     fn from(f: Failure) -> String {
         f.message
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_failure_can_be_used_as_a_standard_error() {
+        let failure = Failure::new(Status::InvalidRequest, "invalid fixture request");
+        let error: Box<dyn std::error::Error> = failure.into();
+        assert_eq!(error.to_string(), "invalid fixture request");
+        assert_eq!(
+            error.downcast_ref::<Failure>().unwrap().code,
+            Status::InvalidRequest
+        );
     }
 }

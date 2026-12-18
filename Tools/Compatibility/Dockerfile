@@ -30,7 +30,7 @@ ENV CLOUDSTREAM_SDK_DIR=/runtime/Resources/Cloudstream \
 COPY --from=build /out/ /usr/local/bin/
 COPY LICENSE ./
 COPY Resources/Cloudstream/ Resources/Cloudstream/
-COPY Tools/Compatibility/*.py Tools/Compatibility/
+COPY Tools/Compatibility/ Tools/Compatibility/
 COPY Tests/Conformance/platforms.json Tests/Conformance/
 COPY Tests/Conformance/Runner/matrix.py Tests/Conformance/Runner/
 USER 65534:65534

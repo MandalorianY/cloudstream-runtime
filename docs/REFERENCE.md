@@ -17,7 +17,7 @@ whose DEX bytecode runs in the virtual machine. For example, when a user searche
    this invocation may use.
 2. The [bridge](../Bridge/src/host.rs) selects the [Cloudstream adapter](../Adapters/Cloudstream/src).
    The adapter translates the request into calls to the extension's provider.
-3. The [core](../Core/src/lib.rs) creates a fresh VM with execution limits.
+3. The [execution core](../Core/src/execution.rs) creates a fresh VM with execution limits.
    [dexvm](../Vendor/dexvm) interprets the guest bytecode. Independent calls can
    run concurrently and share immutable program data, not guest state.
 4. If the guest needs an external service, the host handles the request within
@@ -116,7 +116,7 @@ and ship its library, headers, Swift exports where applicable, and SDK inventory
 together. Repeat conformance checks on the target host. If a revision regresses,
 roll back the entire set to the last verified revision.
 
-**Public distribution is on hold.** Review [readiness](READINESS.md),
+**Release artifacts are on hold.** The Git history is publicly visible. Review [readiness](READINESS.md),
 [release requirements](RELEASING.md) and [license and provenance](#license-and-provenance)
 before sharing binaries or repository history.
 
@@ -136,83 +136,28 @@ explains the dashboard, ranked gaps and replayable cases.
 
 [Public extension compatibility](../.github/workflows/public-compatibility.yml)
 runs Mondays at 04:17 UTC or manually on `main`. It checks the Cs-Karma and
-Phisher98 catalogs independently of pull requests. The [per-extension reports](../Tools/Compatibility/README.md#public-ci)
+Phisher98 catalogs independently of pull requests. The [per-extension reports](../Tools/Compatibility/ADVANCED.md#public-ci)
 group missing APIs, identify new and updated packages and flag regressions
 against the last successful run.
 
 ### How far can an offline scan get?
 
-From the runtime root, build the probe and pass it a saved catalog snapshot.
-
-```sh
-cargo build --locked -p cloudstream-runtime --bin runtime-probe
-python3.14 Tools/Compatibility/compatibility_scan.py \
-  --snapshot /path/to/snapshot \
-  --output /path/to/playback-scan.json
-```
-
-For opt-in HTTPS screening, run `python3.14 Tools/Compatibility/screen-headless.py --help`.
-Neither tool requires an Apple checkout. Only the consumer's
-`scripts/scan-extension-compatibility.py` binds a live device runner. Headless
-links and media prefixes are not proof of native playback.
-
-The snapshot contains `catalog-index.json` keyed by package URL, a
-`download-index.json` with package URL, SHA-256 and file name, and the archive
-files in `packages/`. The report records the probe hash and links observations
-to exact package bytes.
-
-The probe runs production discovery, home and search in fresh VMs. It stops
-each phase at the first request for HTTP or browser content. A missing class,
-method or field before that point identifies a linkage gap in the tested path.
-Successful registration qualifies a package for live validation.
-When a parallel run hits a deadline before any external request, the scanner
-retries that package serially. A repeated deadline leaves the result inconclusive.
-
-For a maintained-package audit, pass `--maintained-source owner/repository` for each
-repository verified as non-archived. Add `--android-reference` with the exact-package
-linkage results from a current Android prerelease and `--require-current-android` to
-exclude packages marked down in the catalog or missing references on that baseline.
-`--android-api-jar` groups inherited methods by their Android declaration via `javap`.
+The scanner runs discovery, Home and Search in fresh VMs and stops at the
+first HTTP or browser request. An observed missing API before that boundary
+is a linkage lead. Registration is not playback. See [saved snapshots and
+advanced modes](../Tools/Compatibility/ADVANCED.md#inspect-a-saved-snapshot).
 
 ### What counts as playback evidence?
 
-The following options belong to the **consuming iOS app** and its
-`scripts/scan-extension-compatibility.py` runner, not the standalone probe. Pass `--live-matrix cases.json`
-and `--device SIMULATOR_UDID` to run selected packages through native playback. The
-matrix is a JSON array with `sha256`, `extension` (catalog internal name), and `query`
-for each case. Optional `catalog` and `media` default to `search` and `both`. Native
-results only join when the installed package hash matches the snapshot. The report
-keeps the title, platform, timestamp, and media evidence. A failed sample describes
-that title and route at the time of the check.
-
-Use `--android-playback cases.json --device SIMULATOR_UDID` to replay samples that
-played on Android and require iOS playback. Each Android case records `sha256`,
-`extension`, `title`, `android_version`, `observed_at`, `playback_time_advanced`
-(set to `true`), and `media` (`both`, `audio`, or `video`). Provide `episode` as
-`{"season": 1, "number": 1}` or `null` for standalone media. Optional `query` and
-`catalog` choose the iOS catalog route. The command writes the report and exits
-nonzero if any case lacks matching iOS evidence from the same package and sample
-at or after the Android observation. Use `--simulator-report` or `--iphone-report`
-with `--android-playback` to evaluate collected reports without a simulator run.
-
-Alternatively, pass `--simulator-report` for an explicitly saved
-`scripts/test-repository-compatibility.py --report` output, `--iphone-report` for a
-native report copied from a physical iPhone, or `--evidence` for prior observations.
-The native test records displayed video frames, decoded audio PCM frames and
-playback clock advancement separately. It checks both media types by default.
-On iOS 27, HLS PCM comes from the active player's sample buffer output.
-If the initial stream lacks the required evidence, the test tries up to two
-alternatives and records which attempt produced the reported evidence.
-Set `CLOUDSTREAM_COMPAT_MEDIA=audio` or `video` to require one media type.
-Set `CLOUDSTREAM_COMPAT_CATALOG=home` to choose a title from the provider's
-home page, which also exercises providers without search.
-The report includes the media required for each live test and counts video,
-audio and clock evidence separately across the scanned packages. Missing PCM
-observations can also indicate a platform limitation, such as HLS on iOS 26.
+Use a native report from the same package and sample. The consumer measures
+displayed video, decoded audio and playback-clock advancement separately.
+Link resolution and a readable media prefix do not prove native playback.
+See [native playback evidence](../Tools/Compatibility/ADVANCED.md#native-playback-evidence)
+for the report formats and the consuming app’s options.
 
 ## Source settings adapters
 
-Source settings are independent of the SwiftUI editor. `Adapters/Cloudstream/src/source_settings` composes adapter discovery and guest invocation; it does not identify individual extensions. Its registered `MainAPI` adapter provides base-URL editing and enable/disable for any successfully initialized provider. Its optional singleton collection contract exposes internal sources and discovers backup capability separately. Extension-specific rejection is checked before saving. `SourceAdapterFactory` and `SourceSettingsAdapter` allow additional runtime contracts without adding extension-name branches to the editor.
+Source settings are independent of the SwiftUI editor. `Adapters/Cloudstream/src/settings/source_settings` composes adapter discovery and guest invocation; it does not identify individual extensions. Its registered `MainAPI` adapter provides base-URL editing and enable/disable for any successfully initialized provider. Its optional singleton collection contract exposes internal sources and discovers backup capability separately. Extension-specific rejection is checked before saving. `SourceAdapterFactory` and `SourceSettingsAdapter` allow additional runtime contracts without adding extension-name branches to the editor.
 
 `Tests/Sources/GenericSettingsFixture.java` is original test code. `scripts/build-settings-fixture.sh` regenerates `Tests/Fixtures/extension-settings-fixture.dex` with existing javac/D8 tools. Simulator tests execute against the bundled Cloudstream SDK. The fixture covers registered providers and a source registry with a settings snapshot keyed by stable IDs. The guest owns its URL validation and backup limit.
 
