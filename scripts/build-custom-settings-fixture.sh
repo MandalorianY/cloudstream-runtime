@@ -57,8 +57,13 @@ import json,sys,zipfile
 from pathlib import Path
 root=Path(sys.argv[1])
 with zipfile.ZipFile(sys.argv[2],'w',zipfile.ZIP_DEFLATED) as output:
+    def write(name, data):
+        output.writestr(zipfile.ZipInfo(name), data, zipfile.ZIP_DEFLATED)
+
     with zipfile.ZipFile(root/'resources.apk') as resources:
-        for name in resources.namelist(): output.writestr(name, resources.read(name))
-    output.writestr('manifest.json',json.dumps(dict(name='Custom settings fixture',version=1,requiresResources=True,pluginClassName='app.cloudstream.CustomSettingsFixture')))
-    output.writestr('classes.dex',(root/'dex/classes.dex').read_bytes())
+        for name in sorted(resources.namelist()):
+            if name not in {'manifest.json', 'classes.dex'}:
+                write(name, resources.read(name))
+    write('manifest.json',json.dumps(dict(name='Custom settings fixture',version=1,requiresResources=True,pluginClassName='app.cloudstream.CustomSettingsFixture')))
+    write('classes.dex',(root/'dex/classes.dex').read_bytes())
 PY

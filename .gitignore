@@ -13,3 +13,9 @@ __pycache__/
 *.xcresult/
 *.profraw
 /private/
+/Resources/Cloudstream/*.dex
+/Tests/Fixtures/*.apk
+/Tests/Fixtures/*.cs3
+/Tests/Fixtures/*.dex
+/Tests/Fixtures/.built-fixtures.json
+/Tests/Fixtures/.fixtures-*/

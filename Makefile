@@ -12,6 +12,13 @@ sdk-build:
 sdk-verify:
 	@$(PYTHON) scripts/sdk_inventory.py --check
 
+.PHONY: fixtures-build fixtures-verify
+fixtures-build:
+	@$(PYTHON) scripts/fixture_inventory.py --build
+
+fixtures-verify:
+	@$(PYTHON) scripts/fixture_inventory.py --check
+
 test: check
 	$(PYTHON) -m unittest discover -s Tests -p 'test_*.py'
 	cargo test --locked --workspace --lib
