@@ -34,14 +34,16 @@ for attack in ['JSLoop', 'JSMemory', 'Engines', 'Sleep', 'Array', 'Buffer', 'Hea
     manifest = dict(name='Hostile ' + attack, version=1, requiresResources=False,
                     pluginClassName='app.cloudstream.SecurityFixture$' + attack + 'Plugin')
     with zipfile.ZipFile(Path(sys.argv[2]) / ('hostile-' + attack.lower() + '.cs3'), 'w', zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr('manifest.json', json.dumps(manifest))
-        archive.writestr('classes.dex', dex)
+        archive.writestr(zipfile.ZipInfo('manifest.json'), json.dumps(manifest), zipfile.ZIP_DEFLATED)
+        archive.writestr(zipfile.ZipInfo('classes.dex'), dex, zipfile.ZIP_DEFLATED)
 manifest = dict(name='Hostile archive', version=1, requiresResources=False,
                 pluginClassName='app.cloudstream.SecurityFixture$ArrayPlugin')
 with zipfile.ZipFile(Path(sys.argv[2]) / 'hostile-archive.cs3', 'w', zipfile.ZIP_DEFLATED) as archive:
-    archive.writestr('manifest.json', json.dumps(manifest))
-    archive.writestr('classes.dex', dex)
-    with archive.open('expanded-bomb.bin', 'w') as entry:
+    archive.writestr(zipfile.ZipInfo('manifest.json'), json.dumps(manifest), zipfile.ZIP_DEFLATED)
+    archive.writestr(zipfile.ZipInfo('classes.dex'), dex, zipfile.ZIP_DEFLATED)
+    resource = zipfile.ZipInfo('expanded-bomb.bin')
+    resource.compress_type = zipfile.ZIP_DEFLATED
+    with archive.open(resource, 'w') as entry:
         for _ in range(129 * 16):
             entry.write(bytes(65536))
 PY

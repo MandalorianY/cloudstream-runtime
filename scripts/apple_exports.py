@@ -107,12 +107,12 @@ def stage_files(files, destination, *, record=None, generated=False):
 
 
 def stage_fixtures(destination, *, record=None):
+    verify = runpy.run_path(str(ROOT / "scripts/fixture_inventory.py"))["verify"]
+    fixtures = ROOT / "Tests/Fixtures"
+    # Verify all expected bytes before replacing or retiring existing exports.
+    files = [fixtures / name for name in verify()]
     # The certificate is a Rust-only input. Do not copy it over consumer test data.
-    files = [
-        p
-        for p in (ROOT / "Tests/Fixtures").iterdir()
-        if p.suffix in {".cs3", ".dex", ".apk"} or p.name.endswith("-LICENSE.txt")
-    ]
+    files.extend(sorted(fixtures.glob("*-LICENSE.txt")))
     stage_files(files, destination, record=record)
 
 

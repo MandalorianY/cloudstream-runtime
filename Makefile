@@ -5,16 +5,29 @@ PYTHON ?= python3.14
 check:
 	@$(PYTHON) scripts/check-boundaries.py
 
-test: check
+.PHONY: sdk-build sdk-verify
+sdk-build:
+	@$(PYTHON) scripts/sdk_inventory.py --build
+
+sdk-verify:
+	@$(PYTHON) scripts/sdk_inventory.py --check
+
+.PHONY: fixtures-build fixtures-verify
+fixtures-build:
+	@$(PYTHON) scripts/fixture_inventory.py --build
+
+fixtures-verify:
+	@$(PYTHON) scripts/fixture_inventory.py --check
+
+test: sdk-verify fixtures-verify check
 	$(PYTHON) -m unittest discover -s Tests -p 'test_*.py'
 	cargo test --locked --workspace --lib
 	cargo test --locked -p cloudstream-runtime --bin runtime-probe
 
-verify: check repository-check
-	$(PYTHON) scripts/verify-standalone.py
-
-verify-ios: check repository-check
-	$(PYTHON) scripts/verify-standalone.py --ios
+verify verify-ios: sdk-verify
+	$(MAKE) fixtures-build
+	$(MAKE) check repository-check
+	$(PYTHON) scripts/verify-standalone.py $(if $(filter verify-ios,$@),--ios)
 
 build-ios:
 	bash scripts/build-library.sh
@@ -23,7 +36,7 @@ build-ios:
 check-android:
 	@bash scripts/check-android.sh
 
-platform-report:
+platform-report: sdk-verify fixtures-verify
 	$(PYTHON) -m unittest discover -s Tests -p 'test_capabilities.py'
 	$(PYTHON) -m unittest discover -s Tests -p 'test_apple_exports.py'
 	$(PYTHON) -m unittest discover -s Tests -p 'test_platform_report.py'
@@ -49,7 +62,7 @@ security-check:
 	cargo audit
 
 .PHONY: sdk-check readiness
-sdk-check:
+sdk-check: sdk-verify
 	$(PYTHON) scripts/build-sdk-libraries.py --check
 
 readiness: security-check verify conformance

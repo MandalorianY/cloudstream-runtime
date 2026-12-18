@@ -1,6 +1,5 @@
 {
   "package": {
-    "fingerprint": "10749c7e29f4a52ce8e8db428980d9fdd221c61c604856d491d606a00dc92298",
     "pluginClassName": "app.cloudstream.ConcurrentLookupFixture",
     "providers": 1
   },

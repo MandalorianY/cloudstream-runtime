@@ -41,9 +41,10 @@ Run **Standalone runtime → Run workflow** with the distribution check
 selected for a private candidate. This is a dry run, not a release.
 Use a clean standalone clone. Check out the exact candidate commit. Install
 Python 3.14, Rust stable, cargo-audit, Gitleaks and actionlint in addition
-to the [build prerequisites](../README.md#run-without-an-app).
+to the [build prerequisites](../CONTRIBUTING.md#build-and-test).
 
 ```sh
+make sdk-build fixtures-build
 make repository-check
 make security-check
 make verify

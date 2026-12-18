@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_AUDIT_VERSION: "0.22.2"
+
 jobs:
   audit:
     runs-on: ubuntu-24.04
@@ -32,7 +35,19 @@ jobs:
           "$RUNNER_TEMP/actionlint" .github/workflows/*.yml
           "$RUNNER_TEMP/gitleaks" git --redact --log-opts=--all
           "$RUNNER_TEMP/gitleaks" dir --redact --max-archive-depth=2 Sources
+      - name: Identify documentation-only changes
+        id: scope
+        run: python3 scripts/ci-scope.py
+      - name: Cache the pinned audit tool
+        if: steps.scope.outputs.docs-only != 'true'
+        id: audit-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-ubuntu-24.04-${{ runner.arch }}-${{ env.CARGO_AUDIT_VERSION }}
+      - name: Install cargo-audit
+        if: steps.scope.outputs.docs-only != 'true' && steps.audit-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
       - name: Audit the locked Rust dependency graph
-        run: |
-          cargo install cargo-audit --version 0.22.2 --locked
-          cargo audit
+        if: steps.scope.outputs.docs-only != 'true'
+        run: cargo audit

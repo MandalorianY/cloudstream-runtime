@@ -4,6 +4,11 @@ Keep this directory, the [register](../distribution.json) and the original
 notices together. The following checks were performed on 2026-12-17.
 Matching a conversion does not establish a reproducible build from source.
 
+Run `make sdk-build` to fetch the checksum-pinned upstream JARs and convert
+them locally with the recorded D8 versions. The build reuses a complete verified
+SDK and refuses any generated DEX that differs from the checked-in inventory.
+It does not download compiled DEX or use binaries from this repository's history.
+
 ## Cloudstream SDK
 
 The upstream pre-release tag resolved to
@@ -14,7 +19,8 @@ uses JDK 17 and the Gradle wrapper. The relevant SDK task is
 For the conversion use the official `app/build/classes.jar` release artifact,
 not an arbitrary debug JAR. [Asset 892616995](https://api.github.com/repos/recloudstream/cloudstream/releases/assets/892616995)
 and the local input matched the [recorded digest](../Adapters/Cloudstream/SDK/cloudstream-release.json).
-The tag and pre-release download can move. Do not silently substitute a newer JAR.
+The tag and pre-release download can move. The build fetches the pinned asset ID,
+not the tag URL, and validates its recorded digest.
 
 ## NiceHttp
 
