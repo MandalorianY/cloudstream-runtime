@@ -9,7 +9,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools/Compatibilit
 import compatibility_scan as scan
 
 
-
 def observation(phase, **fields):
     return {"phase": phase, "http_attempts": 0, "browser_content_attempts": 0, **fields}
 

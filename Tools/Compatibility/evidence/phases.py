@@ -23,7 +23,11 @@ def partial_output(check):
 def stream_status(check):
     if not output_count(check):
         return "empty"
-    return "links_only" if check.get("input") in ("standalone", "episode") else "unverified"
+    return (
+        "links_only"
+        if check.get("input") in ("standalone", "episode")
+        else "unverified"
+    )
 
 
 def output_status(check):

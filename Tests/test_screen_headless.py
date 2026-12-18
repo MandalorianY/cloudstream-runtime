@@ -72,21 +72,40 @@ class HeadlessTests(unittest.TestCase):
         queries = {digest: {"fixture": None} for digest in package_digests}
 
         def result(row, *_):
-            return dict(row, providers=[], discover={"status": "blocked"},
-                        blocked="discovery_incomplete", platform="headless_https")
+            return dict(
+                row,
+                providers=[],
+                discover={"status": "blocked"},
+                blocked="discovery_incomplete",
+                platform="headless_https",
+            )
 
         with TemporaryDirectory() as directory:
             root = Path(directory)
             query_path = root / "queries.json"
             query_path.write_text(json.dumps(queries))
             output = root / "result.json"
-            argv = ["screen", "--snapshot", directory, "--audit", "audit.json",
-                    "--probe", "probe", "--output", str(output), "--resolve-only",
-                    "--queries", str(query_path),
-                    "--allow-host", "catalog.example"]
+            argv = [
+                "screen",
+                "--snapshot",
+                directory,
+                "--audit",
+                "audit.json",
+                "--probe",
+                "probe",
+                "--output",
+                str(output),
+                "--resolve-only",
+                "--queries",
+                str(query_path),
+                "--allow-host",
+                "catalog.example",
+            ]
             with (
                 patch.object(sys, "argv", argv),
-                patch.object(screen.scan, "read_json", side_effect=[{}, {"packages": packages}]),
+                patch.object(
+                    screen.scan, "read_json", side_effect=[{}, {"packages": packages}]
+                ),
                 patch.object(screen, "screen_package", side_effect=result),
                 patch.object(screen, "perf_counter", return_value=0),
                 patch.object(screen, "publish", wraps=screen.publish) as publish,
@@ -108,8 +127,18 @@ class HeadlessTests(unittest.TestCase):
             audit.write_text('{"packages": []}')
             output = root / "result.json"
             output.write_text('{"packages": [{"sha256": "stale"}]}')
-            argv = ["screen", "--snapshot", directory, "--audit", str(audit),
-                    "--probe", "probe", "--output", str(output), "--all"]
+            argv = [
+                "screen",
+                "--snapshot",
+                directory,
+                "--audit",
+                str(audit),
+                "--probe",
+                "probe",
+                "--output",
+                str(output),
+                "--all",
+            ]
             with (
                 patch.object(sys, "argv", argv),
                 patch.object(screen, "screen_package") as inspect,
@@ -124,7 +153,12 @@ class HeadlessTests(unittest.TestCase):
         row = package | {
             "platform": "headless_https",
             "blocked": "invalid package, catalog, or probe data: KeyError",
-            "providers": [{"name": "fixture", "resolution": {"status": "resolved", "source_count": 1}}],
+            "providers": [
+                {
+                    "name": "fixture",
+                    "resolution": {"status": "resolved", "source_count": 1},
+                }
+            ],
         }
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -134,9 +168,22 @@ class HeadlessTests(unittest.TestCase):
             queries = root / "queries.json"
             queries.write_text(json.dumps({digest: {"fixture": None}}))
             output = root / "result.json"
-            argv = ["screen", "--snapshot", directory, "--audit", str(audit),
-                    "--probe", "probe", "--output", str(output), "--resolve-only",
-                    "--queries", str(queries), "--allow-host", "catalog.example"]
+            argv = [
+                "screen",
+                "--snapshot",
+                directory,
+                "--audit",
+                str(audit),
+                "--probe",
+                "probe",
+                "--output",
+                str(output),
+                "--resolve-only",
+                "--queries",
+                str(queries),
+                "--allow-host",
+                "catalog.example",
+            ]
             with (
                 patch.object(sys, "argv", argv),
                 patch.object(screen, "screen_package", return_value=row),
@@ -267,14 +314,21 @@ class HeadlessTests(unittest.TestCase):
     def test_exact_episode_target_uses_existing_playback_case_shape(self):
         digest = "a" * 64
         target = {"targetTitle": "Series", "targetEpisode": {"season": 1, "number": 1}}
-        self.assertTrue(screen.valid_targets({digest: {"Fixture": target}}, {digest: {}}))
+        self.assertTrue(
+            screen.valid_targets({digest: {"Fixture": target}}, {digest: {}})
+        )
         for invalid in (
-            {"number": True}, {"number": 2**63}, {"season": -1},
-            {"variant": "unknown"}, {"url": "https://outside.example"},
+            {"number": True},
+            {"number": 2**63},
+            {"season": -1},
+            {"variant": "unknown"},
+            {"url": "https://outside.example"},
         ):
             query = target | {"targetEpisode": target["targetEpisode"] | invalid}
             with self.subTest(invalid=invalid):
-                self.assertFalse(screen.valid_targets({digest: {"Fixture": query}}, {digest: {}}))
+                self.assertFalse(
+                    screen.valid_targets({digest: {"Fixture": query}}, {digest: {}})
+                )
 
     def test_exact_episode_resolution_rejects_another_episode_and_partial_details(self):
         episode = {"season": 1, "number": 1}
@@ -282,7 +336,10 @@ class HeadlessTests(unittest.TestCase):
             "home": {"status": "not_requested"},
             "search": {"status": "output_observed"},
             "details": {
-                "status": "output_observed", "episode": 15, "season": None, "partial": True,
+                "status": "output_observed",
+                "episode": 15,
+                "season": None,
+                "partial": True,
             },
             "streams": {"status": "links_only", "input": "episode", "output_count": 1},
         }
@@ -304,25 +361,46 @@ class HeadlessTests(unittest.TestCase):
         target = {"targetTitle": "Series", "targetEpisode": wanted}
         stages = {
             "home": {"status": "not_requested"},
-            "search": {"status": "output_observed", "query_source": "provided", "title_matched": True},
-            "details": screen.stage({
-                "phase": "details", "output_count": 1, "title": "Series", "episode": 1,
-                "season": 1, "variant": "Subbed", "data": "https://outside.example/private",
-            }, "fixture"),
+            "search": {
+                "status": "output_observed",
+                "query_source": "provided",
+                "title_matched": True,
+            },
+            "details": screen.stage(
+                {
+                    "phase": "details",
+                    "output_count": 1,
+                    "title": "Series",
+                    "episode": 1,
+                    "season": 1,
+                    "variant": "Subbed",
+                    "data": "https://outside.example/private",
+                },
+                "fixture",
+            ),
             "streams": {"status": "links_only", "input": "episode", "output_count": 1},
         }
         provider = {
-            "name": "Fixture", "index": 0, "native_playback": "not_tested", **stages,
-            "resolution": screen.resolution(stages, from_home=False, target_episode=wanted),
+            "name": "Fixture",
+            "index": 0,
+            "native_playback": "not_tested",
+            **stages,
+            "resolution": screen.resolution(
+                stages, from_home=False, target_episode=wanted
+            ),
         }
         report = {
-            "platform": "headless_replay", "observed_at": "2026-01-01T00:00:00+00:00",
-            "discover": {"status": "output_observed"}, "providers": [provider],
+            "platform": "headless_replay",
+            "observed_at": "2026-01-01T00:00:00+00:00",
+            "discover": {"status": "output_observed"},
+            "providers": [provider],
         }
         self.assertNotIn("outside.example", json.dumps(report))
         self.assertTrue(screen.complete_proof(report, {"Fixture": target}))
         extra = report | {
-            "providers": [provider | {"resolution": provider["resolution"] | {"extra": "future"}}]
+            "providers": [
+                provider | {"resolution": provider["resolution"] | {"extra": "future"}}
+            ]
         }
         self.assertTrue(screen.complete_proof(extra, {"Fixture": target}))
         for wrong in ({"season": 2}, {"episode": 15}, {"variant": "Dubbed"}):
@@ -335,7 +413,11 @@ class HeadlessTests(unittest.TestCase):
             "home": {"status": "not_requested"},
             "search": {"status": "output_observed"},
             "details": {"status": "output_observed"},
-            "streams": {"status": "links_only", "input": "standalone", "output_count": 2},
+            "streams": {
+                "status": "links_only",
+                "input": "standalone",
+                "output_count": 2,
+            },
         }
         result = screen.resolution(phases, from_home=False)
         self.assertEqual(
@@ -367,7 +449,11 @@ class HeadlessTests(unittest.TestCase):
                         entry: {"status": "output_observed"},
                         other: {"status": "not_requested"},
                         "details": {"status": "output_observed"},
-                        "streams": {"status": "links_only", "input": "episode", "output_count": 2},
+                        "streams": {
+                            "status": "links_only",
+                            "input": "episode",
+                            "output_count": 2,
+                        },
                     }
                     phases[partial]["partial"] = True
                     result = screen.resolution(phases, from_home=from_home)
@@ -404,7 +490,10 @@ class HeadlessTests(unittest.TestCase):
             ]
             for extra, message in (
                 ([], "exactly one"),
-                (["--digest", digest, "--allow-host", "fixture.example"], "from --queries only"),
+                (
+                    ["--digest", digest, "--allow-host", "fixture.example"],
+                    "from --queries only",
+                ),
                 (["--all", "--allow-host", "fixture.example"], "from --queries only"),
                 (["--replay-dir", directory], "no network fallback"),
                 (
@@ -483,26 +572,47 @@ class HeadlessTests(unittest.TestCase):
     def test_malformed_provider_metadata_blocks_only_that_package(self):
         def phase(name):
             return {"phase": name, "provider_index": 0}
+
         probe = {
             "transport": "headless_https",
             "settings": {"status": "not_run"},
             "providers": [{"index": 0, "name": "Fixture"}],
-            "phases": [phase("discover") | {"output_count": 1}, phase("home"), phase("search")],
+            "phases": [
+                phase("discover") | {"output_count": 1},
+                phase("home"),
+                phase("search"),
+            ],
             "playback_probes": [phase("details"), phase("streams")],
         }
-        args = argparse.Namespace(snapshot=Path("snapshot"), probe=Path("probe"),
-                                  timeout=1, allow_host=[])
+        args = argparse.Namespace(
+            snapshot=Path("snapshot"), probe=Path("probe"), timeout=1, allow_host=[]
+        )
         row = dict(sha256="digest", name="fixture", version=1)
-        for malformed in ([], probe | {"settings": []}, probe | {"providers": [{"index": 0, "name": 1}]}):
+        for malformed in (
+            [],
+            probe | {"settings": []},
+            probe | {"providers": [{"index": 0, "name": 1}]},
+        ):
             with (
                 self.subTest(malformed=malformed),
-                patch.object(screen.scan, "archive_for", return_value=Path("fixture.cs3")),
-                patch.object(screen.scan, "manifest_plugin_class", return_value="fixture"),
-                patch.object(screen.subprocess, "run",
-                             return_value=argparse.Namespace(returncode=0, stdout=json.dumps(malformed))),
+                patch.object(
+                    screen.scan, "archive_for", return_value=Path("fixture.cs3")
+                ),
+                patch.object(
+                    screen.scan, "manifest_plugin_class", return_value="fixture"
+                ),
+                patch.object(
+                    screen.subprocess,
+                    "run",
+                    return_value=argparse.Namespace(
+                        returncode=0, stdout=json.dumps(malformed)
+                    ),
+                ),
             ):
                 result = screen.inspect(row, args, {}, {})
-                self.assertIn("invalid package, catalog, or probe data", result["blocked"])
+                self.assertIn(
+                    "invalid package, catalog, or probe data", result["blocked"]
+                )
                 self.assertEqual(result["providers"], [])
 
     def test_only_complete_untampered_replay_proof_can_be_reused(self):
@@ -589,27 +699,47 @@ class HeadlessTests(unittest.TestCase):
             fixture = root / (digest + ".json")
             fixture.write_text("{}")
             expected = screen.scan.sha256(fixture)
-            argv = ["screen", "--snapshot", directory, "--audit", str(audit),
-                    "--probe", "probe", "--output", str(output), "--resolve-only",
-                    "--queries", str(queries), "--replay-dir", directory]
+            argv = [
+                "screen",
+                "--snapshot",
+                directory,
+                "--audit",
+                str(audit),
+                "--probe",
+                "probe",
+                "--output",
+                str(output),
+                "--resolve-only",
+                "--queries",
+                str(queries),
+                "--replay-dir",
+                directory,
+            ]
             for consumed in (expected, "b" * 64, None):
                 with self.subTest(consumed=consumed):
                     phases = {
                         "home": {"status": "output_observed"},
                         "search": {"status": "not_requested"},
                         "details": {"status": "output_observed", "title": "Film"},
-                        "streams": {"status": "links_only", "input": "standalone", "output_count": 1},
+                        "streams": {
+                            "status": "links_only",
+                            "input": "standalone",
+                            "output_count": 1,
+                        },
                     }
                     row = package | {
                         "platform": "headless_replay",
                         "observed_at": "2026-01-01T00:00:00+00:00",
                         "discover": {"status": "output_observed"},
-                        "providers": [phases | {
-                            "name": "Fixture",
-                            "index": 0,
-                            "native_playback": "not_tested",
-                            "resolution": screen.resolution(phases, from_home=True),
-                        }],
+                        "providers": [
+                            phases
+                            | {
+                                "name": "Fixture",
+                                "index": 0,
+                                "native_playback": "not_tested",
+                                "resolution": screen.resolution(phases, from_home=True),
+                            }
+                        ],
                     }
                     if consumed:
                         row["replay_sha256"] = consumed
@@ -662,7 +792,9 @@ class HeadlessTests(unittest.TestCase):
             library.write_bytes(b"fixture bytecode")
             inventory = root / "Adapters/Cloudstream/SDK/inventory.json"
             inventory.parent.mkdir(parents=True)
-            inventory.write_text(json.dumps([{"name": "fixture", "sha256": screen.scan.sha256(library)}]))
+            inventory.write_text(
+                json.dumps([{"name": "fixture", "sha256": screen.scan.sha256(library)}])
+            )
             probe = root / "runtime-probe"
             probe.write_bytes(b"fixture probe")
             args = argparse.Namespace(probe=probe, jobs=1, timeout=1)

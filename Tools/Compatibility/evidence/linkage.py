@@ -203,9 +203,13 @@ def valid_probes(row):
             PHASES if count else PHASES[:1]
         )
     providers = row["providers"]
-    if not isinstance(providers, list) or count != len(providers) or not all(
-        isinstance(p, dict) and type(p.get("index")) is int and p["index"] == index
-        for index, p in enumerate(providers)
+    if (
+        not isinstance(providers, list)
+        or count != len(providers)
+        or not all(
+            isinstance(p, dict) and type(p.get("index")) is int and p["index"] == index
+            for index, p in enumerate(providers)
+        )
     ):
         return False
     playback = row.get("playback_probes")

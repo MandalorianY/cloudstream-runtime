@@ -84,9 +84,7 @@ class PublicProbeTests(unittest.TestCase):
                     )
                 return subprocess.CompletedProcess(command, 0, json.dumps(response), "")
 
-            with patch(
-                "scanner.package.subprocess.run", side_effect=invoke
-            ) as child:
+            with patch("scanner.package.subprocess.run", side_effect=invoke) as child:
                 report = public_ci.scan(folder, probe)
                 self.assertEqual(child.call_count, len(downloads))
                 self.assertTrue(

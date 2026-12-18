@@ -90,10 +90,14 @@ def run(action, env, probe=None):
     with open(os.devnull, "w") as quiet, redirect_stdout(quiet):
         report = scan_packages(
             argv=[
-                "--snapshot", str(data),
-                "--probe", str(probe or build_probe()),
-                "--jobs", str(jobs),
-                "--output", str(folder / "scan.json"),
+                "--snapshot",
+                str(data),
+                "--probe",
+                str(probe or build_probe()),
+                "--jobs",
+                str(jobs),
+                "--output",
+                str(folder / "scan.json"),
             ],
             api_report=folder / "api.md",
             live_report=folder / "live.json",

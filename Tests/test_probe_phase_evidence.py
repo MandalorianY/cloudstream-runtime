@@ -11,7 +11,11 @@ from screening.probe import resolution, stage
 
 class ProbePhaseEvidenceTests(unittest.TestCase):
     def test_external_input_is_not_empty_and_partial_links_are_not_complete(self):
-        check = {"phase": "streams", "input": "episode", "stopped_at_external_input": True}
+        check = {
+            "phase": "streams",
+            "input": "episode",
+            "stopped_at_external_input": True,
+        }
         self.assertEqual(stage_status(check), "external_input_required")
         self.assertEqual(stage(check, "fixture.Plugin")["status"], "transport_blocked")
 
@@ -40,7 +44,9 @@ class ProbePhaseEvidenceTests(unittest.TestCase):
                     "details": {"status": "output_observed"},
                     "streams": phase | {"status": "links_only"},
                 }
-                self.assertEqual(resolution(phases, from_home=True)["status"], "unverified")
+                self.assertEqual(
+                    resolution(phases, from_home=True)["status"], "unverified"
+                )
                 summary = offline_statuses({"phases": [], "playback_probes": [phase]})
                 self.assertEqual(
                     summary["playback"],

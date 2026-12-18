@@ -208,10 +208,7 @@ def check(root):
         ):
             continue
         manifest = tomllib.loads(path.read_text())
-        if (
-            path.relative_to(root).parts[0] in PORTABLE_RUST
-            and manifest.get("target")
-        ):
+        if path.relative_to(root).parts[0] in PORTABLE_RUST and manifest.get("target"):
             report(path, 1, "target-specific dependencies belong in a host binding")
         entries = list(dependencies(manifest))
         entries.extend(manifest.get("workspace", {}).get("dependencies", {}).items())

@@ -50,11 +50,15 @@ class PlaybackAttributionTests(unittest.TestCase):
         self.assertEqual(row["result"], "ios_evidence_incomplete")
         self.assertEqual(row["catalog_parity"]["home"]["result"], "passed")
         self.assertEqual(
-            scan.runtime_outcome({"device_evidence": [diverted], "offline_verdict": "probe_unavailable"}),
+            scan.runtime_outcome(
+                {"device_evidence": [diverted], "offline_verdict": "probe_unavailable"}
+            ),
             "probe_unavailable",
         )
         self.assertEqual(
-            self.parity({**diverted, "observed_at": "2026-12-06T11:03:00Z"}, self.decode)["result"],
+            self.parity(
+                {**diverted, "observed_at": "2026-12-06T11:03:00Z"}, self.decode
+            )["result"],
             "passed",
         )
 

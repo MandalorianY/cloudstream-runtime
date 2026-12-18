@@ -147,10 +147,9 @@ def stage(check, plugin):
                 result.setdefault("guest_session_indices", []).append(index)
             if prefix in MEDIA_PREFIXES and "media_prefix_index" not in result:
                 result["media_prefix_index"] = index
-        if (
-            result.get("guest_session_indices")
-            and len(result["guest_session_indices"]) == output_count(check)
-        ):
+        if result.get("guest_session_indices") and len(
+            result["guest_session_indices"]
+        ) == output_count(check):
             status = "guest_session_required"
     result["status"] = status
     return result
@@ -212,7 +211,10 @@ def inspect(row, args, catalog, queries):
             or not valid_probes(data)
             or not isinstance(data.get("settings"), dict)
             or not isinstance(data.get("providers"), list)
-            or any(not isinstance(provider.get("name"), str) for provider in data["providers"])
+            or any(
+                not isinstance(provider.get("name"), str)
+                for provider in data["providers"]
+            )
             or (resolve_only and data.get("resolve_only") is not True)
         ):
             raise ValueError("incomplete phase sequence")

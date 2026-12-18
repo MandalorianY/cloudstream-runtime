@@ -103,10 +103,17 @@ class BoundaryTests(unittest.TestCase):
         ):
             verifier.main()
         probe_tests = [
-            call for call in subprocess_run.call_args_list
-            if call.args[0] == [
-                "cargo", "test", "--locked", "-p", "cloudstream-runtime",
-                "--bin", "runtime-probe",
+            call
+            for call in subprocess_run.call_args_list
+            if call.args[0]
+            == [
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "cloudstream-runtime",
+                "--bin",
+                "runtime-probe",
             ]
         ]
         self.assertEqual(len(probe_tests), 1)
@@ -145,17 +152,25 @@ class BoundaryTests(unittest.TestCase):
         self.assert_rejected("native ABI calls belong")
 
     def test_system_registration_can_use_observation(self):
-        self.write("Hosts/Apple/iOS/Client/RuntimeHelperDiscovery.swift", "import Observation\n")
+        self.write(
+            "Hosts/Apple/iOS/Client/RuntimeHelperDiscovery.swift",
+            "import Observation\n",
+        )
         self.assertEqual(GATE.check(self.root), [])
 
     def test_other_runtime_files_still_reject_observation(self):
-        self.write("Hosts/Apple/iOS/Client/RuntimeHelperLauncher.swift", "import Observation\n")
+        self.write(
+            "Hosts/Apple/iOS/Client/RuntimeHelperLauncher.swift", "import Observation\n"
+        )
         self.assert_rejected("detached from rendering")
 
     def test_system_registration_still_rejects_rendering_and_persistence(self):
         for module in ("SwiftUI", "UIKit", "SwiftData", "Observation; import UIKit"):
             with self.subTest(module=module):
-                self.write("Hosts/Apple/iOS/Client/RuntimeHelperDiscovery.swift", f"import {module}\n")
+                self.write(
+                    "Hosts/Apple/iOS/Client/RuntimeHelperDiscovery.swift",
+                    f"import {module}\n",
+                )
                 self.assert_rejected("detached from rendering")
 
     def test_scoped_ui_import_in_a_template_is_detected(self):

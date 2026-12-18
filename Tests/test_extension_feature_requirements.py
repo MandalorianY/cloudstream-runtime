@@ -52,7 +52,9 @@ def report(rows, cache=None):
     )
 
 
-def native(provider: str | None = "First", observed_at="2026-12-17T17:00:00Z", **fields):
+def native(
+    provider: str | None = "First", observed_at="2026-12-17T17:00:00Z", **fields
+):
     return {
         "provider": provider,
         "platform": "ios_simulator",

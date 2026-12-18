@@ -67,14 +67,20 @@ class AuditTests(unittest.TestCase):
     def test_evidence_and_reporting_do_not_import_cli_or_transport(self):
         tools = Path(__file__).resolve().parents[1] / "Tools/Compatibility"
         subprocess.run(
-            [sys.executable, "-I", "-c", """
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                """
 import sys
 sys.path.insert(0, sys.argv[1])
 import evidence.coverage
 import reporting.audit
 assert 'compatibility_scan' not in sys.modules
 assert 'headless_http' not in sys.modules
-""", str(tools)],
+""",
+                str(tools),
+            ],
             check=True,
         )
 
@@ -107,8 +113,12 @@ assert 'headless_http' not in sys.modules
         build_probe.assert_not_called()
         args = scan.call_args.kwargs["argv"]
         self.assertEqual(args[args.index("--probe") + 1], str(binary))
-        self.assertEqual(scan.call_args.kwargs["api_report"], output.resolve() / "api.md")
-        self.assertEqual(scan.call_args.kwargs["live_report"], output.resolve() / "live.json")
+        self.assertEqual(
+            scan.call_args.kwargs["api_report"], output.resolve() / "api.md"
+        )
+        self.assertEqual(
+            scan.call_args.kwargs["live_report"], output.resolve() / "live.json"
+        )
 
     def test_all_catalogs_and_invalid_packages(self):
         repo = "https://example.org/repo.json"

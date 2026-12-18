@@ -67,10 +67,14 @@ def main():
     )
     select = parser.add_mutually_exclusive_group()
     select.add_argument(
-        "--digest", action="append", help="Media-prefix screen: select a unique SHA-256 prefix (repeatable)"
+        "--digest",
+        action="append",
+        help="Media-prefix screen: select a unique SHA-256 prefix (repeatable)",
     )
     select.add_argument(
-        "--all", action="store_true", help="Media-prefix screen: select every audited package"
+        "--all",
+        action="store_true",
+        help="Media-prefix screen: select every audited package",
     )
     parser.add_argument(
         "--retry-home",
@@ -100,7 +104,9 @@ def main():
         parser.error("--resume-from requires --resolve-only with local fixture replay")
     if args.resolve_only:
         if args.all or args.digest or args.retry_home or not args.queries:
-            parser.error("--resolve-only selects packages from --queries only; no implicit Home retry")
+            parser.error(
+                "--resolve-only selects packages from --queries only; no implicit Home retry"
+            )
         if bool(args.allow_host) == bool(args.replay_dir):
             parser.error(
                 "--resolve-only requires exactly one of --allow-host or --replay-dir"
@@ -128,10 +134,15 @@ def main():
         )
     except (OSError, KeyError, TypeError, ValueError):
         parser.error("invalid snapshot, audit, or query data")
-    if not args.resolve_only and isinstance(queries, dict) and any(
-        isinstance(sample, dict)
-        for providers in queries.values() if isinstance(providers, dict)
-        for sample in providers.values()
+    if (
+        not args.resolve_only
+        and isinstance(queries, dict)
+        and any(
+            isinstance(sample, dict)
+            for providers in queries.values()
+            if isinstance(providers, dict)
+            for sample in providers.values()
+        )
     ):
         parser.error("episode cases require --resolve-only")
     if args.resolve_only and (
@@ -190,7 +201,8 @@ def main():
     def save(*, force=False):
         nonlocal saved_count, saved_at
         if saved_count == len(rows) or (
-            not force and saved_at is not None
+            not force
+            and saved_at is not None
             and perf_counter() - saved_at < CHECKPOINT_INTERVAL_SECONDS
         ):
             return
@@ -217,7 +229,8 @@ def main():
             key = keys.get(digest)
             if (
                 key
-                and key == replay_key_for_digest(
+                and key
+                == replay_key_for_digest(
                     config, row, queries[digest], report.get("replay_sha256")
                 )
                 and complete_proof(report, queries[digest])

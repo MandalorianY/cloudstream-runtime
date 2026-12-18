@@ -7,7 +7,13 @@ from catalog.artifacts import ROOT
 
 
 def scanner_parser(
-    description, live_evidence, build_root, public_observations, *, api_report, live_report,
+    description,
+    live_evidence,
+    build_root,
+    public_observations,
+    *,
+    api_report,
+    live_report,
 ):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument(
@@ -102,9 +108,14 @@ def scanner_parser(
     parser.add_argument("--jobs", type=int, default=4, choices=range(1, 9))
     parser.add_argument("--limit", type=int, help="Limit packages for a smoke run")
     parser.set_defaults(
-        write_api_report=api_report, write_live_matrix=live_report,
-        live_matrix=None, device=None, derived_data=None,
-        skip_live_build=False, strict_preflight=False, cases_only=False,
+        write_api_report=api_report,
+        write_live_matrix=live_report,
+        live_matrix=None,
+        device=None,
+        derived_data=None,
+        skip_live_build=False,
+        strict_preflight=False,
+        cases_only=False,
     )
     if live_evidence is not None:
         parser.add_argument(
@@ -126,7 +137,9 @@ def scanner_parser(
             "--device", help="Simulator UDID for --live-matrix or --android-playback"
         )
         parser.add_argument(
-            "--derived-data", type=Path, default=(build_root or ROOT) / "Build/DerivedData"
+            "--derived-data",
+            type=Path,
+            default=(build_root or ROOT) / "Build/DerivedData",
         )
         parser.add_argument(
             "--skip-live-build",

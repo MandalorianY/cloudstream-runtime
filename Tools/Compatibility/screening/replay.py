@@ -161,7 +161,9 @@ def complete_proof(row, targets):
             observed = source_resolution(
                 provider,
                 from_home=entry == "home",
-                target_episode=target["targetEpisode"] if isinstance(target, dict) else None,
+                target_episode=target["targetEpisode"]
+                if isinstance(target, dict)
+                else None,
             )
             if (
                 provider["native_playback"] != "not_tested"

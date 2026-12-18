@@ -83,16 +83,25 @@ from scanner.preflight import save_instructions as save_instructions
 
 
 def main(
-    live_evidence=None, *, build_root=None, argv=None, public_observations=False,
-    api_report=None, live_report=None,
+    live_evidence=None,
+    *,
+    build_root=None,
+    argv=None,
+    public_observations=False,
+    api_report=None,
+    live_report=None,
 ):
     from reporting.feature_requirements import feature_requirements
     from scanner.dependency_references import DependencyReferences, reference_argument
     from scanner.local_references import LocalDeclarations, installed_android
 
     parser = scanner_parser(
-        __doc__, live_evidence, build_root, public_observations,
-        api_report=api_report, live_report=live_report,
+        __doc__,
+        live_evidence,
+        build_root,
+        public_observations,
+        api_report=api_report,
+        live_report=live_report,
     )
     args = parser.parse_args(argv)
     if public_observations and (

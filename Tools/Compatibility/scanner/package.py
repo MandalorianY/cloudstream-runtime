@@ -99,7 +99,10 @@ def run_package(
             if (
                 not isinstance(output, dict)
                 or not isinstance(output.get("dependency_preflight"), dict)
-                or (not preflight_only and not isinstance(output.get("settings", {}), dict))
+                or (
+                    not preflight_only
+                    and not isinstance(output.get("settings", {}), dict)
+                )
             ):
                 raise ValueError("invalid offline probe report")
             if fixture and output.get("transport") != "fixture_replay":

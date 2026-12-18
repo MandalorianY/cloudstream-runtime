@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools/Compatibilit
 import compatibility_scan as scan
 
 
-
 def observation(phase, **fields):
     return {"phase": phase, "http_attempts": 0, "browser_content_attempts": 0, **fields}
 
@@ -29,8 +28,14 @@ class ScanTests(unittest.TestCase):
         standalone = help_for()
         host = help_for(lambda *args: [])
         for flag in (
-            "--device", "--live-matrix", "--derived-data", "--skip-live-build",
-            "--strict-preflight", "--cases-only", "--write-api-report", "--write-live-matrix",
+            "--device",
+            "--live-matrix",
+            "--derived-data",
+            "--skip-live-build",
+            "--strict-preflight",
+            "--cases-only",
+            "--write-api-report",
+            "--write-live-matrix",
         ):
             self.assertNotIn(flag, standalone)
             self.assertIn(flag, host)
@@ -82,13 +87,18 @@ class ScanTests(unittest.TestCase):
             {**row, "phases": [dict(phases[0], output_count=True), *phases[1:]]},
             {**row, "phases": [dict(phases[0], output_count=1.0), *phases[1:]]},
             {**row, "phases": [dict(phases[0], http_attempts=-1), *phases[1:]]},
-            {**row, "phases": [phases[0], dict(phases[1], provider_index=False), phases[2]]},
+            {
+                **row,
+                "phases": [phases[0], dict(phases[1], provider_index=False), phases[2]],
+            },
         ):
             with self.subTest(invalid=invalid):
                 try:
                     self.assertFalse(scan.valid_probes(invalid))
                 except (AttributeError, TypeError) as error:
-                    self.fail(f"Malformed probe must be rejected, not raise {type(error).__name__}")
+                    self.fail(
+                        f"Malformed probe must be rejected, not raise {type(error).__name__}"
+                    )
 
     def test_lookup_descriptors_disambiguate_missing_fields_and_jni(self):
         phase = observation(
@@ -459,7 +469,11 @@ class ScanTests(unittest.TestCase):
                 self.assertEqual(probe.call_count, 2)
                 for invalid in (
                     [],
-                    {**output, "transport": "fixture_replay", "dependency_preflight": []},
+                    {
+                        **output,
+                        "transport": "fixture_replay",
+                        "dependency_preflight": [],
+                    },
                     {**output, "transport": "fixture_replay", "settings": ["invalid"]},
                 ):
                     with self.subTest(invalid=invalid):
@@ -469,10 +483,11 @@ class ScanTests(unittest.TestCase):
                         rejected = scan.run_package(
                             meta, "probe", snapshot, {}, [], replay_dir=snapshot
                         )
-                        self.assertEqual(rejected.get("probe_error"), "invalid offline probe report")
+                        self.assertEqual(
+                            rejected.get("probe_error"), "invalid offline probe report"
+                        )
                         self.assertFalse(rejected["offline_reused"])
                         self.assertEqual(rejected["phases"], [])
-
 
     def test_settings_probe_reports_its_symbol_without_changing_catalog_verdict(self):
         phases = [
