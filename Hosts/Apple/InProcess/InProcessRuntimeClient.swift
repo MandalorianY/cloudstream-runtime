@@ -25,23 +25,7 @@ actor InProcessRuntimeClient: RuntimeHostClient {
 		let executor = makeExecutor(network)
 		let cancellation = RuntimeExecutionCancellation()
 		let reply = await withTaskCancellationHandler {
-			let reply: RuntimeHelperReply
-			do {
-				let result = try await executor.perform(request, isCancelled: { cancellation.isCancelled })
-				reply = RuntimeHelperReply(
-					data: result.data.count <= RuntimeHelperLimits.response ? result.data : Data(),
-					failure: result.data.count <= RuntimeHelperLimits.response ? nil : .tooLarge,
-					processID: getpid(),
-					stateChanged: result.stateChanged
-				)
-			} catch {
-				reply = RuntimeHelperReply(
-					data: Data(),
-					failure: (error as? RuntimeHelperReply.Failure) ?? .unavailable,
-					processID: getpid()
-				)
-			}
-			return reply
+			await executor.boundedReply(request, processID: getpid()) { cancellation.isCancelled }
 		} onCancel: {
 			cancellation.cancel()
 			network?.cancel()

@@ -53,28 +53,8 @@ final class RuntimeHelperHandler: XPCPeerHandler {
 			watchdog.setEventHandler { _exit(70) }
 			watchdog.resume()
 			defer { watchdog.cancel() }
-			var reply: RuntimeHelperReply
-			do {
-				let result = try await makeExecution(session).perform(
-					request,
-					isCancelled: { cancellation.isCancelled }
-				)
-				guard result.data.count <= RuntimeHelperLimits.response else {
-					throw RuntimeHelperReply.Failure.tooLarge
-				}
-				reply = RuntimeHelperReply(
-					data: result.data,
-					failure: nil,
-					processID: ProcessInfo.processInfo.processIdentifier,
-					stateChanged: result.stateChanged
-				)
-			} catch {
-				let failure = error as? RuntimeHelperReply.Failure ?? .unavailable
-				reply = RuntimeHelperReply(
-					data: Data(),
-					failure: failure,
-					processID: ProcessInfo.processInfo.processIdentifier
-				)
+			var reply = await makeExecution(session).boundedReply(request, processID: pid) {
+				cancellation.isCancelled
 			}
 			reply.peakPhysicalFootprint = RuntimeProcessFootprint.sample()?.peak
 			do { try session.send(message: RuntimeHelperPackets.completed(reply)) }
