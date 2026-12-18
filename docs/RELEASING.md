@@ -1,8 +1,9 @@
 # Publishing Cloudstream Runtime
 
-**Status: hold.** A passing test run is not permission to redistribute compiled
-artifacts. This applies to making Git history public as well as attaching a
-binary. No workflow pushes a tag, publishes a crate or uploads a release.
+**Release status: hold.** The repository is public. Visibility and a passing
+test run do not establish redistribution permission for the history or
+compiled artifacts. No workflow pushes a tag, publishes a crate or uploads a
+release.
 
 See the [local readiness checklist](READINESS.md) before selecting a candidate.
 

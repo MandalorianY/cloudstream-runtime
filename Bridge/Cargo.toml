@@ -28,7 +28,7 @@ base64 = "0.23.1"
 
 [[bin]]
 name = "runtime-probe"
-path = "src/probe.rs"
+path = "src/bin/runtime-probe/main.rs"
 
 [[example]]
 name = "reference"

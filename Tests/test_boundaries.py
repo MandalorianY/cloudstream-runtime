@@ -1,9 +1,12 @@
 """Negative checks proving the architectural gate detects dependency leaks."""
 
 import importlib.util
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location(
@@ -55,6 +58,68 @@ class BoundaryTests(unittest.TestCase):
                 self.assert_rejected("platform selection belongs in a host binding")
                 self.write(name, "")
 
+    def test_tools_and_libraries_follow_runtime_boundaries(self):
+        for name, source, error in (
+            (
+                "Tools/Probe/build.py",
+                'CONSUMER = "Cloudstream/Data"\n',
+                "depends on a consuming application checkout",
+            ),
+            (
+                "Libraries/Media/Subtitles/Fake.swift",
+                "import SwiftUI\n",
+                "Swift exports belong under Hosts/Apple",
+            ),
+            (
+                "Libraries/Media/Subtitles/src/lib.rs",
+                '#[cfg(target_os = "ios")]\nfn run() {}\n',
+                "platform selection belongs in a host binding",
+            ),
+            (
+                "Libraries/Media/Subtitles/Cargo.toml",
+                '[package]\nname = "fixture"\nversion = "0.1.0"\n'
+                '[target.x86_64-apple-darwin.dependencies]\nfoo = "1"\n',
+                "target-specific dependencies belong in a host binding",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.write(name, source)
+                self.assert_rejected(error)
+                (self.root / name).unlink()
+
+    def test_standalone_executes_runtime_probe_tests(self):
+        spec = importlib.util.spec_from_file_location(
+            "verify_standalone", ROOT / "scripts/verify-standalone.py"
+        )
+        self.assertIsNotNone(spec)
+        assert spec is not None and spec.loader is not None
+        verifier = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verifier)
+        with (
+            patch.object(verifier.sys, "argv", ["verify-standalone.py"]),
+            patch.object(verifier.shutil, "copytree"),
+            patch.object(verifier.subprocess, "run") as subprocess_run,
+            redirect_stdout(StringIO()),
+        ):
+            verifier.main()
+        probe_tests = [
+            call
+            for call in subprocess_run.call_args_list
+            if call.args[0]
+            == [
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "cloudstream-runtime",
+                "--bin",
+                "runtime-probe",
+            ]
+        ]
+        self.assertEqual(len(probe_tests), 1)
+        self.assertEqual(probe_tests[0].kwargs["cwd"].name, "Runtime")
+        self.assertTrue(probe_tests[0].kwargs["check"])
+
     def test_native_linkage_and_swift_stay_in_their_backends(self):
         for name, source, error in (
             (
@@ -87,17 +152,25 @@ class BoundaryTests(unittest.TestCase):
         self.assert_rejected("native ABI calls belong")
 
     def test_system_registration_can_use_observation(self):
-        self.write("Hosts/Apple/iOS/Client/RuntimeHelperDiscovery.swift", "import Observation\n")
+        self.write(
+            "Hosts/Apple/iOS/Client/RuntimeHelperDiscovery.swift",
+            "import Observation\n",
+        )
         self.assertEqual(GATE.check(self.root), [])
 
     def test_other_runtime_files_still_reject_observation(self):
-        self.write("Hosts/Apple/iOS/Client/RuntimeHelperLauncher.swift", "import Observation\n")
+        self.write(
+            "Hosts/Apple/iOS/Client/RuntimeHelperLauncher.swift", "import Observation\n"
+        )
         self.assert_rejected("detached from rendering")
 
     def test_system_registration_still_rejects_rendering_and_persistence(self):
         for module in ("SwiftUI", "UIKit", "SwiftData", "Observation; import UIKit"):
             with self.subTest(module=module):
-                self.write("Hosts/Apple/iOS/Client/RuntimeHelperDiscovery.swift", f"import {module}\n")
+                self.write(
+                    "Hosts/Apple/iOS/Client/RuntimeHelperDiscovery.swift",
+                    f"import {module}\n",
+                )
                 self.assert_rejected("detached from rendering")
 
     def test_scoped_ui_import_in_a_template_is_detected(self):

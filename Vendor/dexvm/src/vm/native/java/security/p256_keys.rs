@@ -160,7 +160,7 @@ fn decode_public(vm: &mut Vm, args: &[JValue]) -> R {
     let error = "Ljava/security/spec/InvalidKeySpecException;";
     #[cfg(vm_crypto)]
     if matches!(payload(vm, args[0]), Some(Native::RsaFactory)) {
-        crate::vm::apple_rsa::PublicKey::parse(&bytes).map_err(|e| failure(vm, error, e))?;
+        crate::vm::platform::RsaPublicKey::parse(&bytes).map_err(|e| failure(vm, error, e))?;
         return alloc(
             vm,
             "Lorg/dexvm/security/RsaPublicKey;",

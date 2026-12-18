@@ -1,5 +1,5 @@
 //! Translate SDK representations exactly once, before the host wire boundary.
-use crate::operations::Operation;
+use crate::operation::Operation;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -338,7 +338,7 @@ fn streams(value: &mut Value) {
         sources.dedup();
         let mut seen = HashSet::new();
         tracks.retain_mut(|item| {
-            let (Some(lang), Some(url)) = (item["lang"].as_str(), item["url"].as_str()) else {
+            let Some(lang) = item["lang"].as_str().filter(|_| item["url"].is_string()) else {
                 return true;
             };
             let label = lang.trim().to_lowercase();
@@ -347,8 +347,7 @@ fn streams(value: &mut Value) {
                     || label
                         .strip_suffix(end)
                         .is_some_and(|prefix| prefix.ends_with(' '))
-            }) || !seen.insert((url.to_owned(), lang.to_owned()))
-            {
+            }) {
                 return false;
             }
             let source = sources.iter().find(|source| {
@@ -363,7 +362,7 @@ fn streams(value: &mut Value) {
                 }
             }
             item["resolvedSource"] = json!(source);
-            true
+            crate::delivery::subtitle_identity(item).is_none_or(|identity| seen.insert(identity))
         });
     }
 }
@@ -510,6 +509,32 @@ mod tests {
             v["subtitles"],
             json!([{"lang":"A B en","url":"x","langTag":"en","resolvedSource":"a b"}])
         );
+    }
+
+    #[test]
+    fn subtitle_duplicates_keep_distinct_transport_and_language_in_order() {
+        let url = "https://media.example/caption.vtt?format=original";
+        let mut reply = json!({
+            "links": [{"source":"Mirror"}],
+            "subtitles": [
+                {"lang":"Mirror English","url":url,"headers":{"Referer":1}},
+                {"lang":"Mirror English","url":url,"headers":{"Referer":"https://first.example/"}},
+                {"lang":"Mirror English","url":url,"langTag":"en","headers":{"referer":"https://first.example/"}},
+                {"lang":"Mirror English","url":url,"headers":{"Referer":"https://second.example/"}},
+                {"lang":"Mirror English","url":url,"langTag":"en-GB","headers":{"Referer":"https://first.example/"}}
+            ]
+        });
+        normalize(Operation::Streams, &mut reply);
+        let tracks = reply["subtitles"].as_array().unwrap();
+        assert_eq!(tracks.len(), 4);
+        assert!(tracks[0]["headers"]["Referer"].is_number());
+        assert_eq!(tracks[1]["headers"]["Referer"], "https://first.example/");
+        assert_eq!(tracks[2]["headers"]["Referer"], "https://second.example/");
+        assert_eq!(tracks[3]["langTag"], "en-GB");
+        assert!(tracks.iter().all(|track| track["url"] == url));
+        let once = reply.clone();
+        normalize(Operation::Streams, &mut reply);
+        assert_eq!(reply, once);
     }
 
     #[test]

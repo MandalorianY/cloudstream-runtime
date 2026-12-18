@@ -1,20 +1,21 @@
 """Make entry points for the standalone extension scanner."""
 
 import argparse
+import json
+import os
+import subprocess
+import sys
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from http.client import HTTPException
-import json
-import os
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import mkdtemp
 from zipfile import BadZipFile
 
-from compatibility_scan import ROOT, archive_for, main as scan_packages, read_json, sanitize
-from catalog_snapshot import snapshot
-from extension_report import cases, compare, dashboard
+from catalog.artifacts import ROOT, archive_for, read_json, sanitize
+from catalog.snapshot import snapshot
+from compatibility_scan import main as scan_packages
+from reporting.audit import cases, compare, dashboard
 
 
 def build_probe():
@@ -89,13 +90,17 @@ def run(action, env, probe=None):
     with open(os.devnull, "w") as quiet, redirect_stdout(quiet):
         report = scan_packages(
             argv=[
-                "--snapshot", str(data),
-                "--probe", str(probe or build_probe()),
-                "--jobs", str(jobs),
-                "--write-api-report", str(folder / "api.md"),
-                "--write-live-matrix", str(folder / "live.json"),
-                "--output", str(folder / "scan.json"),
+                "--snapshot",
+                str(data),
+                "--probe",
+                str(probe or build_probe()),
+                "--jobs",
+                str(jobs),
+                "--output",
+                str(folder / "scan.json"),
             ],
+            api_report=folder / "api.md",
+            live_report=folder / "live.json",
         )
     issues = compare(previous, report, repair) if previous else []
     dashboard(folder, report, issues, failed, generate_cases=not repair)

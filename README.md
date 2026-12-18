@@ -15,6 +15,9 @@ access, storage and browser services. It also owns playback.
 Install [stable Rust](https://rustup.rs/), a C/C++ toolchain, Clang and libclang.
 On macOS, run `xcode-select --install`. On Ubuntu, run
 `sudo apt-get install build-essential clang libclang-dev pkg-config`.
+On Windows, use an Ubuntu shell in WSL2 and follow the Linux steps. This
+builds a Linux binary. See the [porting guide](docs/PORTING.md#choose-a-boundary)
+for Windows GNU cross-link status.
 
 ```sh
 git clone https://github.com/MandalorianY/cloudstream-runtime.git
@@ -34,7 +37,7 @@ cargo run --locked -p cloudstream-runtime --example reference
 It exercises discovery, search, details, streams, cancellation and settings.
 It deliberately returns no playable links.
 
-Prefer Docker? [Run the CS3 diagnostics and media checks](Tools/Compatibility/README.md#use-docker-without-a-local-rust-or-python-install) without installing Rust or Python locally.
+Prefer Docker? [Run CS3 diagnostics](Tools/Compatibility/README.md#use-docker-without-a-local-rust-or-python-install) without installing Rust or Python locally.
 
 ## How do I embed it?
 
@@ -98,4 +101,4 @@ Make targets require Python 3.14.x. Set `PYTHON` if `python3.14` is not on your 
 
 Original runtime code is [GPL-3.0-only](LICENSE). Third-party components retain
 their [own licenses](docs/REFERENCE.md#license-and-provenance).
-**Public distribution is on hold.** See the [release checklist](docs/RELEASING.md).
+The repository is public. **Release artifacts are on hold** pending the [distribution review](docs/RELEASING.md), including the bundled bytecode in Git history.
