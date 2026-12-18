@@ -2,7 +2,7 @@
 
 Cloudstream Runtime loads CS3 extensions without Android or a UI. This Rust runtime interprets DEX bytecode and exposes Rust, C and Swift interfaces.
 
-It's a building block for Cloudstream hosts, including Android, iOS, tvOS and desktop apps.
+It's a building block for [Cloudstream](https://github.com/recloudstream/cloudstream) hosts, including Android, iOS, tvOS and desktop apps.
 Open a PR or issue if you want to add a new host platform.
 
 Alternative title: Yet Another Cloudstream Rust Rewrite
@@ -51,7 +51,8 @@ third-party code.
 
 ### Bundled library bytecode
 
-Run `make sdk-build` to convert pinned upstream JARs into eight verified SDK DEX files.
+Run `make sdk-build` to build eight verified SDK DEX files using pinned JARs
+from [upstream Cloudstream](https://github.com/recloudstream/cloudstream) and its dependencies.
 The native library does not embed them. For `useBundledSDK: true`, load them
 once per process in [inventory order](Adapters/Cloudstream/SDK/inventory.json)
 and keep the bytes alive. See [SDK setup](docs/REFERENCE.md#loading-the-cloudstream-sdk)
