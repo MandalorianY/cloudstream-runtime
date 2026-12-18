@@ -36,11 +36,11 @@ downstream symptom.
 | Missing Java, Kotlin, Android or library behavior; DEX execution | `Vendor/dexvm/src/vm/native/` for shims, `Vendor/dexvm/src/vm/` for interpreter semantics                               | CS3 provider rules, app policy                        |
 | VM creation, budgets, cancellation, program reuse                | `Core/src/lib.rs`, `Core/src/program_cache.rs`                                                                          | SDK classes, OS selection, UI                         |
 | Package inspection, registration, missing symbols                | `Adapters/Cloudstream/src/package.rs`, `provider_discovery/`, `dependency_preflight/`                                   | Provider-specific exceptions                          |
-| Operation dispatch, catalogs, episodes, streams, settings        | `Adapters/Cloudstream/src/`: `operation.rs`, `operations.rs`, `canonical.rs`, `stream_callbacks.rs`, `custom_settings/` | Player selection, view state                          |
+| Operation dispatch, catalogs, episodes, streams, settings        | `Adapters/Cloudstream/src/`: `operation.rs`, `operations.rs`, `canonical.rs`, `catalog/`, `playback/`, `settings/` | Player selection, view state                          |
 | Rust/C disagreement, callbacks, pending work                     | `Bridge/src/host.rs`, `ffi_execute.rs`, `pending/`, `Bridge/include/`                                                   | Reinterpreting adapter payloads                       |
 | Host transport, lifecycle, browser and Swift binding             | `Hosts/Apple/`: `Shared/`, `InProcess/`, `iOS/`, `Browser/`, `Cloudstream/`                                             | App models, credentials, renderer ownership           |
 | Subtitle alignment and timing                                    | `Libraries/Media/Subtitles/`                                                                                                      | Provider identity, native playback                    |
-| Scan, replay or reporting                                        | `Tools/Compatibility/`, `Bridge/src/probe_compatibility.rs`, `Tests/Conformance/`                                       | Changing execution semantics just to improve a report |
+| Scan, replay or reporting                                        | `Tools/Compatibility/`, `Bridge/src/bin/runtime-probe/`, `Tests/Conformance/`                                       | Changing execution semantics just to improve a report |
 
 A new ecosystem implements `ExtensionAdapter` and registers in
 `Bridge/src/adapters.rs`. A new platform implements the [host contract](Contracts/v1/README.md)
