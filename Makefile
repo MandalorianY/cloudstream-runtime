@@ -8,6 +8,7 @@ check:
 test: check
 	$(PYTHON) -m unittest discover -s Tests -p 'test_*.py'
 	cargo test --locked --workspace --lib
+	cargo test --locked -p cloudstream-runtime --bin runtime-probe
 
 verify: check repository-check
 	$(PYTHON) scripts/verify-standalone.py

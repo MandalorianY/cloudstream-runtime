@@ -15,10 +15,31 @@ Use `er_executor_submit` for bounded native scheduling with a terminal callback.
 | Target                 | Entry point                                                                                       | What remains to implement                                                                                                                                                                                                |
 | ---------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Linux native or server | Rust `host::Invocation` or [C](../Bridge/include/ExtensionRuntime.h)                                 | Bounded worker pool, storage per user, transport and optional renderer. Ubuntu CI runs standalone checks.                                                                                                                |
-| Android                | `make check-android` with `ANDROID_NDK_HOME`, Rust target `aarch64-linux-android`, Clang/libclang | This builds an API 26 arm64 static library and links the C smoke test without running it. Link a JNI library, attach callback threads, retain global references through cancellation, test each packaged ABI on devices. |
-| macOS                  | Rust/C or [shared in-process Swift sources](../Hosts/Apple/README.md)                                | Build and link the appropriate architecture, inject device policy and app services. Do not copy iOS helper entitlements.                                                                                                 |
+| Android | `make check-android` with `ANDROID_NDK_HOME`, Rust target `aarch64-linux-android`, and Clang/libclang | Builds an API 26 arm64 static library and links a C consumer into a shared library, without running it. Add your JNI layer and test each packaged ABI on devices. |
+| Windows (WSL2) | Follow the Linux steps from an [Ubuntu shell in WSL2](https://learn.microsoft.com/en-us/windows/wsl/setup/environment). Keep the checkout in the Linux filesystem. | Produces a Linux application, not a Windows `.exe` or `.lib`. WSL2 is not a native Windows port. |
+| Windows x64 (GNU) | Rust target `x86_64-pc-windows-gnu`, MinGW-w64 and Clang/libclang. Use the same target for the archive and consumer. | The archive and C smoke program cross-link. Running on Windows and linking with MSVC are not yet verified. |
+| macOS | Rust/C or [shared in-process Swift sources](../Hosts/Apple/README.md) | Build and link the appropriate architecture, inject device policy and app services. Do not copy iOS helper entitlements. |
+| iOS / tvOS | [Apple in-process export and native archive](../Hosts/Apple/README.md) | Add the sources, headers, SDK resources and matching archive to the consumer. Only the optional iOS isolated host needs a helper target and signing. |
 | Browser client         | Authenticated application service with native runtime workers                                     | Map authorized catalog operations, not arbitrary package paths, HTTP requests or VM commands. Use the optional [worker message contract](../Contracts/v1/worker.schema.json) internally.                                    |
 | Browser-local WASM     | No executable binding yet                                                                         | Independently port native QuickJS/build tooling, blocking frames, threading, clocks, randomness, storage and browser-origin transport. The C ABI contains native pointers, not serializable messages.                    |
+
+## Link from a separate project
+
+A native Rust consumer can depend on the `cloudstream-runtime` crate at
+`<checkout>/Bridge`. If it installs the verified bundled SDK, also depend on
+`cloudstream-adapter` at `<checkout>/Adapters/Cloudstream` and call
+`cloudstream_adapter::operations::install_sdk`. Keep both dependencies on the
+same revision and retain the SDK bytes for the process lifetime. Alternatively,
+pass ordered SDK buffers per invocation and omit `useBundledSDK`. See [SDK setup](REFERENCE.md#loading-the-cloudstream-sdk).
+
+A C consumer uses `Bridge/include` and the matching static library. Get the
+target's extra linker flags from
+`cargo rustc --locked --release -p cloudstream-runtime --lib --message-format=json -- --print native-static-libs`.
+Keep the reported libraries in Cargo's order after the archive, and add the
+native search paths from Cargo's `build-script-executed` messages. The flags
+alone can miss dependency import libraries on Windows GNU. See
+[`scripts/test-c-host.py`](../scripts/test-c-host.py) for the GCC/Clang link check.
+Do not reuse one target's flags on another target.
 
 ## Implementation order and acceptance checks
 
