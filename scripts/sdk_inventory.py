@@ -1,33 +1,51 @@
 """Generate checked-in bindings so Cargo and Swift builds share one ordered SDK."""
 
-from pathlib import Path
+import argparse
 import hashlib
 import json
 import re
+import subprocess
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ADAPTER = ROOT / "Adapters/Cloudstream"
 
 
-def verify(write=False):
-    entries = json.loads((ADAPTER / "SDK/inventory.json").read_text())
-    folder = ROOT / "Resources/Cloudstream"
+def check_files(folder, entries):
     names = [entry["name"] for entry in entries]
     if (
         not names
         or len(set(names)) != len(names)
-        or set(names) != {p.stem for p in folder.glob("*.dex")}
+        or any(not re.fullmatch(r"[a-z0-9-]+", n) for n in names)
     ):
+        raise ValueError("Invalid SDK inventory")
+    if {p.stem for p in folder.glob("*.dex")} - set(names):
         raise ValueError("Unexpected SDK library inventory")
+
     for item in entries:
-        name = item["name"]
-        if not re.fullmatch(r"[a-z0-9-]+", name):
-            raise ValueError("Invalid SDK name")
-        if (
-            hashlib.sha256((folder / (name + ".dex")).read_bytes()).hexdigest()
-            != item["sha256"]
-        ):
-            raise ValueError("SDK digest mismatch: " + name)
+        path = folder / (item["name"] + ".dex")
+        if path.is_symlink():
+            raise ValueError(f"Unexpected symlink: {path.name}")
+        if path.is_file():
+            with path.open("rb") as source:
+                if hashlib.file_digest(source, "sha256").hexdigest() == item["sha256"]:
+                    continue
+            problem = "SDK digest mismatch"
+        else:
+            problem = "Missing SDK binary"
+        raise ValueError(f"{problem}: {path.name}. Run 'make sdk-build'.")
+
+
+def inventory():
+    entries = json.loads((ADAPTER / "SDK/inventory.json").read_text())
+    folder = ROOT / "Resources/Cloudstream"
+    check_files(folder, entries)
+    return entries, folder
+
+
+def verify(write=False):
+    entries, folder = inventory()
+    names = [entry["name"] for entry in entries]
     header = "// Generated from SDK/inventory.json by scripts/sdk_inventory.py.\n"
     rust = header + "pub const SDK_HASHES: &[&str] = &[\n"
     rust += "".join(f'    "{item["sha256"]}",\n' for item in entries) + "];\n"
@@ -65,4 +83,28 @@ def verify(write=False):
 
 
 if __name__ == "__main__":
-    verify(write=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--build",
+        action="store_true",
+        help="Build missing or invalid SDK from verified upstream JARs",
+    )
+    mode.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify SDK bytes, bindings and notices offline",
+    )
+    args = parser.parse_args()
+    try:
+        if args.build:
+            from sdk_build import build
+
+            build()
+            print("SDK binaries verified.")
+        else:
+            verify(write=not args.check)
+            if args.check:
+                print("SDK binaries, bindings and notices verified.")
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        raise SystemExit(str(error)) from None

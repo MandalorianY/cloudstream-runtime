@@ -5,6 +5,13 @@ PYTHON ?= python3.14
 check:
 	@$(PYTHON) scripts/check-boundaries.py
 
+.PHONY: sdk-build sdk-verify
+sdk-build:
+	@$(PYTHON) scripts/sdk_inventory.py --build
+
+sdk-verify:
+	@$(PYTHON) scripts/sdk_inventory.py --check
+
 test: check
 	$(PYTHON) -m unittest discover -s Tests -p 'test_*.py'
 	cargo test --locked --workspace --lib

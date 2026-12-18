@@ -22,8 +22,12 @@ gradle = Path(os.getenv("GRADLE_USER_HOME") or Path.home() / ".gradle")
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--cache", type=Path, default=gradle / "caches/modules-2/files-2.1")
 parser.add_argument("--d8", type=Path, help="Override the compiler for all libraries")
-parser.add_argument(
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument(
     "--check", action="store_true", help="Compare rebuilt bytes without writing outputs"
+)
+mode.add_argument(
+    "--locked", action="store_true", help="Build without updating the approved inventory"
 )
 parser.add_argument("--output", type=Path, default=root / "Resources/Cloudstream")
 parser.add_argument(
@@ -170,7 +174,7 @@ if {item["name"] for item in entries} != set(outputs) | {"cloudstream"}:
 for entry in entries:
     if entry["name"] in outputs:
         entry["sha256"] = outputs[entry["name"]]
-if args.check:
+if args.check or args.locked:
     if entries != json.loads(inventory.read_text()) or services != json.loads(
         service_file.read_text()
     ):
