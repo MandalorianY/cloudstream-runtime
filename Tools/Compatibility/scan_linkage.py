@@ -1,6 +1,7 @@
 """Classify probe evidence and guest-linkage failures without performing I/O."""
 
 import re
+from typing import TypeGuard
 
 from scan_artifacts import sanitize
 
@@ -179,8 +180,21 @@ def verdict(phases, gaps):
 
 
 def valid_probes(row):
-    phases = row.get("phases") or []
-    if not phases or phases[0].get("phase") != "discover":
+    def nonnegative_integer(value):
+        return type(value) is int and value >= 0
+
+    def phase_list(checks) -> TypeGuard[list[dict]]:
+        return isinstance(checks, list) and all(
+            isinstance(phase, dict)
+            and all(
+                nonnegative_integer(phase.get(key, 0))
+                for key in ("output_count", "http_attempts", "browser_content_attempts")
+            )
+            for phase in checks
+        )
+
+    phases = row.get("phases") if isinstance(row, dict) else None
+    if not phase_list(phases) or not phases or phases[0].get("phase") != "discover":
         return False
     count = phases[0].get("output_count", 0)
     if "providers" not in row:
@@ -189,16 +203,24 @@ def valid_probes(row):
             PHASES if count else PHASES[:1]
         )
     providers = row["providers"]
-    if count != len(providers) or [p.get("index") for p in providers] != list(
-        range(count)
+    if not isinstance(providers, list) or count != len(providers) or not all(
+        isinstance(p, dict) and type(p.get("index")) is int and p["index"] == index
+        for index, p in enumerate(providers)
     ):
+        return False
+    playback = row.get("playback_probes")
+    if not phase_list(playback):
         return False
     for checks, names in (
         (phases[1:], ("home", "search")),
-        (row["playback_probes"], ("details", "streams")),
+        (playback, ("details", "streams")),
     ):
-        expected = [(i, name) for i in range(count) for name in names]
-        if [(p.get("provider_index"), p.get("phase")) for p in checks] != expected:
+        if len(checks) != count * len(names) or not all(
+            type(check.get("provider_index")) is int
+            and check["provider_index"] == position // len(names)
+            and check.get("phase") == names[position % len(names)]
+            for position, check in enumerate(checks)
+        ):
             return False
     return True
 

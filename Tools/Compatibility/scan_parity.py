@@ -8,6 +8,7 @@ from scan_observations import (
     PARITY_MEDIA,
     native_playback_assessment,
     observation_time,
+    playback_record,
     protected_rendering,
     title_key,
 )
@@ -105,6 +106,7 @@ def matching_protected_render(record, case):
 
 
 def playback_parity(cases, packages, phone_fallback=None):
+    measured_catalog_states = set(CATALOG_STATES) - {"unverified"}
     by_digest = {row["sha256"]: row for row in packages}
     results = []
     for case in cases:
@@ -127,14 +129,16 @@ def playback_parity(cases, packages, phone_fallback=None):
             same_query = title_key(record.get("catalog_query")) == title_key(
                 case.get("query", case["title"])
             )
-            if is_primary and record.get("home_status") in CATALOG_STATES:
+            if is_primary and record.get("home_status") in measured_catalog_states:
                 home_observations.append(record)
             if (
                 is_primary
                 and same_query
-                and record.get("search_status") in CATALOG_STATES
+                and record.get("search_status") in measured_catalog_states
             ):
                 search_observations.append(record)
+            if not playback_record(record):
+                continue
             same_title = title_key(record.get("title")) == title_key(case["title"])
             if record["outcome"] == "catalog_empty":
                 same_sample = same_query

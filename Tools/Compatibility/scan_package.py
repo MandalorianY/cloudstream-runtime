@@ -95,6 +95,12 @@ def run_package(
                     else process.stderr
                 )
             output = json.loads(process.stdout)
+            if (
+                not isinstance(output, dict)
+                or not isinstance(output.get("dependency_preflight"), dict)
+                or (not preflight_only and not isinstance(output.get("settings", {}), dict))
+            ):
+                raise ValueError("invalid offline probe report")
             if fixture and output.get("transport") != "fixture_replay":
                 raise ValueError("probe did not acknowledge fixture replay")
             preflight = output["dependency_preflight"]

@@ -305,10 +305,12 @@ def observation_time(row):
 
 
 def playback_record(record):
-    return record["platform"].startswith("ios") and record.get("phase") not in (
-        "settings",
-        "settings_failed",
-        "preferences",
+    actual_provider = record.get("playback_provider")
+    return (
+        record["platform"].startswith("ios")
+        and record.get("phase") not in ("settings", "settings_failed", "preferences")
+        and record.get("outcome") != "catalog_observed"
+        and (not actual_provider or actual_provider == record.get("provider"))
     )
 
 
@@ -336,6 +338,11 @@ def runtime_outcome(result):
                 )
             return "native_media_unverified"
         return OBSERVED_OUTCOMES[outcome]
+    if any(
+        item["platform"].startswith("ios") and item["outcome"] == "catalog_observed"
+        for item in result["device_evidence"]
+    ):
+        return OBSERVED_OUTCOMES["catalog_observed"]
     return result["offline_verdict"]
 
 

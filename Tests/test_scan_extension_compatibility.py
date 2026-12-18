@@ -58,6 +58,38 @@ class ScanTests(unittest.TestCase):
         row["playback_probes"].pop()
         self.assertFalse(scan.valid_probes(row))
 
+    def test_probe_matrix_rejects_malformed_rows_and_noninteger_counters(self):
+        phases = [
+            observation("discover", output_count=1),
+            observation("home", provider_index=0),
+            observation("search", provider_index=0),
+        ]
+        playback = [
+            observation("details", provider_index=0),
+            observation("streams", provider_index=0),
+        ]
+        row = dict(phases=phases, providers=[{"index": 0}], playback_probes=playback)
+        self.assertTrue(scan.valid_probes(row))
+        self.assertTrue(scan.valid_probes({"phases": phases}))
+        for invalid in (
+            None,
+            {"phases": [None]},
+            {**row, "providers": None},
+            {**row, "providers": [0]},
+            {**row, "providers": [{"index": False}]},
+            {**row, "playback_probes": {}},
+            {**row, "playback_probes": [None, playback[1]]},
+            {**row, "phases": [dict(phases[0], output_count=True), *phases[1:]]},
+            {**row, "phases": [dict(phases[0], output_count=1.0), *phases[1:]]},
+            {**row, "phases": [dict(phases[0], http_attempts=-1), *phases[1:]]},
+            {**row, "phases": [phases[0], dict(phases[1], provider_index=False), phases[2]]},
+        ):
+            with self.subTest(invalid=invalid):
+                try:
+                    self.assertFalse(scan.valid_probes(invalid))
+                except (AttributeError, TypeError) as error:
+                    self.fail(f"Malformed probe must be rejected, not raise {type(error).__name__}")
+
     def test_lookup_descriptors_disambiguate_missing_fields_and_jni(self):
         phase = observation(
             "settings", lookups={"symbols": ["Lfoo/A;->count:I", "Lfoo/B;->start(I)V"]}
@@ -425,6 +457,22 @@ class ScanTests(unittest.TestCase):
                 self.assertNotIn("--replay", probe.call_args.args[0])
                 self.assertFalse(plain["offline_reused"])
                 self.assertEqual(probe.call_count, 2)
+                for invalid in (
+                    [],
+                    {**output, "transport": "fixture_replay", "dependency_preflight": []},
+                    {**output, "transport": "fixture_replay", "settings": ["invalid"]},
+                ):
+                    with self.subTest(invalid=invalid):
+                        probe.return_value = scan.subprocess.CompletedProcess(
+                            [], 0, stdout=json.dumps(invalid)
+                        )
+                        rejected = scan.run_package(
+                            meta, "probe", snapshot, {}, [], replay_dir=snapshot
+                        )
+                        self.assertEqual(rejected.get("probe_error"), "invalid offline probe report")
+                        self.assertFalse(rejected["offline_reused"])
+                        self.assertEqual(rejected["phases"], [])
+
 
     def test_settings_probe_reports_its_symbol_without_changing_catalog_verdict(self):
         phases = [
