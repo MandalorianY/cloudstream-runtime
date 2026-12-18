@@ -135,11 +135,18 @@ fn worker(rx: mpsc::Receiver<Queued>, limit: usize) {
         pending.extend(rx.try_iter());
         for _ in 0..pending.len() {
             let ((input, done), mut permit) = pending.pop_front().unwrap();
-            let cancelled = input
-                .as_ref()
-                .is_ok_and(|p| p.cancelled.as_ref().is_some_and(|check| check()));
+            let input = match input {
+                Ok(input) => input,
+                Err(error) => {
+                    // Input validation was already terminal; it does not need a guest stack.
+                    drop(permit);
+                    done.finish(failure(error));
+                    continue;
+                }
+            };
+            let cancelled = input.cancelled.as_ref().is_some_and(|check| check());
             if !cancelled && active.len() == limit {
-                pending.push_back(((input, done), permit));
+                pending.push_back(((Ok(input), done), permit));
                 continue;
             }
             if cancelled {
@@ -148,7 +155,7 @@ fn worker(rx: mpsc::Receiver<Queued>, limit: usize) {
                 done.finish(failure(Failure::new(Status::Cancelled, "cancelled")));
             } else {
                 permit.begin();
-                active.push((ERExecution::new(input), done, permit));
+                active.push((ERExecution::new(Ok(input)), done, permit));
             }
         }
         let mut next = Instant::now() + Duration::from_millis(50);

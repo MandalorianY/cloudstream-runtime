@@ -394,6 +394,62 @@ fn cancelled_queue_releases_capacity_while_all_lanes_are_parked() {
     }
 }
 
+#[test]
+fn invalid_queued_input_finishes_while_the_only_lane_is_parked() {
+    unsafe {
+        let pool = er_executor_create(1, STACK_BYTES);
+        let (active, _) = start(pool);
+        let requests = tickets(&active);
+        let (tx, rx) = mpsc::channel();
+        let client = Box::into_raw(Box::new(Client {
+            tx,
+            stop: Arc::default(),
+        }));
+        let bytes = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../Tests/Fixtures/catalog.cs3"
+        ));
+        let mut invalid = ERInvocation {
+            adapter: c"cloudstream".as_ptr(),
+            package: RuntimePackage {
+                data: bytes.as_ptr(),
+                length: bytes.len(),
+                owner: bytes.as_ptr().cast_mut().cast(),
+                release: Some(release),
+            },
+            request: RuntimeBuffer {
+                data: b"\xff".as_ptr(),
+                length: 1,
+            },
+            ..Default::default()
+        };
+        er_executor_submit(
+            &*pool,
+            &mut invalid,
+            &Default::default(),
+            &Default::default(),
+            finish,
+            client.cast(),
+        );
+        let reported = rx.recv_timeout(Duration::from_secs(2));
+        let next = reported.is_ok().then(|| start(pool).0);
+        er_executor_destroy(pool);
+        deliver(requests);
+        expect_finish(&active, Status::Success);
+        if let Some(next) = next {
+            deliver(tickets(&next));
+            expect_finish(&next, Status::Success);
+        } else {
+            expect_finish(&rx, Status::InvalidRequest);
+        }
+        assert!(invalid.package.owner.is_null());
+        assert!(
+            matches!(reported, Ok(Event::Finished(code)) if code == Status::InvalidRequest as u32),
+            "already-invalid input waited for an unrelated active invocation"
+        );
+    }
+}
+
 fn expect_finish(rx: &mpsc::Receiver<Event>, expected: Status) {
     match rx.recv_timeout(Duration::from_secs(2)).unwrap() {
         Event::Finished(code) => assert_eq!(code, expected as u32),
