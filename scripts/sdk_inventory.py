@@ -1,5 +1,6 @@
 """Generate checked-in bindings so Cargo and Swift builds share one ordered SDK."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import argparse
 import hashlib
@@ -18,36 +19,58 @@ SDK_URL = (
 )
 
 
-def check_files(folder, entries, *, fetch=False):
+def check_files(
+    folder, entries, *, fetch=False, base_url=SDK_URL, suffix=".dex", fetch_target="sdk-fetch"
+):
+    """Verify local artifacts, downloading only missing or corrupt bytes on request."""
     names = [entry["name"] for entry in entries]
     if not names or len(set(names)) != len(names) or any(
         not re.fullmatch(r"[a-z0-9-]+", n) for n in names
     ):
         raise ValueError("Invalid SDK inventory")
-    if {p.stem for p in folder.glob("*.dex")} - set(names):
+    if {p.stem for p in folder.glob(f"*{suffix}")} - set(names):
         raise ValueError("Unexpected SDK library inventory")
+
+    missing = []
     for item in entries:
-        path = folder / (item["name"] + ".dex")
+        path = folder / (item["name"] + suffix)
+        if path.is_symlink():
+            raise ValueError(f"Unexpected symlink: {path.name}")
         if path.is_file():
-            if hashlib.sha256(path.read_bytes()).hexdigest() == item["sha256"]:
-                continue
+            with path.open("rb") as source:
+                if hashlib.file_digest(source, "sha256").hexdigest() == item["sha256"]:
+                    continue
             problem = "SDK digest mismatch"
         else:
             problem = "Missing SDK binary"
         if not fetch:
             raise ValueError(
-                f"{problem}: {path.name}. Run 'make sdk-fetch' to download verified binaries."
+                f"{problem}: {path.name}. Run 'make {fetch_target}' to download verified binaries."
             )
+        missing.append((path, item["sha256"]))
+
+    if not missing:
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def download(artifact):
+        path, digest = artifact
         print(f"Downloading {path.name}", flush=True)
-        with urllib.request.urlopen(f"{SDK_URL}/{path.name}", timeout=60) as response:
-            data = response.read(16 * 1024 * 1024 + 1)
-        if hashlib.sha256(data).hexdigest() != item["sha256"]:
+        max_bytes = 16 * 1024 * 1024
+        with urllib.request.urlopen(f"{base_url}/{path.name}", timeout=60) as response:
+            data = response.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise ValueError(f"Download exceeds size limit: {path.name}")
+        if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f"Downloaded SDK digest mismatch: {path.name}")
-        folder.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=folder) as temp:
             staged = Path(temp) / path.name
             staged.write_bytes(data)
             staged.replace(path)
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        for _ in executor.map(download, missing):
+            pass
 
 
 def inventory(*, fetch=False):

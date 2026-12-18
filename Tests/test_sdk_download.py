@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -43,6 +44,49 @@ class SDKDownloadTests(unittest.TestCase):
         sdk_inventory.check_files(self.folder, self.entries, fetch=True)
         self.assertEqual(self.path.read_bytes(), b"ok")
 
+
+    @patch("urllib.request.urlopen")
+    def test_cold_fetch_runs_four_at_a_time_and_warm_fetch_uses_cache(self, download):
+        self.entries = [
+            {"name": f"lib-{i}", "sha256": hashlib.sha256(f"bytes-{i}".encode()).hexdigest()}
+            for i in range(8)
+        ]
+        batch = threading.Barrier(4)
+
+        def fetch(url, *, timeout):
+            i = int(url.rsplit("-", 1)[1].removesuffix(".dex"))
+            batch.wait(timeout=2)
+            return io.BytesIO(f"bytes-{i}".encode())
+
+        download.side_effect = fetch
+        sdk_inventory.check_files(self.folder, self.entries, fetch=True)
+        self.assertEqual(download.call_count, 8)
+        sdk_inventory.check_files(self.folder, self.entries, fetch=True)
+        self.assertEqual(download.call_count, 8)
+        self.assertEqual(len(list(self.folder.iterdir())), 8)
+
+    @patch("urllib.request.urlopen")
+    def test_fetch_pinned_fixture_uses_its_origin_and_suffix(self, download):
+        origin = "https://example.invalid/pinned/Tests/Fixtures"
+        download.return_value = io.BytesIO(b"ok")
+        sdk_inventory.check_files(
+            self.folder, self.entries, fetch=True, base_url=origin, suffix=".cs3"
+        )
+        download.assert_called_once_with(f"{origin}/example.cs3", timeout=60)
+        self.assertEqual((self.folder / "example.cs3").read_bytes(), b"ok")
+        self.assertFalse(self.path.exists())
+
+    @patch("urllib.request.urlopen")
+    def test_missing_fixture_names_its_fetch_target_and_rejects_symlinks(self, download):
+        fixture = self.folder / "example.cs3"
+        options = {"suffix": ".cs3", "fetch_target": "fixtures-fetch"}
+        with self.assertRaisesRegex(ValueError, "example.cs3.*make fixtures-fetch"):
+            sdk_inventory.check_files(self.folder, self.entries, **options)
+        fixture.symlink_to(self.folder / "does-not-exist")
+        with self.assertRaisesRegex(ValueError, "Unexpected symlink: example.cs3"):
+            sdk_inventory.check_files(self.folder, self.entries, fetch=True, **options)
+        download.assert_not_called()
+        self.assertTrue(fixture.is_symlink())
 
     def test_check_rejects_stale_generated_binding(self):
         script = self.folder / "scripts/sdk_inventory.py"
