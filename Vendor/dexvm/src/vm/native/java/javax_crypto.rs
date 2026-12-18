@@ -64,7 +64,7 @@ mod tests {
     #[test]
     fn guest_imports_public_key_and_encrypts_with_pkcs1_padding() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        let data = byte_array(&mut vm, crate::vm::apple_rsa::tests::fixture()).unwrap();
+        let data = byte_array(&mut vm, crate::vm::platform::test_rsa_key()).unwrap();
         let class = vm
             .ensure_class_by_desc("Ljava/security/spec/X509EncodedKeySpec;")
             .unwrap();

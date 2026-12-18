@@ -321,7 +321,7 @@ preference_options! {
 #[derive(Clone)]
 pub struct CipherState {
     #[cfg(vm_crypto)]
-    pub(crate) platform: Option<crate::vm::apple_cipher::Cryptor>,
+    pub(crate) platform: Option<crate::vm::platform::LegacyCipher>,
     pub pending: Vec<u8>,
     pub feedback: Vec<u8>,
     pub transformation: String,

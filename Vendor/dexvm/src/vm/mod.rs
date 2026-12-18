@@ -3,12 +3,6 @@ pub mod browser;
 pub mod execution;
 pub mod scheduler;
 
-#[cfg(vm_crypto)]
-#[path = "platform/apple/cipher.rs"]
-mod apple_cipher;
-#[cfg(vm_crypto)]
-#[path = "platform/apple/rsa.rs"]
-mod apple_rsa;
 pub mod class;
 pub mod crypto;
 mod decoded_cache;

@@ -311,7 +311,7 @@ pub(super) fn transform(
         let mut state = match c.platform.take() {
             Some(state) => state,
             None => {
-                crate::vm::apple_cipher::Cryptor::new(&c.transformation, c.mode, &c.key, &c.iv)?
+                crate::vm::platform::LegacyCipher::new(&c.transformation, c.mode, &c.key, &c.iv)?
             }
         };
         let output = state.process(bytes, finish)?;
@@ -330,7 +330,7 @@ pub(super) fn transform(
             return Ok(Vec::new());
         }
         let input = std::mem::take(&mut c.pending);
-        return crate::vm::apple_rsa::PublicKey::parse(&c.key)?.encrypt(&input);
+        return crate::vm::platform::RsaPublicKey::parse(&c.key)?.encrypt(&input);
     }
     let name = c.transformation.as_str();
     if name == "AES/GCM/NOPADDING"

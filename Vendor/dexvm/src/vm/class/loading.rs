@@ -192,7 +192,13 @@ impl Vm {
             }
             let slot = methods.len() as u32;
             dispatch.insert(key, slot);
-            methods.push(self.build_native_method(id, desc_id, slot, key, entry));
+            methods.push(self.build_native_method(
+                id,
+                slot,
+                (desc_id, key.0, key.1),
+                entry.sig,
+                entry.instance,
+            ));
         }
 
         let cl = &mut self.classes[id as usize];

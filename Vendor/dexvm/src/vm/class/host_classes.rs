@@ -74,7 +74,13 @@ impl Vm {
             let sig = self.intern(ne.sig);
             let slot = methods.len() as u32;
             dispatch.insert((name, sig), slot);
-            methods.push(self.build_native_method(id, desc_id, slot, (name, sig), ne));
+            methods.push(self.build_native_method(
+                id,
+                slot,
+                (desc_id, name, sig),
+                ne.sig,
+                ne.instance,
+            ));
         }
 
         // A linkage query can target an interface before a receiver exists.

@@ -360,17 +360,17 @@ pub(crate) use self::serialization::*;
 pub(crate) use self::{java::*, kotlin::*};
 
 mod registry;
-pub(crate) use registry::entries_for_class;
+pub(super) use registry::entries_for_class;
 #[cfg(test)]
-pub(crate) use registry::native_tables;
+pub(super) use registry::native_tables;
 pub use registry::register;
 mod guest_errors;
-pub(crate) use guest_errors::*;
+pub(super) use guest_errors::*;
 mod guest_objects;
-pub(crate) use guest_objects::*;
+pub(super) use guest_objects::*;
 mod guest_buffers;
-pub(crate) use guest_buffers::*;
+pub(super) use guest_buffers::*;
 mod guest_numbers;
-pub(crate) use guest_numbers::*;
+pub(super) use guest_numbers::*;
 mod guest_text;
-pub(crate) use guest_text::*;
+pub(super) use guest_text::*;

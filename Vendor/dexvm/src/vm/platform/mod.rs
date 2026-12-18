@@ -10,28 +10,15 @@ pub(super) fn fill_os(bytes: &mut [i8]) -> std::io::Result<()> {
     getrandom::fill(output).map_err(|_| std::io::Error::other("OS entropy unavailable"))
 }
 
+#[cfg(any(vm_crypto, vm_timezone))]
+mod apple;
+
+#[cfg(all(test, vm_crypto))]
+pub(super) use apple::rsa::tests::fixture as test_rsa_key;
 #[cfg(vm_timezone)]
-pub fn system_offset_millis(epoch_millis: i64) -> i32 {
-    use std::ffi::c_void;
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        fn CFTimeZoneCopyDefault() -> *const c_void;
-        fn CFTimeZoneGetSecondsFromGMT(zone: *const c_void, absolute_time: f64) -> f64;
-        fn CFRelease(value: *const c_void);
-    }
-    // Core Foundation uses seconds from 2001-01-01. The copied zone remains
-    // valid until released on this thread.
-    unsafe {
-        let zone = CFTimeZoneCopyDefault();
-        if zone.is_null() {
-            return 0;
-        }
-        let seconds =
-            CFTimeZoneGetSecondsFromGMT(zone, epoch_millis as f64 / 1000.0 - 978_307_200.0);
-        CFRelease(zone);
-        (seconds * 1000.0) as i32
-    }
-}
+pub use apple::timezone::system_offset_millis;
+#[cfg(vm_crypto)]
+pub(super) use apple::{cipher::Cryptor as LegacyCipher, rsa::PublicKey as RsaPublicKey};
 
 #[cfg(not(vm_timezone))]
 pub fn system_offset_millis(_: i64) -> i32 {

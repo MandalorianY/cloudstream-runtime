@@ -4,12 +4,13 @@ impl Vm {
     pub(super) fn build_native_method(
         &mut self,
         class: u32,
-        desc: u32,
         slot: u32,
-        (name, sig): (u32, u32),
-        entry: NativeEntry,
+        key: (u32, u32, u32),
+        signature: &str,
+        instance: bool,
     ) -> Method {
-        let (args, ret) = parse_sig(entry.sig);
+        let (desc, name, sig) = key;
+        let (args, ret) = parse_sig(signature);
         Method {
             slot,
             class,
@@ -17,8 +18,8 @@ impl Vm {
             sig,
             ret: self.intern(ret),
             args: args.iter().map(|arg| self.intern(arg)).collect(),
-            access_flags: class::ACC_PUBLIC | if entry.instance { 0 } else { ACC_STATIC },
-            static_method: !entry.instance,
+            access_flags: class::ACC_PUBLIC | if instance { 0 } else { ACC_STATIC },
+            static_method: !instance,
             dex_idx: 0,
             native_key: Some((desc, name, sig)),
             native_decl: false,
@@ -57,34 +58,9 @@ impl Vm {
         );
         let key = (class, name, sig);
         self.natives.insert(key, e.f);
-        let already = self.class_by_desc.contains_key(&class);
         self.host_natives.push(e);
-        if already {
-            self.dispatch_cache.clear();
-            // Patch the loaded class's dispatch so resolution finds the method.
-            let cid = self.class_by_desc[&class];
-            let slot = self.classes[cid as usize].methods.len() as u32;
-            let (args, ret) = parse_sig(e.sig);
-            let static_method = !e.instance;
-            let ret_id = self.intern(ret);
-            let args: Vec<u32> = args.iter().map(|a| self.intern(a)).collect();
-            self.classes[cid as usize].methods.push(Method {
-                slot,
-                class: cid,
-                name,
-                sig,
-                ret: ret_id,
-                args,
-                access_flags: class::ACC_PUBLIC | if static_method { ACC_STATIC } else { 0 },
-                static_method,
-                dex_idx: 0,
-                native_key: Some((class, name, sig)),
-                native_decl: false,
-                code: None,
-            });
-            self.classes[cid as usize]
-                .dispatch
-                .insert((name, sig), slot);
+        if let Some(&cid) = self.class_by_desc.get(&class) {
+            self.append_native_dispatch(cid, key, e.sig, e.instance);
         }
         Ok(())
     }
@@ -105,28 +81,22 @@ impl Vm {
         let sig = self.intern(signature);
         let key = (class, name, sig);
         self.natives.insert(key, function);
-        let (parameters, ret) = parse_sig(signature);
-        let ret = self.intern(ret);
-        let args = parameters.iter().map(|value| self.intern(value)).collect();
-        let slot = self.classes[cid as usize].methods.len() as u32;
-        self.classes[cid as usize].methods.push(Method {
-            slot,
-            class: cid,
-            name,
-            sig,
-            ret,
-            args,
-            access_flags: class::ACC_PUBLIC | if instance { 0 } else { ACC_STATIC },
-            static_method: !instance,
-            dex_idx: 0,
-            native_key: Some(key),
-            native_decl: false,
-            code: None,
-        });
-        self.dispatch_cache.clear();
-        self.classes[cid as usize]
-            .dispatch
-            .insert((name, sig), slot);
+        self.append_native_dispatch(cid, key, signature, instance);
         Ok(())
+    }
+
+    fn append_native_dispatch(
+        &mut self,
+        class: u32,
+        key: (u32, u32, u32),
+        signature: &str,
+        instance: bool,
+    ) {
+        let slot = self.classes[class as usize].methods.len() as u32;
+        let method = self.build_native_method(class, slot, key, signature, instance);
+        let class = &mut self.classes[class as usize];
+        class.methods.push(method);
+        class.dispatch.insert((key.1, key.2), slot);
+        self.dispatch_cache.clear();
     }
 }
