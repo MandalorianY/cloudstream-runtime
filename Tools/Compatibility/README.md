@@ -1,6 +1,6 @@
 # Diagnosing a Cloudstream extension
 
-Run these commands from the standalone runtime root. Cargo builds the locked
+Run these commands from the standalone runtime root after [SDK setup](../../README.md#run-without-an-app). Cargo builds the locked
 probe. The scanner never edits a CS3. Use a public HTTPS repository manifest
 (not a web page) or a local package. Use only inputs you intend to run:
 the probe runs guest bytecode in a local subprocess, not a security sandbox.

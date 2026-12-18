@@ -5,7 +5,14 @@ PYTHON ?= python3.14
 check:
 	@$(PYTHON) scripts/check-boundaries.py
 
-test: check
+.PHONY: sdk-fetch sdk-verify
+sdk-fetch:
+	@$(PYTHON) scripts/sdk_inventory.py --fetch
+
+sdk-verify:
+	@$(PYTHON) scripts/sdk_inventory.py --check
+
+test: sdk-verify check
 	$(PYTHON) -m unittest discover -s Tests -p 'test_*.py'
 	cargo test --locked --workspace --lib
 	cargo test --locked -p cloudstream-runtime --bin runtime-probe
@@ -31,7 +38,7 @@ platform-report:
 		$(if $(EVIDENCE),--evidence "$(EVIDENCE)") $(if $(SCAN),--scan "$(SCAN)") $(if $(BASELINE),--baseline "$(BASELINE)") \
 		$(if $(PLATFORM),--platform "$(PLATFORM)") $(if $(HOST_PROBE),--host $(HOST_PROBE))
 
-conformance: platform-report
+conformance: sdk-verify platform-report
 	$(PYTHON) scripts/test-c-host.py
 
 .PHONY: repository-check distribution-check security-check
@@ -49,7 +56,7 @@ security-check:
 	cargo audit
 
 .PHONY: sdk-check readiness
-sdk-check:
+sdk-check: sdk-verify
 	$(PYTHON) scripts/build-sdk-libraries.py --check
 
 readiness: security-check verify conformance

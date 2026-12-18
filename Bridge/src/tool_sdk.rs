@@ -23,12 +23,12 @@ pub fn install() -> Result<(), String> {
                     let name = record["name"].as_str().ok_or("invalid SDK inventory")?;
                     let path = root.join(format!("{name}.dex"));
                     std::fs::read(&path)
-                        .map_err(|e| format!("{}: {e}; set CLOUDSTREAM_SDK_DIR", path.display()))
+                        .map_err(|e| format!("{}: {e}; run 'make sdk-fetch' to download SDK binaries or set CLOUDSTREAM_SDK_DIR", path.display()))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             let files = FILES.get_or_init(|| files);
             if !install_sdk(files.iter().map(Vec::as_slice).collect()) {
-                return Err("SDK inventory verification failed".into());
+                return Err("SDK inventory verification failed; run 'make sdk-fetch' or check CLOUDSTREAM_SDK_DIR".into());
             }
             Ok(())
         })

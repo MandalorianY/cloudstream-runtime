@@ -12,7 +12,7 @@ access, storage and browser services. It also owns playback.
 
 ## Run without an app
 
-Install [stable Rust](https://rustup.rs/), a C/C++ toolchain, Clang and libclang.
+Install Python 3.14, Make, [stable Rust](https://rustup.rs/), a C/C++ toolchain, Clang and libclang.
 On macOS, run `xcode-select --install`. On Ubuntu, run
 `sudo apt-get install build-essential clang libclang-dev pkg-config`.
 On Windows, use an Ubuntu shell in WSL2 and follow the Linux steps. This
@@ -22,6 +22,7 @@ for Windows GNU cross-link status.
 ```sh
 git clone https://github.com/MandalorianY/cloudstream-runtime.git
 cd cloudstream-runtime
+make sdk-fetch
 cargo run --locked -p cloudstream-runtime --example headless
 ```
 
@@ -64,6 +65,16 @@ storage and isolation. Review the [security policy](SECURITY.md) before running
 third-party code.
 
 ### Bundled library bytecode
+
+Run `make sdk-fetch` after cloning or changing SDK versions. It downloads only
+missing or mismatched DEX files from a pinned repository revision and verifies
+each SHA-256 before installation. Use `make sdk-verify` to check the bytes,
+generated bindings and notices offline. CI caches by inventory hash. Docker
+fetches at build time; running the Runtime does not fetch the SDK.
+
+These files are fetched from an earlier commit, not rebuilt from source.
+The [source and conversion records](Sources/README.md) explain what has and
+has not been reproduced. Test fixtures and license notices stay in Git.
 
 The native library does not embed SDK files. For `useBundledSDK: true`, install
 the eight [DEX files](Resources/Cloudstream) once per process in

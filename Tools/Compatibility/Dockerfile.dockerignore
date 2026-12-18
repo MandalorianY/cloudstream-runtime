@@ -16,9 +16,11 @@
 !Hosts/Reference/**
 !Libraries/
 !Libraries/**
+!scripts/
+!scripts/sdk_inventory.py
 !Resources/
 !Resources/Cloudstream/
-!Resources/Cloudstream/**
+Resources/Cloudstream/*.dex
 !Tests/
 !Tests/Fixtures/
 !Tests/Fixtures/**

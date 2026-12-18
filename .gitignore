@@ -13,3 +13,4 @@ __pycache__/
 *.xcresult/
 *.profraw
 /private/
+/Resources/Cloudstream/*.dex

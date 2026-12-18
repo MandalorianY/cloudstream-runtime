@@ -68,7 +68,7 @@ limit specific operations; they do not isolate untrusted code. Review the
 The native library does **not** embed the SDK or look for it on disk.
 For requests with `useBundledSDK: true`:
 
-1. Package the eight DEX files from [Resources/Cloudstream](../Resources/Cloudstream)
+1. Run `make sdk-fetch`, then package the eight DEX files from [Resources/Cloudstream](../Resources/Cloudstream)
    in [inventory order](../Adapters/Cloudstream/SDK/inventory.json).
 2. Install them once per process with `cloudstream_adapter::operations::install_sdk`
    in Rust or [`cs_runtime_install_sdk`](../Bridge/include/CloudstreamRuntime.h) in C.
@@ -92,6 +92,7 @@ a copy of this workspace without a consuming application.
 | `make conformance` | Host capabilities and offline contracts. Inspect `build/conformance/` for reports. |
 | `make verify-ios` | Portable checks plus Swift tests and Apple host exports, including the isolated helper. |
 | `make check-android` | Android cross-compilation with the NDK, not Android app parity. |
+| `make sdk-fetch` | Install missing or mismatched SDK binaries; `make sdk-verify` checks binaries, generated bindings and notices offline. |
 | `make sdk-check` | Read-only comparison against pinned SDK library inputs. |
 
 A platform profile describes intended support. For measured results, follow the
@@ -105,7 +106,7 @@ WebView presentation and decoded playback need a consuming app.
 | Make can't find Python | Run `make check PYTHON=/absolute/path/to/python3.14`. |
 | Bindgen can't load Clang | Install libclang and set `LIBCLANG_PATH` to the directory containing the shared library. |
 | The static library isn't in `target/release` | Check `CARGO_TARGET_DIR` and whether the build used an explicit target triple. |
-| The SDK is rejected | Check the inventory order and run `make repository-check`. Restore the pinned bytes rather than changing the hashes. |
+| The SDK is rejected | Check the inventory order and run `make sdk-verify`. Restore the pinned bytes rather than changing the hashes. |
 | A browser request fails | Check the host grants and platform implementation. A JavaScript engine cannot present a WebView. |
 | A package registers but returns no streams | Test discovery, details and extraction separately. Record the first unsupported call with the [diagnostic tools](../Tools/Compatibility/README.md). |
 

@@ -27,9 +27,12 @@ RUN apt-get update \
 WORKDIR /runtime
 ENV CLOUDSTREAM_SDK_DIR=/runtime/Resources/Cloudstream \
     PYTHONDONTWRITEBYTECODE=1
-COPY --from=build /out/ /usr/local/bin/
 COPY LICENSE ./
-COPY Resources/Cloudstream/ Resources/Cloudstream/
+COPY Resources/Cloudstream/*-LICENSE.txt Resources/Cloudstream/
+COPY Adapters/Cloudstream/SDK/inventory.json Adapters/Cloudstream/SDK/
+COPY scripts/sdk_inventory.py scripts/
+RUN python3.14 scripts/sdk_inventory.py --fetch
+COPY --from=build /out/ /usr/local/bin/
 COPY Tools/Compatibility/ Tools/Compatibility/
 COPY Tests/Conformance/platforms.json Tests/Conformance/
 COPY Tests/Conformance/Runner/matrix.py Tests/Conformance/Runner/
