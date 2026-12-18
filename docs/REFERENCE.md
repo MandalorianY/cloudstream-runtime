@@ -82,8 +82,9 @@ dependencies, see [bundled library bytecode](#bundled-library-bytecode).
 ## Verification
 
 Run the smallest check that covers your change. The portable suite runs from
-a copy of this workspace without a consuming application. Install the pinned
-SDK and test fixtures first with `make sdk-fetch fixtures-build`.
+a copy of this workspace without a consuming application. Run `make sdk-fetch`
+once. `make verify` and `make verify-ios` build missing or stale fixtures; for
+other fixture-dependent commands, run `make fixtures-build` first.
 
 | Command | What it checks |
 | --- | --- |

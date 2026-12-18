@@ -2,8 +2,33 @@
 
 Clone the runtime repository itself. You do not need Cloudstream iOS, Xcode,
 a simulator, a signed helper or a live provider account for portable changes.
-Follow the [quick start](README.md#run-without-an-app) and run `make verify`.
-For a faster loop run `make check` and `cargo test --locked -p extension-runtime-core --lib`.
+
+## Build and test
+
+Use Python 3.14, Make, [stable Rust](https://rustup.rs/), and Clang/libclang
+(macOS: `xcode-select --install`; Ubuntu: `build-essential clang libclang-dev pkg-config`;
+Windows: Ubuntu in WSL2 for this build).
+
+```sh
+make sdk-fetch
+make verify
+```
+
+Verification builds missing or stale [fixtures](Tests/Sources) with JDK 21,
+Android Build Tools 37.0.0 and Android API 36. If you don't have these tools,
+prepare the bundle with Docker before running verification:
+
+```sh
+docker buildx build --target fixture-bundle -f Tools/Compatibility/Dockerfile \
+  --output type=local,dest=Tests/Fixtures .
+```
+
+Use Linux containers with amd64 emulation on arm64. Keep fixtures out of Git;
+`make fixtures-verify` checks the local build receipt offline. CI reuses one
+bundle across Linux and macOS.
+
+For Apple changes, run `make verify-ios` with full Xcode, Swift 6.3+ and
+the iOS 26+ simulator SDK.
 
 ## Choose the boundary
 
@@ -59,10 +84,8 @@ instructions alongside downloads; see [GPLv3 §6](https://opensource.org/license
 Keep third-party notices and verify that a clean export passes `make verify`.
 Do not publish local caches, captures, signing material or private catalogs.
 
-Keep original fixture source in `Tests/Sources/` and list the expected outputs
-in `Tests/Fixtures/packages.json`. Build with `make fixtures-build`; never commit
-the compiled packages. Tests use the build receipt to detect stale or modified
-outputs. Do not put third-party extension packages in this fixture set.
+Put only first-party fixture source in `Tests/Sources/` and list its outputs
+in `Tests/Fixtures/packages.json`.
 
 ## From an issue to a patch
 

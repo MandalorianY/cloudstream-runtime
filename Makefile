@@ -24,11 +24,10 @@ test: sdk-verify fixtures-verify check
 	cargo test --locked --workspace --lib
 	cargo test --locked -p cloudstream-runtime --bin runtime-probe
 
-verify: check repository-check
-	$(PYTHON) scripts/verify-standalone.py
-
-verify-ios: check repository-check
-	$(PYTHON) scripts/verify-standalone.py --ios
+verify verify-ios: sdk-verify
+	$(MAKE) fixtures-build
+	$(MAKE) check repository-check
+	$(PYTHON) scripts/verify-standalone.py $(if $(filter verify-ios,$@),--ios)
 
 build-ios:
 	bash scripts/build-library.sh

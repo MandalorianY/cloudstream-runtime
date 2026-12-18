@@ -2,43 +2,28 @@
 
 Cloudstream Runtime loads CS3 extensions without Android or a UI. This Rust runtime interprets DEX bytecode and exposes Rust, C and Swift interfaces.
 
-Alternative title: Yet Another Rust Rewrite
+It's a building block for Cloudstream hosts, including Android, iOS, tvOS and desktop apps.
+Open a PR or issue if you want to add a new host platform.
 
-Use it to search a provider's catalog, load episodes, resolve stream links or
-render extension settings in your own UI. Your application supplies network
-access, storage and browser services. It also owns playback.
+Alternative title: Yet Another Cloudstream Rust Rewrite
+
+Your app supplies network, storage and browser services and owns playback.
 
 **Pre-release** · [GPL-3.0-only](LICENSE) · [Technical reference](docs/REFERENCE.md) · [Changelog](CHANGELOG.md)
 
 ## Run without an app
 
-Install Python 3.14, Make, [stable Rust](https://rustup.rs/), a C/C++ toolchain, Clang and libclang.
-On macOS, run `xcode-select --install`. On Ubuntu, run
-`sudo apt-get install build-essential clang libclang-dev pkg-config`.
-On Windows, use an Ubuntu shell in WSL2 and follow the Linux steps. This
-builds a Linux binary. See the [porting guide](docs/PORTING.md#choose-a-boundary)
-for Windows GNU cross-link status.
+Try the demo from the repository root with Docker:
 
 ```sh
-git clone --depth 1 https://github.com/MandalorianY/cloudstream-runtime.git
-cd cloudstream-runtime
-make sdk-fetch fixtures-build
-cargo run --locked -p cloudstream-runtime --example headless
+docker build -t cloudstream-runtime -f Tools/Compatibility/Dockerfile .
+docker run --rm --network none cloudstream-runtime
 ```
 
-Look for **Headless settings fixture passed**. After Cargo fetches dependencies,
-the example runs offline. No app, account or signing key is needed.
-
-For a full request cycle with mock HTTP, run the [reference host](Hosts/Reference/main.rs):
-
-```sh
-cargo run --locked -p cloudstream-runtime --example reference
-```
-
-It exercises discovery, search, details, streams, cancellation and settings.
-It deliberately returns no playable links.
-
-Prefer Docker? [Run CS3 diagnostics](Tools/Compatibility/README.md#use-docker-without-a-local-rust-or-python-install) without installing Rust or Python locally.
+The demo exercises discovery, search, details, streams, cancellation and
+settings with mock data. It does not play media. To try your own `.cs3`,
+see [CS3 diagnostics in Docker](Tools/Compatibility/README.md#use-docker-without-a-local-rust-or-python-install).
+For native builds and tests, see the [contributor setup](CONTRIBUTING.md#build-and-test).
 
 ## How do I embed it?
 
@@ -66,62 +51,17 @@ third-party code.
 
 ### Bundled library bytecode
 
-Run `make sdk-fetch` after cloning or changing SDK versions. It downloads only
-missing or mismatched DEX files from a pinned repository revision and verifies
-each SHA-256 before installation. Use `make sdk-verify` to check the bytes,
-generated bindings and notices offline. CI caches by inventory hash. Docker
-fetches at build time; running the Runtime does not fetch the SDK.
+Run `make sdk-fetch` to install the eight SHA-256-verified SDK DEX files.
+The native library does not embed them. For `useBundledSDK: true`, load them
+once per process in [inventory order](Adapters/Cloudstream/SDK/inventory.json)
+and keep the bytes alive. See [SDK setup](docs/REFERENCE.md#loading-the-cloudstream-sdk)
+and [provenance](Sources/README.md).
 
-These files are fetched from a pinned commit, not rebuilt from source.
-The [source and conversion records](Sources/README.md) explain what has and
-has not been reproduced. License notices stay in Git.
+## Extension compatibility
 
-The [first-party fixture sources](Tests/Sources) are built locally with
-`make fixtures-build` (JDK 21, Android Build Tools 37.0.0, and Android API 36).
-The generated packages are ignored by Git. `make fixtures-verify` checks the
-local build receipt and SHA-256 hashes offline. GitHub Actions builds on a
-cache miss and shares one fixture bundle across Linux and macOS. To build the
-same bundle locally without installing an Android SDK, use Docker with Linux
-containers (amd64 emulation is needed on arm64):
-
-```sh
-docker buildx build --target fixture-bundle -f Tools/Compatibility/Dockerfile \
-  --output type=local,dest=Tests/Fixtures .
-```
-
-Integrators using their own packages don't need the test fixtures.
-
-The native library does not embed SDK files. For `useBundledSDK: true`, install
-the eight [DEX files](Resources/Cloudstream) once per process in
-[inventory order](Adapters/Cloudstream/SDK/inventory.json). Keep the bytes alive
-for the process lifetime. See [SDK setup and rebuilds](docs/REFERENCE.md#loading-the-cloudstream-sdk).
-
-### Extension management and generic preferences
-
-The runtime returns control descriptions and invokes extension listeners.
-Your app renders settings and stores preferences. See [settings replay and limits](docs/REFERENCE.md#extension-management-and-generic-preferences).
-
-## Published-package compatibility scan
-
-```sh
-make diagnose PACKAGE=Tests/Fixtures/concurrent-lookup.cs3
-```
-
-Replace the fixture with an unchanged local package to investigate missing APIs.
-Registration and stream links do not prove playback. See the [diagnostic guide](Tools/Compatibility/README.md)
-and [native evidence requirements](docs/REFERENCE.md#what-counts-as-playback-evidence).
-
-## Verification
-
-Make targets require Python 3.14.x. Set `PYTHON` if `python3.14` is not on your path.
-Run `make sdk-fetch fixtures-build` once first; the gates do not download runtime
-assets.
-
-| Command | Scope |
-| --- | --- |
-| `make verify` | Portable Rust, Python and C checks |
-| `make conformance` | Host capabilities and offline contracts |
-| `make verify-ios` | Portable checks plus Apple hosts; requires full Xcode, Swift 6.3+ and iOS 26+ simulator SDK |
+Use the [diagnostic guide](Tools/Compatibility/README.md) to check a local
+package or scan a public catalog. Registration and stream links do not prove
+playback. See the [native evidence requirements](docs/REFERENCE.md#what-counts-as-playback-evidence).
 
 [Architecture](docs/ARCHITECTURE.md) · [Troubleshooting](docs/REFERENCE.md#troubleshooting) · [Contributing](CONTRIBUTING.md)
 
