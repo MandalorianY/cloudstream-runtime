@@ -44,9 +44,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         };
         let settings =
             cloudstream_adapter::operations::execute(&package, &libraries, &request, &host)?;
-        if let Ok(path) = std::env::var("CLOUDSTREAM_PROBE_OUTPUT") {
-            std::fs::write(path, settings.to_string())?;
-        }
+        save_output(&settings)?;
         // Preference values belong only in the explicitly requested output file.
         let value = &settings["value"];
         let definitions = value["settings"].as_array().map_or(0, Vec::len);
@@ -289,9 +287,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::var("CLOUDSTREAM_PROBE_SOURCES").is_ok() {
         let sources = runtime.extension_sources(provider)?;
-        if let Ok(output) = std::env::var("CLOUDSTREAM_PROBE_OUTPUT") {
-            std::fs::write(output, sources.to_string())?;
-        }
+        save_output(&sources)?;
         eprintln!("Sources: {}", sources.as_array().map(Vec::len).unwrap_or(0));
         return Ok(());
     }
@@ -299,9 +295,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         let home = runtime.home(provider, 1);
         save_diagnostics(&mut runtime)?;
         let home = home?;
-        if let Ok(output) = std::env::var("CLOUDSTREAM_PROBE_OUTPUT") {
-            std::fs::write(output, home.to_string())?;
-        }
+        save_output(&home)?;
         eprintln!(
             "Home: {} shelves",
             home["shelves"].as_array().map(Vec::len).unwrap_or(0)
@@ -315,14 +309,10 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         } else {
             runtime.streams(provider, &data, transport.clone())
         };
-        if let Ok(path) = std::env::var("CLOUDSTREAM_PROBE_LOG") {
-            std::fs::write(path, runtime.diagnostics()?.join("\n"))?;
-        }
+        save_diagnostics(&mut runtime)?;
         let result = result?;
         require_playable_links(&result)?;
-        if let Ok(output) = std::env::var("CLOUDSTREAM_PROBE_OUTPUT") {
-            std::fs::write(output, result.to_string())?;
-        }
+        save_output(&result)?;
         eprintln!(
             "Streams: links={} subtitles={}",
             result["links"].as_array().map(Vec::len).unwrap_or(0),
@@ -391,9 +381,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 save_diagnostics(&mut runtime)?;
                 let result = result?;
                 require_playable_links(&result)?;
-                if let Ok(output) = std::env::var("CLOUDSTREAM_PROBE_OUTPUT") {
-                    std::fs::write(output, result.to_string())?;
-                }
+                save_output(&result)?;
                 eprintln!(
                     "Streams: links={} subtitles={} sources={:?}",
                     result["links"].as_array().map(Vec::len).unwrap_or(0),
@@ -403,12 +391,19 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                         .filter_map(|i| i["name"].as_str())
                         .collect::<Vec<_>>())
                 );
-            } else if let Ok(output) = std::env::var("CLOUDSTREAM_PROBE_OUTPUT") {
-                std::fs::write(output, details.to_string())?;
+            } else {
+                save_output(&details)?;
             }
         }
     }
 
+    Ok(())
+}
+
+fn save_output(value: &serde_json::Value) -> std::io::Result<()> {
+    if let Ok(path) = std::env::var("CLOUDSTREAM_PROBE_OUTPUT") {
+        std::fs::write(path, value.to_string())?;
+    }
     Ok(())
 }
 
