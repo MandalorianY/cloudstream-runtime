@@ -33,9 +33,12 @@ jobs:
           path: Resources/Cloudstream/*.dex
           key: runtime-sdk-build-v1-${{ hashFiles('Adapters/Cloudstream/SDK/**', 'Adapters/Cloudstream/service-providers.json', 'scripts/sdk_build.py', 'scripts/sdk_inventory.py', 'scripts/build-sdk-libraries.py', 'scripts/android_sdk.py', 'Tools/Compatibility/Dockerfile') }}
       - name: Verify or build SDK bundle
+        env:
+          SDK_GITHUB_TOKEN: ${{ github.token }}
         run: |
           if ! python3.14 scripts/sdk_inventory.py --check; then
             docker buildx build --target sdk-bundle --file Tools/Compatibility/Dockerfile \
+              --secret id=sdk_github_token,env=SDK_GITHUB_TOKEN \
               --output type=local,dest=Resources/Cloudstream .
             python3.14 scripts/sdk_inventory.py --check
           fi

@@ -19,15 +19,19 @@ CLOUDSTREAM_ASSETS = (
     "https://api.github.com/repos/recloudstream/cloudstream/releases/assets"
 )
 CLOUDSTREAM_D8 = "37.0.0"
+GITHUB_TOKEN_FILE = Path("/run/secrets/sdk_github_token")
 
 
-def download(url, sha256, target, *, accept=None):
+def download(url, sha256, target, *, accept=None, token=None):
     if target.is_file() and not target.is_symlink():
         with target.open("rb") as file:
             if hashlib.file_digest(file, "sha256").hexdigest() == sha256:
                 return
     headers = {"Accept": accept} if accept else {}
     request = Request(url, headers=headers)
+    if token:
+        # GitHub may redirect to its asset CDN. Never forward the bearer token.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     limit = 32 * 1024 * 1024
     with urlopen(request, timeout=60) as response:
         data = response.read(limit + 1)
@@ -95,6 +99,7 @@ def build():
             for item in library["inputs"]
         )
     )
+    token = GITHUB_TOKEN_FILE.read_text().strip() if GITHUB_TOKEN_FILE.is_file() else None
     with ThreadPoolExecutor(max_workers=4) as executor:
         futures = [
             executor.submit(
@@ -103,6 +108,7 @@ def build():
                 release["sha256"],
                 cloudstream,
                 accept="application/octet-stream",
+                token=token,
             ),
             *(executor.submit(download, *jar) for jar in jars),
         ]

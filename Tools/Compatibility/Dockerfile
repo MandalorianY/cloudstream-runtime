@@ -41,7 +41,7 @@ COPY Adapters/Cloudstream/SDK/ Adapters/Cloudstream/SDK/
 COPY Adapters/Cloudstream/service-providers.json Adapters/Cloudstream/
 COPY Resources/Cloudstream/*-LICENSE.txt Resources/Cloudstream/
 COPY scripts/sdk_inventory.py scripts/sdk_build.py scripts/build-sdk-libraries.py scripts/android_sdk.py scripts/
-RUN python3 scripts/sdk_inventory.py --build
+RUN --mount=type=secret,id=sdk_github_token python3 scripts/sdk_inventory.py --build
 
 FROM scratch AS sdk-bundle
 COPY --from=sdk-assets /src/Resources/Cloudstream/*.dex /

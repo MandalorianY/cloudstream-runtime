@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from urllib.request import HTTPRedirectHandler
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import sdk_build
@@ -59,6 +60,26 @@ class SDKInputs(unittest.TestCase):
                 opener.reset_mock()
                 sdk_build.download("https://example.test/asset", digest, target)
                 opener.assert_not_called()
+
+    def test_sdk_asset_token_is_not_forwarded_on_redirect(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(sdk_build, "urlopen") as opener:
+            target = Path(work) / "classes.jar"
+            jar = b"approved"
+            opener.return_value.__enter__.return_value.read.return_value = jar
+            sdk_build.download(
+                f"{sdk_build.CLOUDSTREAM_ASSETS}/123",
+                hashlib.sha256(jar).hexdigest(),
+                target,
+                accept="application/octet-stream",
+                token="test-token",
+            )
+            request = opener.call_args.args[0]
+            self.assertEqual(request.get_header("Authorization"), "Bearer test-token")
+            redirected = HTTPRedirectHandler().redirect_request(
+                request, None, 302, "Found", {}, "https://release-assets.githubusercontent.com/asset"
+            )
+            self.assertIsNone(redirected.get_header("Authorization"))
+            self.assertEqual(target.read_bytes(), jar)
 
     def test_dex_validation_requires_an_approved_file(self):
         with tempfile.TemporaryDirectory() as work:
