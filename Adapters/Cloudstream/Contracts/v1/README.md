@@ -14,8 +14,8 @@ Use the manifest's plugin class in DEX form: `app.example.Plugin` becomes
 `Lapp/example/Plugin;`. Pass the verified SHA-256 as `expectedFingerprint`
 when available. Use `useBundledSDK: true` **with no supplied libraries** or
 provide ordered library buffers and omit that flag. Never combine both.
-The [fixture request](example.json) works with the original
-[settings package](../../../../Tests/Fixtures/custom-settings.cs3).
+The [fixture request](example.json) works with `Tests/Fixtures/custom-settings.cs3`,
+an original test package installed by `make fixtures-build`.
 
 | Operation       | Inputs beyond plugin class and version                                             | Returned value                                           |
 | --------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------- |

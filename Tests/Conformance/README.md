@@ -1,6 +1,7 @@
 # Host conformance
 
-Run `make conformance` at the runtime root. It checks generated contracts, maps
+After [test setup](../../CONTRIBUTING.md#build-and-test), run `make conformance`
+at the runtime root. It checks generated contracts, maps
 [each category](Scenarios/cases.json) to exact Rust test names, runs the offline
 reference consumer, then builds and runs a native C consumer. A renamed, skipped
 or failed test fails the gate. These are shared checks, not a platform certification.

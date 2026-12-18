@@ -1,6 +1,8 @@
 # Diagnosing a Cloudstream extension
 
-Run these commands from the standalone runtime root. Cargo builds the locked
+Run these commands from the standalone runtime root after native
+[build setup](../../CONTRIBUTING.md#build-and-test) and `make sdk-build`. Build
+test fixtures only if you use the sample path below. Cargo builds the locked
 probe. The scanner never edits a CS3. Use a public HTTPS repository manifest
 (not a web page) or a local package. Use only inputs you intend to run:
 the probe runs guest bytecode in a local subprocess, not a security sandbox.
@@ -27,36 +29,23 @@ are probed once. No successful download means no dashboard.
 
 ## Use Docker without a local Rust or Python install
 
-Build from the standalone Runtime root. The final image contains the release
-probe, verified SDK inputs, Python and FFmpeg, not the Rust compiler. No
-extension catalog or third-party packages are added to the image.
+[Build the image](../../README.md#run-without-an-app) first. On arm64, Docker
+needs amd64 emulation to build the sample fixtures. Use a POSIX shell and a
+trusted local `.cs3`. The scanner copies the probe to `/tmp`, so that mount
+must allow execution.
 
 ```sh
-docker build -t cloudstream-runtime -f Tools/Compatibility/Dockerfile .
-docker run --rm --network none cloudstream-runtime
-```
-
-From the checkout, diagnose the included fixture with no network. Run these
-commands in a POSIX shell (on Windows, use a WSL2 terminal with Docker
-integration). The scanner copies the bundled probe to `/tmp`, so that mount
-must allow execution:
-
-```sh
+PACKAGE_PATH=/absolute/path/to/extension.cs3
 mkdir -p results
 docker run --rm --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=128m,exec \
-  --user "$(id -u):$(id -g)" -v "$PWD/Tests/Fixtures/concurrent-lookup.cs3:/input/sample.cs3:ro" \
+  --user "$(id -u):$(id -g)" -v "$PACKAGE_PATH:/input/sample.cs3:ro" \
   -v "$PWD/results:/out" -e PACKAGE=/input/sample.cs3 -e OUT=/out/audit \
   cloudstream-runtime python3.14 Tools/Compatibility/extension_audit.py \
   diagnose --probe /usr/local/bin/runtime-probe
 ```
 
-To diagnose your own trusted `.cs3`, replace the bind mount source with its
-absolute path and use a fresh output directory.
-
-Open `results/audit/index.html` for the package's providers and observed
-operations. `results/audit/snapshot/download-index.json` contains its full
-SHA-256.
+Open `results/audit/index.html` for results. Use a fresh output directory per run.
 
 For [sample resolution, replay, or local media checks](ADVANCED.md), use the
 advanced guide. Do not mount credentials or a Docker socket.

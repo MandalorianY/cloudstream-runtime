@@ -23,7 +23,8 @@ a signed binary. A checked box records a local check, not release approval.
 ## Repeat before sharing a revision
 
 Use a clean standalone checkout and the [listed tools](RELEASING.md#candidate-checklist).
-Run `make readiness` for security, portable verification, conformance and the
+Build the SDK and test fixtures with `make sdk-build fixtures-build`, then run
+`make readiness` for security, portable verification, conformance and the
 clean-tree distribution gate. When changing the SDK, also run [the SDK checks](../README.md#bundled-library-bytecode). On macOS also run `make verify-ios`. Rerun after
 any change to the candidate. Keep the conformance output under `build/` local.
 
