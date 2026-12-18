@@ -1,8 +1,10 @@
 //! Optional, read-only host fixtures. No network fallback; never log URLs or request bodies.
-use super::*;
-use dexvm::vm::execution::package_fingerprint as sha;
+use dexvm::vm::{execution::package_fingerprint as sha, native::http::HttpResp};
 use extension_runtime_core::HttpData;
-use std::collections::HashMap;
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
+use std::{collections::HashMap, io::Read};
 
 #[derive(Default)]
 pub(super) struct Replay(HashMap<String, HttpResp>);

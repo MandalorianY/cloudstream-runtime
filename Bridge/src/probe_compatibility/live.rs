@@ -1,10 +1,14 @@
 //! Read-only HTTP is explicitly injected by the desktop screen, never the default probe.
-use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use dexvm::vm::native::http::RedirectRequest;
+use dexvm::vm::native::http::{HttpResp, RedirectRequest};
 use extension_runtime_core::HttpData;
+use serde_json::{json, Value};
+use std::io::Write;
 use std::process::{Command, Stdio};
-use std::sync::{atomic::AtomicU64, Mutex};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex,
+};
 use std::time::Instant;
 
 #[derive(Default)]
