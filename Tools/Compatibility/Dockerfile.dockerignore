@@ -19,11 +19,17 @@
 !scripts/
 !scripts/sdk_inventory.py
 !scripts/fixture_inventory.py
+!scripts/android_sdk.py
+!scripts/build-*-fixture*.sh
 !Resources/
 !Resources/Cloudstream/
 Resources/Cloudstream/*.dex
 !Tests/
+!Tests/Sources/
+!Tests/Sources/**
 !Tests/Fixtures/
+!Tests/Sources/
+!Tests/Sources/**
 !Tests/Fixtures/packages.json
 !Tests/Conformance/
 !Tests/Conformance/platforms.json

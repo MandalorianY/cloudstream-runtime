@@ -1,6 +1,6 @@
 # Host conformance
 
-Run `make sdk-fetch fixtures-fetch` once, then `make conformance` at the
+Run `make sdk-fetch fixtures-build` once, then `make conformance` at the
 runtime root. It checks generated contracts, maps
 [each category](Scenarios/cases.json) to exact Rust test names, runs the offline
 reference consumer, then builds and runs a native C consumer. A renamed, skipped

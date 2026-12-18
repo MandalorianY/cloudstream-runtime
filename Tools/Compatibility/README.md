@@ -37,7 +37,7 @@ docker run --rm --network none cloudstream-runtime
 ```
 
 Diagnose a downloaded fixture with no network. For the sample below, run
-`make fixtures-fetch` once in the checkout (requires Python 3.14); to use
+`make fixtures-build` once in the checkout (see the [fixture toolchain](../../README.md#bundled-library-bytecode)); to use
 Docker without local Python, substitute your own local CS3 path instead. Run
 the container command in a POSIX shell (on Windows, use a WSL2 terminal with Docker
 integration). The scanner copies the bundled probe to `/tmp`, so that mount

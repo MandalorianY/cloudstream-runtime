@@ -22,7 +22,7 @@ for Windows GNU cross-link status.
 ```sh
 git clone --depth 1 https://github.com/MandalorianY/cloudstream-runtime.git
 cd cloudstream-runtime
-make sdk-fetch fixtures-fetch
+make sdk-fetch fixtures-build
 cargo run --locked -p cloudstream-runtime --example headless
 ```
 
@@ -76,11 +76,20 @@ These files are fetched from a pinned commit, not rebuilt from source.
 The [source and conversion records](Sources/README.md) explain what has and
 has not been reproduced. License notices stay in Git.
 
-The original binary test fixtures are also fetched from a pinned commit, with
-SHA-256 hashes in [the fixture inventory](Tests/Fixtures/packages.json).
-Use `make fixtures-fetch` for tests, examples and the sample scanner command,
-or `make fixtures-verify` to check a local cache offline. Integrators using
-their own packages do not need the test fixtures.
+The [first-party fixture sources](Tests/Sources) are built locally with
+`make fixtures-build` (JDK 21, Android Build Tools 37.0.0, and Android API 36).
+The generated packages are ignored by Git. `make fixtures-verify` checks the
+local build receipt and SHA-256 hashes offline. GitHub Actions builds on a
+cache miss and shares one fixture bundle across Linux and macOS. To build the
+same bundle locally without installing an Android SDK, use Docker with Linux
+containers (amd64 emulation is needed on arm64):
+
+```sh
+docker buildx build --target fixture-bundle -f Tools/Compatibility/Dockerfile \
+  --output type=local,dest=Tests/Fixtures .
+```
+
+Integrators using their own packages don't need the test fixtures.
 
 The native library does not embed SDK files. For `useBundledSDK: true`, install
 the eight [DEX files](Resources/Cloudstream) once per process in
@@ -105,7 +114,7 @@ and [native evidence requirements](docs/REFERENCE.md#what-counts-as-playback-evi
 ## Verification
 
 Make targets require Python 3.14.x. Set `PYTHON` if `python3.14` is not on your path.
-Run `make sdk-fetch fixtures-fetch` once first; the gates do not download runtime
+Run `make sdk-fetch fixtures-build` once first; the gates do not download runtime
 assets.
 
 | Command | Scope |

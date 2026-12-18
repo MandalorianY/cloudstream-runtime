@@ -1,11 +1,12 @@
 """Offline conformance. Never count an absent, renamed or ignored test as a pass."""
 
 import argparse
+import hashlib
 import json
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 import matrix
 
@@ -51,6 +52,11 @@ def external(command):
     fixtures["http"] = load("Fixtures/network.json")
     expected = load("Expected/host.json")
     expected["http"] = load("Expected/network.json")
+    archive = ROOT.parents[1] / fixtures["package"]["archive"]
+    with archive.open("rb") as stream:
+        expected["package"]["fingerprint"] = hashlib.file_digest(
+            stream, "sha256"
+        ).hexdigest()
     if set(expected) != set(fixtures) or set(expected) != set(
         load("Scenarios/cases.json")
     ):

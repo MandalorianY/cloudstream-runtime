@@ -1,10 +1,9 @@
 import hashlib
 import json
-from pathlib import Path
 import runpy
-import shutil
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 api = runpy.run_path(
@@ -78,21 +77,34 @@ class AppleExports(unittest.TestCase):
             fixtures.mkdir(parents=True)
             package = fixtures / "reference.cs3"
             package.write_bytes(b"fixture")
-            (fixtures / "packages.json").write_text(json.dumps({
-                package.name: hashlib.sha256(package.read_bytes()).hexdigest(),
-            }))
-            scripts = root / "scripts"
-            scripts.mkdir()
-            for script in ("fixture_inventory.py", "sdk_inventory.py"):
-                shutil.copyfile(api["ROOT"] / "scripts" / script, scripts / script)
+            verify = runpy.run_path(str(api["ROOT"] / "scripts/fixture_inventory.py"))[
+                "verify"
+            ]
+            digest = hashlib.sha256(package.read_bytes()).hexdigest()
+            (fixtures / "packages.json").write_text(json.dumps([package.name]))
+            (fixtures / ".built-fixtures.json").write_text(
+                json.dumps(
+                    {
+                        "source": "synthetic",
+                        "files": {package.name: digest},
+                    }
+                )
+            )
             out = Path(tmp) / "out"
             stage_fixtures = api["stage_fixtures"]
-            with patch.dict(stage_fixtures.__globals__, {"ROOT": root}):
+            with (
+                patch.dict(stage_fixtures.__globals__, {"ROOT": root}),
+                patch.dict(
+                    verify.__globals__,
+                    {"FOLDER": fixtures, "source_key": lambda: "synthetic"},
+                ),
+                patch.object(runpy, "run_path", return_value={"verify": verify}),
+            ):
                 stage_fixtures(out)
                 record = out / ".runtime-resources.json"
                 previous = record.read_bytes()
                 package.unlink()
-                with self.assertRaisesRegex(ValueError, "make fixtures-fetch"):
+                with self.assertRaisesRegex(ValueError, "make fixtures-build"):
                     stage_fixtures(out)
             self.assertEqual((out / package.name).read_bytes(), b"fixture")
             self.assertEqual(record.read_bytes(), previous)

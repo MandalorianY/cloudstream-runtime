@@ -79,8 +79,8 @@ class SDKDownloadTests(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_missing_fixture_names_its_fetch_target_and_rejects_symlinks(self, download):
         fixture = self.folder / "example.cs3"
-        options = {"suffix": ".cs3", "fetch_target": "fixtures-fetch"}
-        with self.assertRaisesRegex(ValueError, "example.cs3.*make fixtures-fetch"):
+        options = {"suffix": ".cs3", "fetch_target": "test-fetch"}
+        with self.assertRaisesRegex(ValueError, "example.cs3.*make test-fetch"):
             sdk_inventory.check_files(self.folder, self.entries, **options)
         fixture.symlink_to(self.folder / "does-not-exist")
         with self.assertRaisesRegex(ValueError, "Unexpected symlink: example.cs3"):

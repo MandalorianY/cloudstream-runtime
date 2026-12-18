@@ -55,7 +55,7 @@ python3 scripts/prepare-ios-host.py \
 
 To include both execution modes in one iOS source export, pass
 `--in-process-condition` with the Swift compilation condition for in-process mode.
-Run `make fixtures-fetch` before exporting the shared test fixtures. Use
+Run `make fixtures-build` before exporting the shared test fixtures. Use
 `stage_apple_tests` for a test target linked with the native library and
 supply the consumer module name and helper test configuration.
 The optional desktop HTTP probe lives in `Tools/Compatibility/headless_http.py`.

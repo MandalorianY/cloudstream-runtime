@@ -15,7 +15,7 @@ Use the manifest's plugin class in DEX form: `app.example.Plugin` becomes
 when available. Use `useBundledSDK: true` **with no supplied libraries** or
 provide ordered library buffers and omit that flag. Never combine both.
 The [fixture request](example.json) works with `Tests/Fixtures/custom-settings.cs3`,
-an original test package installed by `make fixtures-fetch`.
+an original test package installed by `make fixtures-build`.
 
 | Operation       | Inputs beyond plugin class and version                                             | Returned value                                           |
 | --------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------- |
