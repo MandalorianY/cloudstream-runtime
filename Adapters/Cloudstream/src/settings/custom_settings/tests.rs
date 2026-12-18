@@ -1,6 +1,6 @@
 use super::*;
 
-const PACKAGE: &[u8] = include_bytes!("../../../../Tests/Fixtures/custom-settings.cs3");
+const PACKAGE: &[u8] = include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3");
 
 struct Session {
     preferences: Value,
@@ -202,12 +202,12 @@ fn shared_or_cyclic_view_trees_are_bounded() {
     let program = extension_runtime_core::PreparedProgram::load(
         PACKAGE,
         &[
-            include_bytes!("../../../../Resources/Cloudstream/cloudstream.dex"),
-            include_bytes!("../../../../Resources/Cloudstream/jackson.dex"),
-            include_bytes!("../../../../Resources/Cloudstream/kotlin-support.dex"),
-            include_bytes!("../../../../Resources/Cloudstream/nicehttp.dex"),
-            include_bytes!("../../../../Resources/Cloudstream/datetime.dex"),
-            include_bytes!("../../../../Resources/Cloudstream/cryptography.dex"),
+            include_bytes!("../../../../../Resources/Cloudstream/cloudstream.dex"),
+            include_bytes!("../../../../../Resources/Cloudstream/jackson.dex"),
+            include_bytes!("../../../../../Resources/Cloudstream/kotlin-support.dex"),
+            include_bytes!("../../../../../Resources/Cloudstream/nicehttp.dex"),
+            include_bytes!("../../../../../Resources/Cloudstream/datetime.dex"),
+            include_bytes!("../../../../../Resources/Cloudstream/cryptography.dex"),
         ],
     )
     .unwrap();
@@ -222,7 +222,7 @@ fn shared_or_cyclic_view_trees_are_bounded() {
 
 #[test]
 fn portable_plugins_without_android_settings_keep_their_source_controls() {
-    let package = include_bytes!("../../../../Tests/Fixtures/extension-settings-fixture.dex");
+    let package = include_bytes!("../../../../../Tests/Fixtures/extension-settings-fixture.dex");
     let request = json!({"operation":"preferences","pluginClass":"Lapp/cloudstream/GenericSettingsFixture$CrossPlatformPlugin;","useBundledSDK":true});
     let result = crate::operations::execute(
         package,
@@ -1064,7 +1064,7 @@ fn tagged_browsing_transactions_keep_context_local_and_roll_back_unavailable_dia
 
 #[test]
 fn native_preferences_load_with_bundled_sdk() {
-    let package = include_bytes!("../../../../Tests/Fixtures/extension-settings-fixture.dex");
+    let package = include_bytes!("../../../../../Tests/Fixtures/extension-settings-fixture.dex");
     let request = json!({
         "operation": "preferences",
         "pluginClass": "Lapp/cloudstream/GenericSettingsFixture$PreferencesPlugin;",

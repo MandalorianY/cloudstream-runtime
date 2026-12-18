@@ -470,9 +470,9 @@ mod tests {
         use std::sync::{Arc, Mutex};
 
         let mut runtime = crate::Runtime::prepare(
-            include_bytes!("../../../Tests/Fixtures/catalog.cs3"),
+            include_bytes!("../../../../Tests/Fixtures/catalog.cs3"),
             &[include_bytes!(
-                "../../../Resources/Cloudstream/cloudstream.dex"
+                "../../../../Resources/Cloudstream/cloudstream.dex"
             )],
         )
         .expect("prepare adapter runtime");

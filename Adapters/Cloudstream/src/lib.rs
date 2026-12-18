@@ -2,25 +2,35 @@ mod annotations;
 mod bitset;
 pub mod canonical;
 mod continuations;
+// Physical ownership folders preserve the Rust paths used by consumers and test selectors.
+#[path = "settings/custom_settings/mod.rs"]
 mod custom_settings;
+#[path = "playback/delivery.rs"]
 mod delivery;
 pub mod dependency_preflight;
+#[path = "catalog/detail_callbacks.rs"]
 mod detail_callbacks;
 mod discovery_metadata;
 mod edit_distance;
+#[path = "playback/guest_playlists/mod.rs"]
 mod guest_playlists;
+#[path = "catalog/home_pages.rs"]
 mod home_pages;
 mod jsoncodec;
 mod kotlin_types;
 mod newpipe;
 pub mod operations;
 pub mod package;
+#[path = "playback/parallel_sources.rs"]
 mod parallel_sources;
+#[path = "settings/plugin_settings.rs"]
 mod plugin_settings;
 mod presentations;
 mod provider_discovery;
 mod services;
+#[path = "settings/source_settings/mod.rs"]
 pub mod source_settings;
+#[path = "playback/stream_callbacks.rs"]
 mod stream_callbacks;
 mod web_resolver;
 

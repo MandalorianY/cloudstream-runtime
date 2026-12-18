@@ -15,7 +15,7 @@ fn partial_compose_references_do_not_require_unrelated_view_classes() {
         (VIEW, "Landroid/view/View;"),
     ] {
         let mut dex = dexvm::dex::DexFile::parse(include_bytes!(
-            "../../../../../Tests/Fixtures/runtime-fixture.dex"
+            "../../../../../../Tests/Fixtures/runtime-fixture.dex"
         ))
         .unwrap();
         // Model a package that references one Compose type, without bundling Compose.

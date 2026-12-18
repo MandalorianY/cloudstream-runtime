@@ -110,7 +110,7 @@ mod tests {
     use super::*;
     #[test]
     fn switch_default_and_reopen_use_existing_storage() {
-        let package = include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3");
+        let package = include_bytes!("../../../../../../Tests/Fixtures/custom-settings.cs3");
         let mut runtime = crate::Runtime::prepare(package, crate::operations::BUNDLED_SDK).unwrap();
         let vm = runtime.context.vm();
         super::super::super::install(vm).unwrap();

@@ -256,7 +256,7 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
 
 #[test]
 fn cloudstream_ui_handles_share_stored_values_without_sharing_vms() {
-    const PACKAGE: &[u8] = include_bytes!("../../../../Tests/Fixtures/custom-settings.cs3");
+    const PACKAGE: &[u8] = include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3");
     let open = |vm: &mut Vm| {
         let ctx = allocate(vm, "Landroidx/appcompat/app/AppCompatActivity;").unwrap();
         let app = vm

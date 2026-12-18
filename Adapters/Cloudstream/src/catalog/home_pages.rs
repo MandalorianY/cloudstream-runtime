@@ -303,15 +303,15 @@ mod tests {
 
     fn runtime() -> Runtime {
         let libraries: Vec<&[u8]> = vec![
-            include_bytes!("../../../Resources/Cloudstream/cloudstream.dex"),
-            include_bytes!("../../../Resources/Cloudstream/jackson.dex"),
-            include_bytes!("../../../Resources/Cloudstream/kotlin-support.dex"),
-            include_bytes!("../../../Resources/Cloudstream/nicehttp.dex"),
-            include_bytes!("../../../Resources/Cloudstream/datetime.dex"),
-            include_bytes!("../../../Resources/Cloudstream/cryptography.dex"),
+            include_bytes!("../../../../Resources/Cloudstream/cloudstream.dex"),
+            include_bytes!("../../../../Resources/Cloudstream/jackson.dex"),
+            include_bytes!("../../../../Resources/Cloudstream/kotlin-support.dex"),
+            include_bytes!("../../../../Resources/Cloudstream/nicehttp.dex"),
+            include_bytes!("../../../../Resources/Cloudstream/datetime.dex"),
+            include_bytes!("../../../../Resources/Cloudstream/cryptography.dex"),
         ];
         let mut runtime = Runtime::prepare(
-            include_bytes!("../../../Tests/Fixtures/concurrent-lookup.cs3"),
+            include_bytes!("../../../../Tests/Fixtures/concurrent-lookup.cs3"),
             &libraries,
         )
         .unwrap();

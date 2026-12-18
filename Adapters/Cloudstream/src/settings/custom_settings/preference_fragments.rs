@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn list_entries_survive_programmatic_preference_construction() {
-        let package = include_bytes!("../../../../Tests/Fixtures/custom-settings.cs3");
+        let package = include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3");
         let mut runtime = crate::Runtime::prepare(package, crate::operations::BUNDLED_SDK).unwrap();
         let vm = runtime.context.vm();
         super::super::install(vm).unwrap();
@@ -304,7 +304,7 @@ mod tests {
 
     #[test]
     fn list_preference_renders_selects_vetoes_and_reopens_from_storage() {
-        let package = include_bytes!("../../../../Tests/Fixtures/custom-settings.cs3");
+        let package = include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3");
         let mut runtime = crate::Runtime::prepare(package, crate::operations::BUNDLED_SDK).unwrap();
         let vm = runtime.context.vm();
         super::super::install(vm).unwrap();
@@ -382,7 +382,7 @@ mod tests {
 
     #[test]
     fn null_data_store_keeps_persisted_defaults_and_custom_stores_are_rejected() {
-        let package = include_bytes!("../../../../Tests/Fixtures/custom-settings.cs3");
+        let package = include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3");
         let mut runtime = crate::Runtime::prepare(package, crate::operations::BUNDLED_SDK).unwrap();
         let vm = runtime.context.vm();
         super::super::install(vm).unwrap();

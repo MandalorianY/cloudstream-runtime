@@ -454,11 +454,11 @@ fn merge_changes(current: &Value, before: &Value, after: &Value) -> Value {
 #[test]
 fn deletion_preserves_concurrent_edits() {
     let input: Value = serde_json::from_str(include_str!(
-        "../../../Tests/Conformance/Fixtures/host.json"
+        "../../../../Tests/Conformance/Fixtures/host.json"
     ))
     .unwrap();
     let expected: Value = serde_json::from_str(include_str!(
-        "../../../Tests/Conformance/Expected/host.json"
+        "../../../../Tests/Conformance/Expected/host.json"
     ))
     .unwrap();
     let case = &input["settings"];

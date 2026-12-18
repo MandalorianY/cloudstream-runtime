@@ -277,7 +277,7 @@ mod tests {
 
     #[test]
     fn snapshot_sources_can_be_discovered_and_configured_by_stable_id() {
-        let package = include_bytes!("../../../../Tests/Fixtures/extension-settings-fixture.dex");
+        let package = include_bytes!("../../../../../Tests/Fixtures/extension-settings-fixture.dex");
         let host = HostCapabilities::default();
         let mut request = json!({
             "pluginClass": "Lapp/cloudstream/GenericSettingsFixture$SnapshotPlugin;",
@@ -305,7 +305,7 @@ mod tests {
     fn sources_rejects_an_acknowledged_but_ignored_override() {
         use extension_runtime_core::{status::Status, ExtensionAdapter};
 
-        let package = include_bytes!("../../../../Tests/Fixtures/extension-settings-fixture.dex");
+        let package = include_bytes!("../../../../../Tests/Fixtures/extension-settings-fixture.dex");
         let host = HostCapabilities::default();
         let mut request = json!({
             "pluginClass": "Lapp/cloudstream/GenericSettingsFixture$SnapshotPlugin;",
