@@ -1,11 +1,10 @@
 """Portable offline regression cases and a standalone, script-free report."""
 
+import sys
 from collections import defaultdict
 from html import escape
-import sys
 
-from compatibility_scan import ROOT, read_json
-from catalog_snapshot import write_json
+from catalog.artifacts import ROOT, read_json, write_json
 
 
 def phases(row):

@@ -8,8 +8,8 @@ from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
 
-from compatibility_scan import read_json
-from public_ci import REPOSITORIES, verified
+from catalog.artifacts import read_json
+from catalog.public import REPOSITORIES, verified
 
 READY = "ready_for_live_test"
 ERROR = "probe_unavailable"

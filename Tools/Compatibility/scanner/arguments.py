@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from scan_artifacts import ROOT
+from catalog.artifacts import ROOT
 
 
 def scanner_parser(

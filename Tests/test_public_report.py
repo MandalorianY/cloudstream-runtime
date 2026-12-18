@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools/Compatibility"))
 import public_ci
 import public_report as ci
-from catalog_snapshot import snapshot, write_json
+from catalog.snapshot import snapshot, write_json
 
 
 class PublicReports(unittest.TestCase):

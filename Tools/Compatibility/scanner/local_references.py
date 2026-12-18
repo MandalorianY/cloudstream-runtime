@@ -11,7 +11,7 @@ from pathlib import Path
 from struct import error as StructError
 from zipfile import BadZipFile, ZipFile
 
-from extension_dependency_references import class_info
+from scanner.dependency_references import class_info
 
 
 def installed_android():

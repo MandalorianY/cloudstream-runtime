@@ -5,8 +5,8 @@ import re
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from scan_artifacts import read_json, sanitize
-from scan_linkage import extract_gap
+from catalog.artifacts import read_json, sanitize
+from evidence.linkage import extract_gap
 
 CATALOG_STATES = ("passed", "failed", "unsupported", "unverified")
 

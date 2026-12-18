@@ -7,8 +7,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import perf_counter
 
-from screen_probe import HTTP_METRIC_KEYS, number_fields, prefix_pairs
-from screen_replay import REPLAY_POLICY
+from screening.probe import HTTP_METRIC_KEYS, number_fields, prefix_pairs
+from screening.replay import REPLAY_POLICY
 
 
 def summary(provider):

@@ -24,8 +24,8 @@ def module(filename):
 
 screen = module("screen-headless.py")
 
-import screen_probe
-import screen_replay
+from screening import probe as screen_probe
+from screening import replay as screen_replay
 
 
 class HeadlessTests(unittest.TestCase):
@@ -598,7 +598,9 @@ class HeadlessTests(unittest.TestCase):
             tools = root / "Tools/Compatibility"
             tools.mkdir(parents=True)
             for name in screen_replay.REPLAY_SOURCE_FILES:
-                (tools / name).write_text(name)
+                source = tools / name
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text(name)
             sdk = root / "Resources/Cloudstream"
             sdk.mkdir(parents=True)
             library = sdk / "fixture.dex"
@@ -615,9 +617,9 @@ class HeadlessTests(unittest.TestCase):
             ):
                 old = screen.replay_config(args)
                 self.assertIsNotNone(old)
-                (tools / "screen_probe.py").write_text("changed probe behavior")
+                (tools / "screening/probe.py").write_text("changed probe behavior")
                 self.assertNotEqual(screen.replay_config(args), old)
-                (tools / "scan_linkage.py").unlink()
+                (tools / "evidence/linkage.py").unlink()
                 self.assertIsNone(screen.replay_config(args))
 
     def test_resume_rejects_duplicate_rows_and_live_report(self):

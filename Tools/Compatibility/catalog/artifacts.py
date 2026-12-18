@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from zipfile import ZipFile
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 URL = re.compile(r'(?i)https?://[^\s\]\)<>"\},]+')
@@ -65,6 +65,10 @@ def archive_for(case, snapshot, catalogs):
 
 def read_json(path):
     return json.loads(path.read_text())
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
 
 
 def sha256(path):

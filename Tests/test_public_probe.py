@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools/Compatibility"))
 import public_ci
-from compatibility_scan import run_package
+from scanner.package import run_package
 
 
 class PublicProbeTests(unittest.TestCase):
@@ -85,7 +85,7 @@ class PublicProbeTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, json.dumps(response), "")
 
             with patch(
-                "compatibility_scan.subprocess.run", side_effect=invoke
+                "scanner.package.subprocess.run", side_effect=invoke
             ) as child:
                 report = public_ci.scan(folder, probe)
                 self.assertEqual(child.call_count, len(downloads))
@@ -116,7 +116,7 @@ class PublicProbeTests(unittest.TestCase):
             (packages / by_role["settings"]["file"]).write_bytes(
                 b"not the pinned package"
             )
-            with patch("compatibility_scan.subprocess.run") as child:
+            with patch("scanner.package.subprocess.run") as child:
                 with self.assertRaisesRegex(
                     ValueError, "package size or digest mismatch"
                 ):

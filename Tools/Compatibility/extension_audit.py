@@ -1,20 +1,21 @@
 """Make entry points for the standalone extension scanner."""
 
 import argparse
+import json
+import os
+import subprocess
+import sys
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from http.client import HTTPException
-import json
-import os
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import mkdtemp
 from zipfile import BadZipFile
 
-from compatibility_scan import ROOT, archive_for, main as scan_packages, read_json, sanitize
-from catalog_snapshot import snapshot
-from extension_report import cases, compare, dashboard
+from catalog.artifacts import ROOT, archive_for, read_json, sanitize
+from catalog.snapshot import snapshot
+from compatibility_scan import main as scan_packages
+from reporting.audit import cases, compare, dashboard
 
 
 def build_probe():

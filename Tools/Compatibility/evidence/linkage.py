@@ -3,7 +3,7 @@
 import re
 from typing import TypeGuard
 
-from scan_artifacts import sanitize
+from catalog.artifacts import sanitize
 
 PHASES = ("discover", "home", "search")
 

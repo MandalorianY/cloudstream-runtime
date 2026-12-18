@@ -9,9 +9,9 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools/Compatibility"))
-from compatibility_scan import native_report_evidence
-from extension_feature_requirements import feature_requirements
-from extension_local_references import LocalDeclarations
+from evidence.observations import native_report_evidence
+from reporting.feature_requirements import feature_requirements
+from scanner.local_references import LocalDeclarations
 
 
 def fixture_class(name, parent, methods):

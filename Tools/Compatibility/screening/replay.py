@@ -10,18 +10,19 @@ from hashlib import sha256
 from pathlib import Path
 from zipfile import BadZipFile
 
-import scan_artifacts as scan
-from screen_probe import HERE, episode_matches
+from catalog import artifacts as scan
+
+from screening.probe import HERE, episode_matches
 
 REPLAY_POLICY = {"mode": "fixture_replay", "network_fallback": False}
 # Bind the extracted implementation as well as the executable entry point.
 REPLAY_SOURCE_FILES = (
     "screen-headless.py",
-    "screen_probe.py",
-    "screen_replay.py",
-    "screen_reporting.py",
-    "scan_artifacts.py",
-    "scan_linkage.py",
+    "screening/probe.py",
+    "screening/replay.py",
+    "screening/reporting.py",
+    "catalog/artifacts.py",
+    "evidence/linkage.py",
     "headless_http.py",
 )
 

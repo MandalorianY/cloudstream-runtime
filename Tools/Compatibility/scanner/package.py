@@ -7,20 +7,21 @@ from collections import Counter
 from pathlib import Path
 from zipfile import BadZipFile
 
-from scan_artifacts import (
+from catalog.artifacts import (
     PACKAGE_LIMIT,
     manifest_plugin_class,
     sanitize,
     sha256,
     source_id,
 )
-from scan_linkage import collect_probe_gaps, valid_probes, verdict
-from scan_observations import (
+from evidence.observations import (
     native_playback_assessment,
     observed_gap,
     playback_record,
     runtime_outcome,
 )
+
+from evidence.linkage import collect_probe_gaps, valid_probes, verdict
 
 
 def run_package(

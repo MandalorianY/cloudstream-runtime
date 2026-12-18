@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from extension_probe_coverage import observations, offline_statuses, probe_coverage
+from evidence.coverage import observations, offline_statuses, probe_coverage
 
 FEATURES = ("discover", "home", "search", "playback", "settings")
 

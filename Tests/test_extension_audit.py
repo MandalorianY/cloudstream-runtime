@@ -5,14 +5,15 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from typing import TypedDict, NotRequired
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools/Compatibility"))
-import catalog_snapshot as snapshot
-import extension_report as report
+from catalog import snapshot as snapshot
+from reporting import audit as report
 import public_ci
 from extension_audit import run
 
@@ -61,6 +62,20 @@ class AuditTests(unittest.TestCase):
             feature_requirements={"targets": []},
             scanned_at="today",
             probe_sha256="b" * 64,
+        )
+
+    def test_evidence_and_reporting_do_not_import_cli_or_transport(self):
+        tools = Path(__file__).resolve().parents[1] / "Tools/Compatibility"
+        subprocess.run(
+            [sys.executable, "-I", "-c", """
+import sys
+sys.path.insert(0, sys.argv[1])
+import evidence.coverage
+import reporting.audit
+assert 'compatibility_scan' not in sys.modules
+assert 'headless_http' not in sys.modules
+""", str(tools)],
+            check=True,
         )
 
     def test_exact_local_bytes_and_tamper_detection(self):

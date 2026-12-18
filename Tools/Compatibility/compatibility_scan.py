@@ -12,81 +12,83 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
 
-from scan_arguments import scanner_parser
-from scan_artifacts import DESCRIPTOR as DESCRIPTOR
-from scan_artifacts import PACKAGE_LIMIT as PACKAGE_LIMIT
-from scan_artifacts import ROOT as ROOT
-from scan_artifacts import TOKEN as TOKEN
-from scan_artifacts import URL as URL
-from scan_artifacts import archive_for as archive_for
-from scan_artifacts import manifest_plugin_class as manifest_plugin_class
-from scan_artifacts import read_json as read_json
-from scan_artifacts import sanitize as sanitize
-from scan_artifacts import sha256 as sha256
-from scan_artifacts import source_id as source_id
-from scan_artifacts import valid_digest as valid_digest
-from scan_artifacts import write_report as write_report
-from scan_linkage import BLOCKERS as BLOCKERS
-from scan_linkage import PHASES as PHASES
-from scan_linkage import PRIMITIVE_ARRAY_CAST as PRIMITIVE_ARRAY_CAST
-from scan_linkage import PRIMITIVE_DESCRIPTORS as PRIMITIVE_DESCRIPTORS
-from scan_linkage import collect_probe_gaps as collect_probe_gaps
-from scan_linkage import deadline_interrupted as deadline_interrupted
-from scan_linkage import extract_gap as extract_gap
-from scan_linkage import metadata_reference as metadata_reference
-from scan_linkage import owner_decision as owner_decision
-from scan_linkage import probe_gap as probe_gap
-from scan_linkage import retryable as retryable
-from scan_linkage import reusable_phases as reusable_phases
-from scan_linkage import valid_probes as valid_probes
-from scan_linkage import verdict as verdict
-from scan_observations import CATALOG_STATES as CATALOG_STATES
-from scan_observations import OBSERVED_OUTCOMES as OBSERVED_OUTCOMES
-from scan_observations import PARITY_MEDIA as PARITY_MEDIA
-from scan_observations import evidence_index as evidence_index
-from scan_observations import live_result as live_result
-from scan_observations import native_playback_assessment as native_playback_assessment
-from scan_observations import native_report_evidence as native_report_evidence
-from scan_observations import observation_time as observation_time
-from scan_observations import observed_gap as observed_gap
-from scan_observations import playback_gap as playback_gap
-from scan_observations import playback_record as playback_record
-from scan_observations import protected_rendering as protected_rendering
-from scan_observations import protected_signals as protected_signals
-from scan_observations import required_feature_failure as required_feature_failure
-from scan_observations import runtime_outcome as runtime_outcome
-from scan_observations import title_key as title_key
-from scan_package import run_package as run_package
-from scan_package import scope_packages as scope_packages
-from scan_parity import android_playback_cases as android_playback_cases
-from scan_parity import catalog_parity as catalog_parity
-from scan_parity import matching_protected_render as matching_protected_render
-from scan_parity import playback_parity as playback_parity
-from scan_preflight import before_live as before_live
-from scan_preflight import cached_instructions as cached_instructions
-from scan_preflight import cipher_requirements as cipher_requirements
-from scan_preflight import direct_calls as direct_calls
-from scan_preflight import feature_coverage as feature_coverage
-from scan_preflight import feature_risks as feature_risks
-from scan_preflight import preflight_error as preflight_error
-from scan_preflight import preflight_review as preflight_review
-from scan_preflight import save_instructions as save_instructions
-from scan_priorities import TRIAGE_HINTS as TRIAGE_HINTS
-from scan_priorities import AndroidApi as AndroidApi
-from scan_priorities import native_triage as native_triage
-from scan_priorities import playback_triage as playback_triage
-from scan_priorities import summarize as summarize
-from scan_priorities import summarize_preflight as summarize_preflight
-from scan_priorities import summarize_triage as summarize_triage
+from catalog.artifacts import DESCRIPTOR as DESCRIPTOR
+from catalog.artifacts import PACKAGE_LIMIT as PACKAGE_LIMIT
+from catalog.artifacts import ROOT as ROOT
+from catalog.artifacts import TOKEN as TOKEN
+from catalog.artifacts import URL as URL
+from catalog.artifacts import archive_for as archive_for
+from catalog.artifacts import manifest_plugin_class as manifest_plugin_class
+from catalog.artifacts import read_json as read_json
+from catalog.artifacts import sanitize as sanitize
+from catalog.artifacts import sha256 as sha256
+from catalog.artifacts import source_id as source_id
+from catalog.artifacts import valid_digest as valid_digest
+from catalog.artifacts import write_report as write_report
+from evidence.observations import CATALOG_STATES as CATALOG_STATES
+from evidence.observations import OBSERVED_OUTCOMES as OBSERVED_OUTCOMES
+from evidence.observations import PARITY_MEDIA as PARITY_MEDIA
+from evidence.observations import evidence_index as evidence_index
+from evidence.observations import live_result as live_result
+from evidence.observations import (
+    native_playback_assessment as native_playback_assessment,
+)
+from evidence.observations import native_report_evidence as native_report_evidence
+from evidence.observations import observation_time as observation_time
+from evidence.observations import observed_gap as observed_gap
+from evidence.observations import playback_gap as playback_gap
+from evidence.observations import playback_record as playback_record
+from evidence.observations import protected_rendering as protected_rendering
+from evidence.observations import protected_signals as protected_signals
+from evidence.observations import required_feature_failure as required_feature_failure
+from evidence.observations import runtime_outcome as runtime_outcome
+from evidence.observations import title_key as title_key
+from evidence.parity import android_playback_cases as android_playback_cases
+from evidence.parity import catalog_parity as catalog_parity
+from evidence.parity import matching_protected_render as matching_protected_render
+from evidence.parity import playback_parity as playback_parity
+from reporting.priorities import TRIAGE_HINTS as TRIAGE_HINTS
+from reporting.priorities import AndroidApi as AndroidApi
+from reporting.priorities import native_triage as native_triage
+from reporting.priorities import playback_triage as playback_triage
+from reporting.priorities import summarize as summarize
+from reporting.priorities import summarize_preflight as summarize_preflight
+from reporting.priorities import summarize_triage as summarize_triage
+from scanner.arguments import scanner_parser
+from evidence.linkage import BLOCKERS as BLOCKERS
+from evidence.linkage import PHASES as PHASES
+from evidence.linkage import PRIMITIVE_ARRAY_CAST as PRIMITIVE_ARRAY_CAST
+from evidence.linkage import PRIMITIVE_DESCRIPTORS as PRIMITIVE_DESCRIPTORS
+from evidence.linkage import collect_probe_gaps as collect_probe_gaps
+from evidence.linkage import deadline_interrupted as deadline_interrupted
+from evidence.linkage import extract_gap as extract_gap
+from evidence.linkage import metadata_reference as metadata_reference
+from evidence.linkage import owner_decision as owner_decision
+from evidence.linkage import probe_gap as probe_gap
+from evidence.linkage import retryable as retryable
+from evidence.linkage import reusable_phases as reusable_phases
+from evidence.linkage import valid_probes as valid_probes
+from evidence.linkage import verdict as verdict
+from scanner.package import run_package as run_package
+from scanner.package import scope_packages as scope_packages
+from scanner.preflight import before_live as before_live
+from scanner.preflight import cached_instructions as cached_instructions
+from scanner.preflight import cipher_requirements as cipher_requirements
+from scanner.preflight import direct_calls as direct_calls
+from scanner.preflight import feature_coverage as feature_coverage
+from scanner.preflight import feature_risks as feature_risks
+from scanner.preflight import preflight_error as preflight_error
+from scanner.preflight import preflight_review as preflight_review
+from scanner.preflight import save_instructions as save_instructions
 
 
 def main(
     live_evidence=None, *, build_root=None, argv=None, public_observations=False,
     api_report=None, live_report=None,
 ):
-    from extension_dependency_references import DependencyReferences, reference_argument
-    from extension_feature_requirements import feature_requirements
-    from extension_local_references import LocalDeclarations, installed_android
+    from reporting.feature_requirements import feature_requirements
+    from scanner.dependency_references import DependencyReferences, reference_argument
+    from scanner.local_references import LocalDeclarations, installed_android
 
     parser = scanner_parser(
         __doc__, live_evidence, build_root, public_observations,
@@ -426,7 +428,7 @@ def main(
     }
     write_report(args.output, json.dumps(report, indent=2) + "\n")
     if args.write_api_report:
-        from extension_probe_coverage import markdown
+        from evidence.coverage import markdown
 
         write_report(args.write_api_report, markdown(report))
     if args.write_live_matrix:

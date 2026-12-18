@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools/Compatibility"))
-from extension_local_references import installed_android
+from scanner.local_references import installed_android
 
 
 class AndroidDiscoveryTests(unittest.TestCase):

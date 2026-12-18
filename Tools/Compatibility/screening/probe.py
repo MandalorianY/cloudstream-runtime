@@ -8,11 +8,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zipfile import BadZipFile
 
-import scan_artifacts as scan
+from catalog import artifacts as scan
 from headless_http import ALLOW_HOSTS_ENV
-from scan_linkage import probe_gap, valid_probes
+from evidence.linkage import probe_gap, valid_probes
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[1]
 
 
 MEDIA_PREFIXES = {

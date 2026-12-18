@@ -2,8 +2,9 @@
 
 import re
 
-from scan_artifacts import read_json
-from scan_observations import (
+from catalog.artifacts import read_json
+
+from evidence.observations import (
     CATALOG_STATES,
     PARITY_MEDIA,
     native_playback_assessment,

@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from hashlib import sha256
 
-from compatibility_scan import (
+from evidence.observations import (
     CATALOG_STATES,
     native_playback_assessment,
     observation_time,

@@ -1,18 +1,19 @@
 """Build scanner inputs without trusting server filenames or editing archives."""
 
+import json
+import ssl
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from http.client import HTTPException
 from io import BytesIO
-import json
 from pathlib import Path
-import ssl
 from threading import Lock
 from urllib.parse import urljoin
 from zipfile import ZipFile
 
-from compatibility_scan import PACKAGE_LIMIT, sanitize
 from headless_http import LIMIT, PublicHTTPS, destination
+
+from catalog.artifacts import PACKAGE_LIMIT, sanitize, write_json
 
 
 def fetch(url, limit):
@@ -91,10 +92,6 @@ def catalog(url, pool):
     if not entries:
         raise ValueError("empty catalog")
     return entries
-
-
-def write_json(path, value):
-    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
 
 
 def snapshot(folder, jobs, *, package=None, repo=None):

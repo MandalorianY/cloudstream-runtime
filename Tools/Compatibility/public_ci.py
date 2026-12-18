@@ -8,39 +8,11 @@ from hashlib import sha256
 from os import devnull
 from pathlib import Path
 
-from catalog_snapshot import snapshot
-from compatibility_scan import archive_for, read_json
+from catalog.public import REPOSITORIES as REPOSITORIES
+from catalog.public import verified as verified
+from catalog.snapshot import snapshot
 from compatibility_scan import main as scan_packages
-from extension_report import failures, phases, state
-
-REPOSITORIES = {
-    "cs-karma": "https://raw.githubusercontent.com/Kraptor123/Cs-Karma/master/repo.json",
-    "phisher98": "https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/repo.json",
-}
-
-
-def verified(folder):
-    catalog = read_json(folder / "catalog-index.json")
-    rows = read_json(folder / "download-index.json")
-    if (
-        not rows
-        or len(rows) != len(catalog)
-        or {r["url"] for r in rows} != set(catalog)
-    ):
-        raise ValueError("Incomplete catalog")
-    for row in rows:
-        entries = catalog[row["url"]]
-        if (
-            row["status"] != "downloaded"
-            or not entries
-            or any(
-                item.get("fileHash") != "sha256-" + row["sha256"] for item in entries
-            )
-        ):
-            raise ValueError("Missing or unverified download")
-        if archive_for(row, folder, catalog).name != row["file"]:
-            raise ValueError("Unexpected package filename")
-    return {r["sha256"] for r in rows}
+from reporting.audit import failures, phases, state
 
 
 def check_coverage(expected, report):

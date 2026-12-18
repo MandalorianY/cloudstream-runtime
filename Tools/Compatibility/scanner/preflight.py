@@ -9,9 +9,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from scan_artifacts import sha256, write_report
-from scan_linkage import metadata_reference
-from scan_package import run_package
+from catalog.artifacts import sha256, write_report
+
+from evidence.linkage import metadata_reference
+from scanner.package import run_package
 
 
 def direct_calls(preflight):

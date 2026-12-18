@@ -4,12 +4,12 @@ import re
 import subprocess
 from collections import Counter, defaultdict
 
-from scan_linkage import metadata_reference, owner_decision
-from scan_observations import (
+from evidence.observations import (
     native_playback_assessment,
     playback_record,
     protected_rendering,
 )
+from evidence.linkage import metadata_reference, owner_decision
 
 
 def summarize_preflight(results, references):
