@@ -19,7 +19,30 @@ env:
 permissions:
   contents: read
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs-only: ${{ steps.scope.outputs.docs-only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Identify documentation-only changes
+        id: scope
+        run: python3 scripts/ci-scope.py
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.scope.outputs.docs-only == 'true'
+        with:
+          python-version: "3.14"
+      - name: Check documentation
+        if: steps.scope.outputs.docs-only == 'true'
+        run: python3.14 scripts/check-repository.py --docs-only
+
   portable:
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -63,6 +86,9 @@ jobs:
           fi
           # Require seekable local input so the decode test cannot silently skip.
           has_seekable_ffmpeg
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: "false"
       - name: Check standalone runtime without an Apple SDK
         run: make verify
       - name: Diagnose and replay an original offline extension fixture
@@ -91,6 +117,8 @@ jobs:
           retention-days: 7
 
   apple:
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -110,6 +138,9 @@ jobs:
           key: runtime-assets-${{ hashFiles('Adapters/Cloudstream/SDK/inventory.json', 'Tests/Fixtures/packages.json') }}
       - run: make sdk-fetch fixtures-fetch
       - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: "false"
       - name: Check Swift bindings and both iOS host exports
         run: |
           xcodebuild -version

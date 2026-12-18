@@ -3,10 +3,10 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
 import subprocess
 import tomllib
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import fixture_inventory
@@ -57,54 +57,7 @@ def problems(distribution):
         return
     sdk_inventory.verify()
     approved = fixture_inventory.verify()
-    for name in (
-        "LICENSE",
-        "README.md",
-        "CONTRIBUTING.md",
-        "CODE_OF_CONDUCT.md",
-        "SECURITY.md",
-        "CHANGELOG.md",
-        "docs/ARCHITECTURE.md",
-        "docs/AUDIT.md",
-        "docs/PORTING.md",
-        "docs/READINESS.md",
-        "docs/REFERENCE.md",
-        "docs/RELEASING.md",
-        "Vendor/dexvm/LICENSE",
-        ".github/dependabot.yml",
-        ".github/CODEOWNERS",
-        ".github/pull_request_template.md",
-        ".github/ISSUE_TEMPLATE/bug.yml",
-        ".github/ISSUE_TEMPLATE/feature.yml",
-        ".github/workflows/portable.yml",
-        ".github/workflows/security.yml",
-    ):
-        path = ROOT / name
-        if not path.is_file() or not path.read_text().strip():
-            yield f"{name}: required repository file missing or empty"
-    package = tomllib.loads((ROOT / "Bridge/Cargo.toml").read_text())["package"]
-    if package["description"] != (ROOT / "README.md").read_text().split("\n\n")[1]:
-        yield "README introduction and Cargo description differ"
-    fixtures = ROOT / "Tests/Fixtures"
-    for folder, directories, files in ROOT.walk():
-        directories[:] = [
-            name for name in directories if name not in {".git", "build", "target"}
-        ]
-        for name in files:
-            if name.lower().endswith((".cs3", ".apk")):
-                path = folder / name
-                if folder != fixtures or path.is_symlink() or name not in approved:
-                    yield f"{path.relative_to(ROOT)}: unreviewed package; keep external inputs outside the checkout"
-            if not name.endswith(".md"):
-                continue
-            doc = folder / name
-            for target in re.findall(r"\]\(([^ )]+)\)", doc.read_text()):
-                link = urlsplit(target)
-                if link.scheme or not link.path:
-                    continue
-                path = (doc.parent / link.path).resolve()
-                if not path.is_relative_to(ROOT) or not path.exists():
-                    yield f"{doc.relative_to(ROOT)}: invalid repository link: {target}"
+    yield from documentation_problems(approved)
     for workflow in (ROOT / ".github/workflows").glob("*.y*ml"):
         for number, line in enumerate(workflow.read_text().splitlines(), 1):
             step = re.match(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", line)
@@ -139,10 +92,69 @@ def problems(distribution):
                 yield f"{name}: missing immutable source revision URL"
 
 
+def documentation_problems(approved=None):
+    for name in (
+        "LICENSE",
+        "README.md",
+        "CONTRIBUTING.md",
+        "CODE_OF_CONDUCT.md",
+        "SECURITY.md",
+        "CHANGELOG.md",
+        "docs/ARCHITECTURE.md",
+        "docs/AUDIT.md",
+        "docs/PORTING.md",
+        "docs/READINESS.md",
+        "docs/REFERENCE.md",
+        "docs/RELEASING.md",
+        "Vendor/dexvm/LICENSE",
+        ".github/dependabot.yml",
+        ".github/CODEOWNERS",
+        ".github/pull_request_template.md",
+        ".github/ISSUE_TEMPLATE/bug.yml",
+        ".github/ISSUE_TEMPLATE/feature.yml",
+        ".github/workflows/portable.yml",
+        ".github/workflows/security.yml",
+    ):
+        path = ROOT / name
+        if not path.is_file() or not path.read_text().strip():
+            yield f"{name}: required repository file missing or empty"
+    fixtures = ROOT / "Tests/Fixtures"
+    package = tomllib.loads((ROOT / "Bridge/Cargo.toml").read_text())["package"]
+    if (
+        package["description"]
+        != (ROOT / "README.md").read_text().partition("\n\n")[2].partition("\n\n")[0]
+    ):
+        yield "README introduction and Cargo description differ"
+    for folder, directories, files in ROOT.walk():
+        directories[:] = [
+            name for name in directories if name not in {".git", "build", "target"}
+        ]
+        for name in files:
+            if approved is not None and name.lower().endswith((".cs3", ".apk")):
+                path = folder / name
+                if folder != fixtures or path.is_symlink() or name not in approved:
+                    yield f"{path.relative_to(ROOT)}: unreviewed package; keep external inputs outside the checkout"
+            if not name.endswith(".md"):
+                continue
+            doc = folder / name
+            for target in re.findall(r"\]\(([^ )]+)\)", doc.read_text()):
+                link = urlsplit(target)
+                if link.scheme or not link.path:
+                    continue
+                path = (doc.parent / link.path).resolve()
+                if not path.is_relative_to(ROOT) or not path.exists():
+                    yield f"{doc.relative_to(ROOT)}: invalid repository link: {target}"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--distribution", action="store_true")
-    errors = list(problems(parser.parse_args().distribution))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--distribution", action="store_true")
+    mode.add_argument("--docs-only", action="store_true")
+    args = parser.parse_args()
+    errors = list(
+        documentation_problems() if args.docs_only else problems(args.distribution)
+    )
     if errors:
         raise SystemExit("\n".join(errors))
     print("Repository checks passed.")
