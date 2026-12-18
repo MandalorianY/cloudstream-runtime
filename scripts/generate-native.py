@@ -111,7 +111,7 @@ for name, record_fields in spec["records"].items():
     c += f"}} ER{name};\n"
     r += "}\n"
 emit("Bridge/include/ERRecords.h", c)
-emit("Bridge/src/records.rs", r)
+emit("Bridge/src/ffi_execute/records.rs", r)
 schema = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -156,7 +156,7 @@ section(
     "// Commands:",
     c + "} ERHTTPRequestV1;\n",
 )
-emit("Bridge/src/http_request.rs", r + "}\n")
+emit("Bridge/src/ffi_execute/http_request.rs", r + "}\n")
 
 
 def fields(model, indent):

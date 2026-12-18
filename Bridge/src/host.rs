@@ -32,7 +32,7 @@ pub const MAX_PATH_BYTES: usize = 4096;
 /// Inspect the compiled contract without loading an extension or granting capabilities.
 pub fn contract() -> serde_json::Value {
     serde_json::json!({
-        "abiVersion": crate::er_runtime_abi_version(),
+        "abiVersion": crate::status::ABI,
         "backend": crate::profile::backend(),
         "native": serde_json::from_str::<serde_json::Value>(include_str!("../../Contracts/v1/native.json")).expect("native contract"),
         "errorSchema": serde_json::from_str::<serde_json::Value>(include_str!("../../Contracts/v1/error.schema.json")).expect("error schema"),

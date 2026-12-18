@@ -1,13 +1,21 @@
 //! Manual polling and the bounded native executor share a thread-affine handle.
-use super::*;
+use super::{
+    prepare, Captured, ERExecutionPolicy, ERHostServices, ERInvocation, ERResult, PackageCheck,
+    PackageOwner,
+};
+use crate::host::{Failure, Status};
 use crate::pending::{Execution, STACK_BYTES};
 
-#[path = "execution/session.rs"]
 mod session;
 pub use session::*;
 use std::{
     collections::VecDeque,
-    sync::{atomic::AtomicUsize, mpsc},
+    ffi::c_void,
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc, Arc,
+    },
     task::{Wake, Waker},
     thread,
     time::{Duration, Instant},
@@ -282,5 +290,4 @@ pub unsafe extern "C" fn er_executor_submit(
 }
 
 #[cfg(test)]
-#[path = "execution/tests.rs"]
 mod tests;

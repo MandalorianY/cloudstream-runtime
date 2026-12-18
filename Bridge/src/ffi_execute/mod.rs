@@ -1,10 +1,9 @@
 //! Validate native borrows and transfer owned inputs to the invocation driver.
-use super::*;
+use crate::{host, input, output_string};
 
 use dexvm::vm::native::http::HttpResp;
 
-use std::ffi::c_void;
-#[path = "scheduled.rs"]
+use std::ffi::{c_char, c_void};
 mod scheduled;
 
 use crate::status::HTTP_TOTAL_BYTES as MAX_HTTP_CALLBACK_BYTES;
@@ -54,10 +53,7 @@ pub struct DeviceProfile {
 }
 
 use extension_runtime_core::ProgramCache;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+use std::sync::{atomic::AtomicBool, Arc};
 
 #[no_mangle]
 pub extern "C" fn er_program_cache_new() -> *const ProgramCache {
@@ -87,7 +83,6 @@ impl ERResult {
     }
 }
 
-#[path = "execution.rs"]
 mod execution;
 pub use execution::*;
 
