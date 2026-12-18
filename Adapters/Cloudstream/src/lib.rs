@@ -19,6 +19,11 @@ mod home_pages;
 mod jsoncodec;
 mod kotlin_types;
 mod newpipe;
+// Keep the generated operation vocabulary independent of the execution dispatcher.
+mod operation {
+    use serde_json::Value;
+    include!("operation.rs");
+}
 pub mod operations;
 pub mod package;
 #[path = "playback/parallel_sources.rs"]

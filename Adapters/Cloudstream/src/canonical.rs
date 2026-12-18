@@ -1,5 +1,5 @@
 //! Translate SDK representations exactly once, before the host wire boundary.
-use crate::operations::Operation;
+use crate::operation::Operation;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;

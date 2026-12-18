@@ -230,7 +230,7 @@ fn publish(vm: &Vm, position: usize, row: Option<&Value>, bytes: Vec<u8>) -> Hom
     let mut event = json!({"runtimeEvent": {"position": position, "page": {}}});
     event["runtimeEvent"]["page"]["shelves"] = Value::Array(shelves);
     crate::canonical::normalize(
-        crate::operations::Operation::Home,
+        crate::operation::Operation::Home,
         &mut event["runtimeEvent"]["page"],
     );
     if serde_json::to_vec(&event).is_ok_and(|data| data.len() < 512 * 1024) {

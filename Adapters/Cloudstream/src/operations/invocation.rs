@@ -1,23 +1,23 @@
 //! Apply the requested host policy and execute one operation on a fresh VM.
-use super::*;
+use super::{lookup_audit, vm_failure};
+use crate::operation::Operation;
+use crate::{
+    custom_settings, guest_playlists, parallel_sources, plugin_settings, source_settings,
+    stream_callbacks, Runtime,
+};
+use extension_runtime_core::{
+    status::Status, AdapterFailure, ExecutionPolicy, HostCapabilities, PreparedProgram,
+};
+use serde_json::{json, Value};
 
 pub(super) fn execute_operation(
-    program: &extension_runtime_core::PreparedProgram,
+    program: &PreparedProgram,
+    operation: Operation,
     request: &Value,
     host: &HostCapabilities,
     stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     deadline: Option<std::time::Instant>,
 ) -> Result<Value, AdapterFailure> {
-    let operation = Operation::parse(request).map_err(|message| {
-        AdapterFailure::new(
-            if request["operation"].is_string() {
-                Status::UnsupportedOperation
-            } else {
-                Status::InvalidRequest
-            },
-            message,
-        )
-    })?;
     let class = request["pluginClass"]
         .as_str()
         .ok_or_else(|| AdapterFailure::new(Status::InvalidRequest, "missing plugin class"))?;
@@ -163,9 +163,9 @@ pub(super) fn execute_operation(
                     request,
                     sources,
                     |request, stop| {
-                        execute_operation(program, &request, host, Some(stop), deadline)
+                        execute_operation(program, operation, &request, host, Some(stop), deadline)
                     },
-                    |request| execute_operation(program, &request, host, None, deadline),
+                    |request| execute_operation(program, operation, &request, host, None, deadline),
                     || {
                         if let Some(cancel) = &host.cancel_http {
                             cancel();

@@ -73,7 +73,7 @@ fn capture(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             {
-                crate::canonical::normalize(crate::operations::Operation::Details, &mut value);
+                crate::canonical::normalize(crate::operation::Operation::Details, &mut value);
                 emit(&json!({"runtimeEvent": value}));
             }
         }

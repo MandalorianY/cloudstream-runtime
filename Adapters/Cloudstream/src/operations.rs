@@ -1,5 +1,6 @@
 //! Cloudstream SDK operations; no C pointers or platform services cross this boundary.
 use super::*;
+pub use crate::operation::Operation;
 
 mod lookup_audit;
 mod invocation;
@@ -188,7 +189,6 @@ fn pinned_rhino_evaluates_javascript_in_the_guest() {
         .unwrap();
     assert_eq!(number, JValue::Double(42.0));
 }
-include!("operation.rs");
 
 pub const REQUEST_SCHEMA: &str = include_str!("../Contracts/v1/request.schema.json");
 pub const RESPONSE_SCHEMA: &str = include_str!("../Contracts/v1/response.schema.json");
@@ -377,7 +377,7 @@ fn dispatch(
     } else {
         host
     };
-    let mut output = execute_operation(&program, request, host, None, None)?;
+    let mut output = execute_operation(&program, operation, request, host, None, None)?;
     if let Some(value) = output.get_mut("value") {
         canonical::normalize(operation, value);
         if operation == Operation::Streams {

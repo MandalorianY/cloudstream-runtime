@@ -273,7 +273,7 @@ fn report_link(vm: &mut Vm, value: Value) -> Option<()> {
     }
     let mut event = json!({"runtimeEvent": {"links": links}});
     crate::canonical::normalize(
-        crate::operations::Operation::Streams,
+        crate::operation::Operation::Streams,
         &mut event["runtimeEvent"],
     );
     emit(&event);
