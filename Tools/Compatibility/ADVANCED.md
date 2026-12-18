@@ -154,7 +154,9 @@ checkpointed atomically after the first result, then at most once per second
 while results arrive, and flushed on exit. Reuse requires an intact completed
 proof for every requested provider in the package, matching package bytes,
 sample, fixture contents, probe, local tools and SDK inputs, and execution
-configuration. Failed, partial, missing and changed rows are retried. Reused
+configuration. The probe reports the digest of the fixture bytes it actually
+read; a mismatch is never saved as reusable proof. Failed, partial, missing
+and changed rows are retried. Reused
 rows retain their original `observed_at` and show
 `evidence=reused_replay`, not a new observation. Use only a trusted local
 report. Online results are never reused; a fresh HTTPS run is needed to check

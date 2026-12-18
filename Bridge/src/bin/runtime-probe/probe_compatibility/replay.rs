@@ -29,7 +29,10 @@ pub(super) fn key(phase: &str, provider: usize, request: &HttpData) -> String {
 }
 
 impl Replay {
-    pub(super) fn load(path: &str, package: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    pub(super) fn load(
+        path: &str,
+        package: &str,
+    ) -> Result<(Self, String), Box<dyn std::error::Error>> {
         const LIMIT: u64 = 8 * 1024 * 1024;
         let mut bytes = Vec::new();
         std::fs::File::open(path)?
@@ -38,7 +41,10 @@ impl Replay {
         if bytes.len() as u64 > LIMIT {
             return Err("replay exceeds 8 MiB".into());
         }
-        Self::parse(&serde_json::from_slice(&bytes)?, package)
+        Ok((
+            Self::parse(&serde_json::from_slice(&bytes)?, package)?,
+            sha(&bytes),
+        ))
     }
     fn parse(value: &Value, package: &str) -> Result<Self, Box<dyn std::error::Error>> {
         if value["sha256"] != package {
@@ -81,6 +87,16 @@ impl Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replay_hashes_the_exact_bytes_it_reads() {
+        let storage = super::super::ProbeStorage::new().unwrap();
+        let file = std::path::Path::new(&storage.private_files()).with_extension("json");
+        let raw = b"{ \"sha256\": \"abc\", \"responses\": [] }\n";
+        std::fs::write(&file, raw).unwrap();
+        let (_, actual) = Replay::load(file.to_str().unwrap(), "abc").unwrap();
+        assert_eq!(actual, sha(raw));
+    }
+
     #[test]
     fn replay_is_scoped_to_the_request_provider_phase_and_package() {
         let mut request = HttpData {

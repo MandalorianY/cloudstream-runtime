@@ -12,7 +12,8 @@ from zipfile import BadZipFile
 
 from catalog import artifacts as scan
 
-from screening.probe import HERE, episode_matches
+from evidence.phases import partial_output, source_resolution
+from screening.probe import HERE
 
 REPLAY_POLICY = {"mode": "fixture_replay", "network_fallback": False}
 # Bind the extracted implementation as well as the executable entry point.
@@ -23,6 +24,7 @@ REPLAY_SOURCE_FILES = (
     "screening/reporting.py",
     "catalog/artifacts.py",
     "evidence/linkage.py",
+    "evidence/phases.py",
     "headless_http.py",
 )
 
@@ -122,6 +124,10 @@ def replay_key(config, row, targets, replay_dir):
         fixture = scan.sha256(replay_dir / (row["sha256"] + ".json"))
     except OSError:
         return None
+    return replay_key_for_digest(config, row, targets, fixture)
+
+
+def replay_key_for_digest(config, row, targets, fixture):
     return content_key([config, row, targets, fixture])
 
 
@@ -143,7 +149,7 @@ def complete_proof(row, targets):
             or {p["name"] for p in providers} != expected.keys()
             or len({p["index"] for p in providers}) != len(providers)
             or row["discover"]["status"] != "output_observed"
-            or row["discover"].get("partial")
+            or partial_output(row["discover"])
         ):
             return False
         for provider in providers:
@@ -152,40 +158,24 @@ def complete_proof(row, targets):
             entry = "home" if title is None else "search"
             other = "search" if entry == "home" else "home"
             result = provider["resolution"]
-            count = result["source_count"]
-            streams = provider["streams"]
+            observed = source_resolution(
+                provider,
+                from_home=entry == "home",
+                target_episode=target["targetEpisode"] if isinstance(target, dict) else None,
+            )
             if (
                 provider["native_playback"] != "not_tested"
-                or result["status"] != "resolved"
-                or result["phase"] != "streams"
-                or result["input"] != ("home" if entry == "home" else "title")
-                or result["media_prefix"] != "not_sampled"
-                or result["decoded"] != "not_tested"
-                or type(count) is not int
-                or count < 1
-                or streams["output_count"] != count
-                or streams["input"] not in ("standalone", "episode")
-                or provider[entry]["status"] != "output_observed"
+                or observed["status"] != "resolved"
+                or type(result["source_count"]) is not int
+                or any(result.get(key) != value for key, value in observed.items())
                 or provider[other]["status"] != "not_requested"
-                or provider["details"]["status"] != "output_observed"
                 or not provider["details"].get("title")
-                or streams["status"] != "links_only"
-                or any(
-                    provider[phase].get("partial")
-                    for phase in (entry, "details", "streams")
-                )
             ):
                 return False
             if title is not None and (
                 provider["search"].get("query_source") != "provided"
                 or provider["search"].get("title_matched") is not True
                 or provider["details"]["title"].lower() != scan.sanitize(title).lower()
-            ):
-                return False
-            if isinstance(target, dict) and (
-                streams["input"] != "episode"
-                or result.get("target_episode") != target["targetEpisode"]
-                or not episode_matches(provider["details"], target["targetEpisode"])
             ):
                 return False
         return True

@@ -30,6 +30,7 @@ from screening.replay import previous_proofs as previous_proofs
 from screening.replay import proof_fingerprint as proof_fingerprint
 from screening.replay import replay_config as replay_config
 from screening.replay import replay_key as replay_key
+from screening.replay import replay_key_for_digest
 from screening.replay import reusable as reusable
 from screening.replay import unique_object as unique_object
 from screening.replay import valid_targets as valid_targets
@@ -212,8 +213,15 @@ def main():
         if args.resolve_only:
             report["elapsed_ms"] = round((perf_counter() - start) * 1000)
             report["evidence"] = "run"
-            key = keys.get(row["sha256"])
-            if key and complete_proof(report, queries[row["sha256"]]):
+            digest = row["sha256"]
+            key = keys.get(digest)
+            if (
+                key
+                and key == replay_key_for_digest(
+                    config, row, queries[digest], report.get("replay_sha256")
+                )
+                and complete_proof(report, queries[digest])
+            ):
                 report["proof_key"] = key
                 report["proof_fingerprint"] = proof_fingerprint(report)
         return report

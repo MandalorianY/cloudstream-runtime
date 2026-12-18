@@ -101,9 +101,13 @@ pub fn run(
     let mut storage = ProbeStorage::new()?;
     storage.package_snapshot = Some(snapshot.clone());
     storage.resolve_only = resolve_only;
-    if let Some(path) = fixture {
-        storage.replay = Some(Arc::new(replay::Replay::load(path, fingerprint)?));
-    }
+    let replay_sha256 = if let Some(path) = fixture {
+        let (replay, sha256) = replay::Replay::load(path, fingerprint)?;
+        storage.replay = Some(Arc::new(replay));
+        Some(sha256)
+    } else {
+        None
+    };
     if let Some((python, worker)) = live {
         storage.live = Some(Arc::new(live::Transport::new(python, worker)));
     }
@@ -170,6 +174,9 @@ pub fn run(
     let mut report = json!({"dependency_preflight": preflight, "phases": phases, "settings": settings,
         "transport": if live.is_some() {"headless_https"} else if fixture.is_some() {"fixture_replay"} else {"offline"},
         "providers":inventory, "playback_probes":playback});
+    if let Some(sha256) = replay_sha256 {
+        report["replay_sha256"] = json!(sha256);
+    }
     if resolve_only {
         report
             .as_object_mut()

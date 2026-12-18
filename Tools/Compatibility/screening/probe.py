@@ -11,6 +11,9 @@ from zipfile import BadZipFile
 from catalog import artifacts as scan
 from headless_http import ALLOW_HOSTS_ENV
 from evidence.linkage import probe_gap, valid_probes
+from evidence.phases import episode_matches as episode_matches
+from evidence.phases import external_input, output_count, output_status, partial_output
+from evidence.phases import source_resolution as resolution
 
 HERE = Path(__file__).resolve().parents[1]
 
@@ -102,16 +105,12 @@ def stage(check, plugin):
     if check.get("variant") in ("Subbed", "Dubbed"):
         result["variant"] = check["variant"]
     error = check.get("error", "")
-    partial = check.get("partial") is True or bool(
-        check.get("output_count")
-        and (check.get("browser_content_attempts") or check.get("http_attempts"))
-    )
+    partial = partial_output(check)
+    blocked = external_input(check)
     if partial:
         result["partial"] = True
-    if check.get("browser_content_attempts") and not partial:
-        status = "browser_required"
-    elif check.get("http_attempts") and not partial:
-        status = "transport_blocked"
+    if blocked and not partial:
+        status = "browser_required" if blocked == "browser" else "transport_blocked"
     elif error:
         gap = probe_gap(check, plugin, error)
         if gap:
@@ -123,18 +122,14 @@ def stage(check, plugin):
             status = "runtime_error"
     elif check.get("status"):
         status = check["status"]
-    elif not check.get("output_count"):
-        status = "empty"
-    elif check["phase"] == "streams":
-        status = (
-            "links_only"
-            if check.get("input") in ("standalone", "episode")
-            else "unverified"
-        )
-    elif check["phase"] == "search" and not check.get("title_matched"):
-        status = "title_unmatched"
     else:
-        status = "output_observed"
+        status = output_status(check)
+        if (
+            status == "output_observed"
+            and check["phase"] == "search"
+            and not check.get("title_matched")
+        ):
+            status = "title_unmatched"
     if status == "links_only":
         try:
             prefixes = prefix_pairs(result)
@@ -154,7 +149,7 @@ def stage(check, plugin):
                 result["media_prefix_index"] = index
         if (
             result.get("guest_session_indices")
-            and len(result["guest_session_indices"]) == check["output_count"]
+            and len(result["guest_session_indices"]) == output_count(check)
         ):
             status = "guest_session_required"
     result["status"] = status
@@ -221,6 +216,8 @@ def inspect(row, args, catalog, queries):
             or (resolve_only and data.get("resolve_only") is not True)
         ):
             raise ValueError("incomplete phase sequence")
+        if replay_dir and isinstance(data.get("replay_sha256"), str):
+            report["replay_sha256"] = data["replay_sha256"]
         report["discover"] = stage(data["phases"][0], plugin)
         report["settings"] = stage(data["settings"], plugin)
         phases = data["phases"][1:] + data["playback_probes"]
@@ -266,54 +263,6 @@ def inspect(row, args, catalog, queries):
     return report
 
 
-def episode_matches(details, target):
-    return (
-        type(details.get("season")) is int
-        and details["season"] == target["season"]
-        and type(details.get("episode")) is int
-        and details["episode"] == target["number"]
-        and (
-            target.get("variant") is None or details.get("variant") == target["variant"]
-        )
-    )
-
-
-def resolution(phases, *, from_home, target_episode=None):
-    entry = "home" if from_home else "search"
-    name = entry
-    if phases[name]["status"] == "output_observed":
-        name = (
-            "details" if phases["details"]["status"] != "output_observed" else "streams"
-        )
-    stage_result = phases[name]
-    status = stage_result["status"]
-    if status == "links_only":
-        status = "resolved"
-    count = phases["streams"].get("output_count", 0)
-    if target_episode is not None and name == "streams":
-        if (
-            not episode_matches(phases["details"], target_episode)
-            or stage_result.get("input") != "episode"
-        ):
-            name, status, count = "details", "episode_not_found", 0
-    if status == "resolved":
-        for phase in (entry, "details", "streams"):
-            if phases[phase].get("partial"):
-                name, status = phase, "partial"
-                break
-    result = {
-        "phase": name,
-        "status": status,
-        "input": "home" if from_home else "title",
-        "source_count": count,
-        "media_prefix": "not_sampled",
-        "decoded": "not_tested",
-    }
-    if target_episode is not None:
-        result["target_episode"] = target_episode
-    return result
-
-
 def screen_package(row, args, catalog, queries):
     primary = inspect(row, args, catalog, queries)
     if not args.retry_home or not queries.get(row["sha256"]):
@@ -323,7 +272,7 @@ def screen_package(row, args, catalog, queries):
         p
         for p in primary["providers"]
         if p["search"].get("query_source") == "provided"
-        and p["home"].get("output_count", 0) > 0
+        and output_count(p["home"]) > 0
         and p["streams"]["status"] == "blocked_missing_input"
     ]
     if candidates:

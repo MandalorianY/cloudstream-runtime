@@ -10,6 +10,7 @@ from evidence.observations import (
     observation_time,
     title_key,
 )
+from evidence.phases import external_input, output_status
 
 NATIVE_FEATURES = ("home", "search", "settings", "playback")
 UNDATED = datetime.min.replace(tzinfo=UTC)
@@ -23,11 +24,7 @@ def observations(row):
 
 
 def stage_status(check):
-    if (
-        check.get("stopped_at_external_input")
-        or check.get("http_attempts")
-        or check.get("browser_content_attempts")
-    ):
+    if external_input(check):
         return "external_input_required"
     if check.get("error") == "plugin registered no providers":
         return "no_providers"
@@ -37,9 +34,7 @@ def stage_status(check):
         return check["status"]
     if check.get("error"):
         return "error"
-    if check.get("output_count"):
-        return "links_only" if check["phase"] == "streams" else "output_observed"
-    return "empty"
+    return output_status(check)
 
 
 def offline_statuses(row):
@@ -52,7 +47,7 @@ def offline_statuses(row):
         if check["phase"] == "streams":
             results["playback"].add(
                 "placeholder_only"
-                if check["input"] == "placeholder"
+                if check.get("input") == "placeholder"
                 else stage_status(check)
             )
     return {
