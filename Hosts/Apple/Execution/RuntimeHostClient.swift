@@ -4,9 +4,9 @@ protocol RuntimeHostClient: Actor {
 	nonisolated var packageCache: RuntimePackageCache? { get }
 	var admission: RuntimeRequestAdmission { get }
 	func invoke(
-		makeRequest: @Sendable () async throws -> RuntimeHelperRequest,
+		makeRequest: @Sendable () async throws -> RuntimeRequest,
 		network: (any RuntimeHTTPBroker)?
-	) async throws -> RuntimeHelperReply
+	) async throws -> RuntimeReply
 }
 
 extension RuntimeHostClient {
@@ -15,7 +15,7 @@ extension RuntimeHostClient {
 	}
 
 	func perform(
-		kind: RuntimeHelperRequest.Kind,
+		kind: RuntimeRequest.Kind,
 		packagePath: String,
 		fingerprint: String? = nil,
 		storageIdentity: String? = nil,
@@ -24,9 +24,9 @@ extension RuntimeHostClient {
 		executionTimeoutMillis: Int? = nil,
 		priority: RuntimeRequestPriority = .background,
 		network: (any RuntimeHTTPBroker)? = nil
-	) async throws -> RuntimeHelperReply {
-		guard request.count <= RuntimeHelperLimits.request,
-		      libraryPaths.count <= RuntimeHelperLimits.libraryCount else {
+	) async throws -> RuntimeReply {
+		guard request.count <= RuntimeLimits.request,
+		      libraryPaths.count <= RuntimeLimits.libraryCount else {
 			throw RuntimeHostError.tooLarge
 		}
 		return try await perform(makeRequest: {
@@ -44,10 +44,10 @@ extension RuntimeHostClient {
 	}
 
 	func perform(
-		_ request: RuntimeHelperRequest,
+		_ request: RuntimeRequest,
 		priority: RuntimeRequestPriority = .background,
 		network: (any RuntimeHTTPBroker)? = nil
-	) async throws -> RuntimeHelperReply {
+	) async throws -> RuntimeReply {
 		try await perform(
 			makeRequest: { request },
 			priority: priority,
@@ -56,10 +56,10 @@ extension RuntimeHostClient {
 	}
 
 	private func perform(
-		makeRequest: @Sendable () async throws -> RuntimeHelperRequest,
+		makeRequest: @Sendable () async throws -> RuntimeRequest,
 		priority: RuntimeRequestPriority,
 		network: (any RuntimeHTTPBroker)?
-	) async throws -> RuntimeHelperReply {
+	) async throws -> RuntimeReply {
 		try await admission.withPermit(priority: priority) {
 			// The host chooses when to load the snapshot while holding the permit.
 			try await self.invoke(makeRequest: {

@@ -98,7 +98,7 @@ struct RuntimeWireTests {
 				#expect(refused.body == nil)
 			}
 		}
-		let large = Data(repeating: 1, count: RuntimeHelperLimits.callbackBody + 1)
+		let large = Data(repeating: 1, count: RuntimeLimits.callbackBody + 1)
 		let packet = RuntimeHelperPackets.httpResponse(RuntimeTransportReply(header: metadata, body: large))
 		let refused = RuntimeHelperPackets.transportReply(packet) { _ in true }
 		#expect(refused.header.isEmpty)
@@ -124,11 +124,34 @@ struct RuntimeWireTests {
 		#expect(RuntimeHelperMemoryBudget.exceedsExactAllocation(footprint: 30_000_000, reserving: 0))
 	}
 
-	@Test("Execution budgets are bounded and older packets retain the default")
+	@Test("Portable request and library-count ceilings match XPC preflight")
+	func invocationLimits() {
+		for extra in 0 ... 1 {
+			let request = RuntimeRequest(
+				kind: RuntimeRequest.Kind(rawValue: "example"),
+				package: Data(),
+				libraries: [],
+				request: Data(count: RuntimeLimits.request + extra)
+			)
+			let libraries = RuntimeRequest(
+				kind: request.kind,
+				package: Data(),
+				libraries: Array(repeating: Data([1]), count: RuntimeLimits.libraryCount + extra),
+				request: Data()
+			)
+			for invocation in [request, libraries] {
+				#expect(invocation.isBounded == (extra == 0))
+				let packet = RuntimeHelperPackets.request(invocation)
+				#expect((RuntimeHelperPackets.request(packet) != nil) == (extra == 0))
+			}
+		}
+	}
+
+	@Test("Execution budgets are bounded and omitted timeouts retain the default")
 	func executionBudgets() throws {
 		for budget in [-1, 0, 999, 180_001] {
-			let request = RuntimeHelperRequest(
-				kind: RuntimeHelperRequest.Kind(rawValue: "example"),
+			let request = RuntimeRequest(
+				kind: RuntimeRequest.Kind(rawValue: "example"),
 				package: Data(),
 				libraries: [],
 				request: Data(),
@@ -136,34 +159,36 @@ struct RuntimeWireTests {
 			)
 			#expect(!request.isBounded)
 		}
-		let request = RuntimeHelperRequest(
-			kind: RuntimeHelperRequest.Kind(rawValue: "example"),
+		let request = RuntimeRequest(
+			kind: RuntimeRequest.Kind(rawValue: "example"),
 			package: Data(),
 			libraries: [],
 			request: Data(),
 			executionTimeoutMillis: 180_000
 		)
 		#expect(request.isBounded)
-		let decoded = try #require(RuntimeHelperPackets.request(RuntimeHelperPackets.request(request)))
+		let decoded = try #require(RuntimeHelperPackets.request(RuntimeHelperPackets.request(request))).invocation
 		#expect(decoded.executionTimeoutMillis == 180_000)
-		let defaultTimeout = try #require(RuntimeHelperPackets.request(RuntimeHelperPackets.request(.cancel)))
+		let defaultTimeout = try #require(
+			RuntimeHelperPackets.request(RuntimeHelperPackets.request(.cancel))
+		).invocation
 		#expect(defaultTimeout.executionTimeoutMillis == nil && defaultTimeout.isBounded)
 	}
 	@Test("The transport preserves an arbitrary adapter operation without interpreting it")
 	func arbitraryOperation() throws {
-		let request = RuntimeHelperRequest(
-			kind: RuntimeHelperRequest.Kind(rawValue: "fixture.echo"),
+		let request = RuntimeRequest(
+			kind: RuntimeRequest.Kind(rawValue: "fixture.echo"),
 			package: Data([1, 2]),
 			libraries: [],
 			request: Data("headless".utf8),
 			fingerprint: String(repeating: "a", count: 64),
 			storageIdentity: "package-id"
 		)
-		let decoded = try #require(RuntimeHelperPackets.request(RuntimeHelperPackets.request(request)))
+		let decoded = try #require(RuntimeHelperPackets.request(RuntimeHelperPackets.request(request))).invocation
 		#expect(decoded.kind.rawValue == "fixture.echo")
 		#expect(decoded.fingerprint == request.fingerprint)
 		#expect(decoded.storageIdentity == "package-id")
-		let reply = RuntimeHelperReply(
+		let reply = RuntimeReply(
 			data: Data(),
 			failure: nil,
 			processID: 1,
@@ -174,6 +199,30 @@ struct RuntimeWireTests {
 		#expect(completed.stateChanged && completed.peakPhysicalFootprint == 32)
 		#expect(decoded.request == Data("headless".utf8))
 		#expect(decoded.version == 1)
+	}
+
+	@Test("Isolated invocations carry only the calling broker's advertised services")
+	func brokerCapabilities() throws {
+		let request = RuntimeRequest(
+			kind: RuntimeRequest.Kind(rawValue: "example"),
+			package: Data(),
+			libraries: [],
+			request: Data(),
+			fingerprint: "fixture",
+			storageIdentity: "test",
+			executionTimeoutMillis: 1000
+		)
+		for services: RuntimeServices in [[], .http, [.http, .events]] {
+			let packet = RuntimeHelperPackets.request(request, availableServices: services)
+			let decoded = try #require(RuntimeHelperPackets.request(packet))
+			#expect(decoded.availableServices == services)
+		}
+		var old = RuntimeHelperPackets.request(request)
+		old["version"] = Int64(1)
+		#expect(RuntimeHelperPackets.request(old) == nil)
+		var invalid = RuntimeHelperPackets.request(request)
+		invalid["services"] = UInt64.max
+		#expect(RuntimeHelperPackets.request(invalid) == nil)
 	}
 
 	@Test("Transport replies keep binary data separate from metadata")
@@ -198,11 +247,11 @@ struct RuntimeWireTests {
 	@Test("Library snapshots reject the cumulative budget before loading the package")
 	func cumulativeLibraryBudget() async throws {
 		let library = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-		try Data(count: RuntimeHelperLimits.library).write(to: library)
+		try Data(count: RuntimeLimits.library).write(to: library)
 		defer { try? FileManager.default.removeItem(at: library) }
 		await #expect(throws: RuntimeHostError.self) {
 			try await RuntimePackageSnapshot.request(
-				kind: RuntimeHelperRequest.Kind(rawValue: "fixture.echo"),
+				kind: RuntimeRequest.Kind(rawValue: "fixture.echo"),
 				packagePath: library.path + ".missing",
 				libraryPaths: [library.path, library.path, library.path],
 				request: Data()

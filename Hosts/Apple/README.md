@@ -2,7 +2,26 @@
 
 Run these commands from the runtime repository root. See the [host interface](../../Contracts/v1/README.md) for shared responsibilities.
 
+## Where to start
+
+Both modes enter through [RuntimeHostClient.perform](Execution/RuntimeHostClient.swift),
+which holds an admission permit until the invocation drains. The consumer chooses
+[InProcess](Execution/InProcess/) to call the executor directly or
+[Isolated](Execution/Isolated/) to send the request to an iOS helper over XPC.
+Both use the same [Cloudstream executor](Cloudstream/Execution/CloudstreamRuntimeExecution.swift).
+
+[Contracts](Contracts/) defines generic host messages and the HTTP broker.
+[Cloudstream/Contracts](Cloudstream/Contracts/) defines CS3 payloads.
+[Browser](Browser/) owns WebKit sessions; [Media](Media/) binds subtitle alignment.
+
 ### In-process Swift host
+
+For per-invocation timing, bind `RuntimeRequestAdmission.$observeTiming` around
+`perform`. The synchronous observer receives a phase and elapsed wall duration
+even on cancellation or failure. Host queue and native gate measure admission
+separately. Native execution covers discovery or execution after the gate,
+including preparation and suspended broker work, not just VM CPU time. Only
+reached phases are reported. Task-local observers do not cross XPC.
 
 Export only the client profile for macOS, iOS or tvOS. Exporting needs no
 Xcode project, bundle identifier, helper target or signing identity.
@@ -55,6 +74,9 @@ python3 scripts/prepare-ios-host.py \
 
 To include both execution modes in one iOS source export, pass
 `--in-process-condition` with the Swift compilation condition for in-process mode.
+The isolated transport (XPC request version 2) includes each invocation's broker
+capabilities. No broker means no capabilities. Export and deploy the isolated
+client and helper together: version 1 XPC request packets are rejected.
 For consumer tests, [build the fixtures](../../CONTRIBUTING.md#build-and-test)
 before calling `stage_apple_tests`. Supply the consumer module name and helper
 test configuration, and link the native library.

@@ -8,13 +8,13 @@ struct RuntimeConcurrentLookupTests {
 		let client = RuntimeHelperTestSupport.client()
 		async let first: Void = verifyEight(
 			operation: "streams",
-			bodySize: RuntimeHelperLimits.callbackBody,
+			bodySize: RuntimeLimits.callbackBody,
 			mode: "churn",
 			client: client
 		)
 		async let second: Void = verifyEight(
 			operation: "streams",
-			bodySize: RuntimeHelperLimits.callbackBody,
+			bodySize: RuntimeLimits.callbackBody,
 			mode: "churn",
 			client: client
 		)
@@ -23,7 +23,7 @@ struct RuntimeConcurrentLookupTests {
 	}
 	@Test("Eight guest source checks overlap and receive their own reply", arguments: [
 		128 * 1024,
-		RuntimeHelperLimits.callbackBody,
+		RuntimeLimits.callbackBody,
 		8 * 1024 * 1024
 	])
 	func eightSources(bodySize: Int) async throws {
@@ -42,7 +42,7 @@ struct RuntimeConcurrentLookupTests {
 
 	@Test("Sustained maximum-size traffic and retained response bodies", arguments: ["churn", "keep-first", "retained"])
 	func sustainedTraffic(mode: String) async throws {
-		try await verifyEight(operation: "streams", bodySize: RuntimeHelperLimits.callbackBody, mode: mode)
+		try await verifyEight(operation: "streams", bodySize: RuntimeLimits.callbackBody, mode: mode)
 	}
 
 	@Test("Oversized source replies leave the healthy replies usable")
@@ -66,7 +66,7 @@ struct RuntimeConcurrentLookupTests {
 		let request = try JSONSerialization.data(withJSONObject: [
 			"operation": operation,
 			"page": mode == "sections" ? 2 : 1,
-			"query": mode ?? (bodySize > RuntimeHelperLimits.callbackBody ? "oversized" : "fixture"),
+			"query": mode ?? (bodySize > RuntimeLimits.callbackBody ? "oversized" : "fixture"),
 			"useBundledSDK": true,
 			"pluginClass": "Lapp/cloudstream/ConcurrentLookupFixture;"
 		])

@@ -30,8 +30,8 @@ extension RuntimeConcurrentLookupTests {
 			"scheduledSources": SourceFanoutBroker.sources,
 			"requests": snapshot.requests,
 			"fullReplies": snapshot.bodies,
-			"plannedPayloadBytes": SourceFanoutBroker.fullReplies * RuntimeHelperLimits.callbackBody,
-			"offeredPayloadBytes": snapshot.bodies * RuntimeHelperLimits.callbackBody,
+			"plannedPayloadBytes": SourceFanoutBroker.fullReplies * RuntimeLimits.callbackBody,
+			"offeredPayloadBytes": snapshot.bodies * RuntimeLimits.callbackBody,
 			"peakConcurrentRequests": snapshot.peak,
 			"peakPhysicalFootprint": reply.peakPhysicalFootprint ?? 0,
 			"elapsedMilliseconds": elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000,
@@ -74,7 +74,7 @@ private final class SourceFanoutBroker: RuntimeHTTPBroker, @unchecked Sendable {
 	private static let retry = Data(#"{"code":503,"headers":[]}"#.utf8)
 	private static let header = Data(#"{"code":200,"headers":[]}"#.utf8)
 	private static let payload: Data = {
-		var data = Data(count: RuntimeHelperLimits.callbackBody)
+		var data = Data(count: RuntimeLimits.callbackBody)
 		data.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
 			var state: UInt32 = 234_567
 			for index in bytes.indices {

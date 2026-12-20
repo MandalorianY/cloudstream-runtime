@@ -23,7 +23,7 @@ final class CS3MappedSDK: @unchecked Sendable {
 			cs_runtime_install_sdk($0.baseAddress, $0.count)
 		}
 		guard installed == 1 else {
-			throw RuntimeHelperReply.Failure.unavailable
+			throw RuntimeReply.Failure.unavailable
 		}
 	}
 }

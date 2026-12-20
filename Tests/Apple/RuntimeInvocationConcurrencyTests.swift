@@ -91,7 +91,7 @@ struct RuntimeInvocationConcurrencyTests {
 	private func execute(
 		_ client: IsolatedRuntimeClient,
 		broker: InvocationBroker
-	) async throws -> RuntimeHelperReply {
+	) async throws -> RuntimeReply {
 		let package = try fixture("isolation-http")
 		let data = try JSONSerialization.data(withJSONObject: [
 			"operation": "describe",
@@ -101,9 +101,9 @@ struct RuntimeInvocationConcurrencyTests {
 		return try await client.perform(kind: .execute, packagePath: package, request: data, network: broker)
 	}
 
-	private func request(attack: String, timeout: Int? = nil, guestTimeout: Int? = nil) throws -> RuntimeHelperRequest {
+	private func request(attack: String, timeout: Int? = nil, guestTimeout: Int? = nil) throws -> RuntimeRequest {
 		let name = attack == "sleep" ? "SleepPlugin" : "JSLoopPlugin"
-		return try RuntimeHelperRequest(
+		return try RuntimeRequest(
 			kind: .execute,
 			package: Data(contentsOf: URL(fileURLWithPath: fixture("hostile-" + attack))),
 			libraries: [],
@@ -121,7 +121,7 @@ struct RuntimeInvocationConcurrencyTests {
 		try #require(Bundle(for: InvocationFixtureAnchor.self).url(forResource: name, withExtension: "cs3")).path
 	}
 
-	private func verify(_ reply: RuntimeHelperReply, status: Int) throws {
+	private func verify(_ reply: RuntimeReply, status: Int) throws {
 		try #require(reply.failure == nil)
 		let peak = try #require(reply.peakPhysicalFootprint)
 		#expect(peak > 0 && peak < 30_000_000, "Helper peak was \(peak) bytes")

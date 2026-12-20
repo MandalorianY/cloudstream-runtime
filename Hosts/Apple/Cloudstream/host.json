@@ -8,18 +8,24 @@
     "Contracts/CS3Streams.swift"
   ],
   "inProcessSources": [
-    "Shared/CS3CapturedResult.swift",
-    "Shared/CS3MappedSDK.swift",
-    "Shared/CloudstreamRuntimeExecution.swift",
-    "Shared/CS3ArchiveManifest.swift"
+    "Execution/CS3CapturedResult.swift",
+    "Execution/CS3MappedSDK.swift",
+    "Execution/CS3NativeExecutor.swift",
+    "Execution/CS3ProgramCache.swift",
+    "Execution/CS3CallbackExchange.swift",
+    "Execution/CloudstreamRuntimeExecution.swift",
+    "Execution/CS3ArchiveManifest.swift"
   ],
   "helperSources": [
     "Contracts/CS3Libraries.swift",
-    "Shared/CS3ArchiveManifest.swift",
+    "Execution/CS3ArchiveManifest.swift",
     "Contracts/CS3Contracts.swift",
-    "iOS/CloudstreamHelperExecution.swift",
-    "Shared/CS3MappedSDK.swift",
-    "Shared/CloudstreamRuntimeExecution.swift"
+    "Execution/Isolated/CloudstreamHelperExecution.swift",
+    "Execution/CS3MappedSDK.swift",
+    "Execution/CS3NativeExecutor.swift",
+    "Execution/CS3ProgramCache.swift",
+    "Execution/CS3CallbackExchange.swift",
+    "Execution/CloudstreamRuntimeExecution.swift"
   ],
   "executionFactory": "CloudstreamHelperExecution.factory()"
 }
