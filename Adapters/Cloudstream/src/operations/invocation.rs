@@ -223,13 +223,16 @@ pub(super) fn execute_operation(
     {
         return Err("source disabled".into());
     }
+    let first_link = request["firstLink"] == true;
     let mut concurrent_http = None;
     if matches!(inputs, Inputs::Streams(_)) && request["parallelSources"] != false {
         if let Some(http) = &host.http {
             // Registered providers can launch their own Kotlin jobs without exposing
             // per-source settings. Let the guest decide which checks to schedule.
             concurrent_http = Some(http.clone());
-        } else if host.suspend.is_none() {
+        } else if first_link && host.suspend.is_none() {
+            // Separate workers return only the winner. A full lookup must collect all
+            // callbacks in the guest, even without a host transport.
             let sources = runtime.extension_sources(provider)?;
             if let Some(sources) = parallel_sources::independent_sources(&sources) {
                 let deadline = runtime.context.vm().execution.deadline;
@@ -269,7 +272,7 @@ pub(super) fn execute_operation(
             data,
             concurrent_http,
             stream_callbacks::LinkOptions {
-                first_link: request["firstLink"] == true,
+                first_link,
                 report_links: request["reportLinks"] == true,
                 guest_mode: match request["guestMedia"].as_str() {
                     Some("serve") => {
