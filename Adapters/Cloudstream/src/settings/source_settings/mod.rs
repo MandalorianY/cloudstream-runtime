@@ -1,24 +1,88 @@
 //! Capability-based source settings. Adapters contain guest API details; the host editor consumes JSON only.
 use super::*;
+use crate::provider_discovery::ProviderRegistration;
 use dexvm::vm::FieldRef;
+use std::collections::HashMap;
 mod named_sources;
 mod provider;
 mod snapshot;
 
-pub trait SourceSettingsAdapter {
+trait SourceSettingsAdapter {
     fn read(&self, runtime: &mut Runtime) -> Result<Value, String>;
-    fn apply(&self, runtime: &mut Runtime, settings: &Value) -> Result<(), String>;
+    fn apply(&self, runtime: &mut Runtime, edit: &SourceEdit<'_>) -> Result<(), String>;
 }
 
-/// Discovery is composed per runtime, and may be replaced or extended without changing the editor.
-pub type SourceAdapterFactory =
-    fn(&mut Runtime, usize) -> Result<Vec<Box<dyn SourceSettingsAdapter>>, String>;
-pub fn default_factories() -> Vec<SourceAdapterFactory> {
-    vec![
-        snapshot::discover,
-        named_sources::discover,
-        provider::registered_provider,
-    ]
+struct SourceEdit<'a> {
+    key: &'a str,
+    name: Option<&'a str>,
+    enabled: bool,
+    primary_url: Option<&'a str>,
+    backup_urls: Option<Vec<&'a str>>,
+}
+
+impl<'a> SourceEdit<'a> {
+    fn parse(settings: &'a Value) -> Result<Self, String> {
+        let key = source_key(settings)?;
+        let enabled = settings["isEnabled"]
+            .as_bool()
+            .ok_or("missing source state")?;
+        let primary_url = match &settings["primaryURL"] {
+            Value::Null => None,
+            Value::String(url) => Some(url.as_str()).filter(|url| !url.is_empty()),
+            _ => return Err("invalid source URL".into()),
+        };
+        let backup_urls = settings
+            .get("backupURLs")
+            .map(|urls| {
+                urls.as_array()
+                    .filter(|urls| urls.len() <= 128)
+                    .ok_or("invalid backup URLs")?
+                    .iter()
+                    .map(|url| url.as_str().ok_or("invalid backup URLs"))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
+        Ok(Self {
+            key,
+            name: settings["name"].as_str(),
+            enabled,
+            primary_url,
+            backup_urls,
+        })
+    }
+
+    fn matches(&self, source: &Value) -> bool {
+        source["isEnabled"].as_bool() == Some(self.enabled)
+            && self
+                .primary_url
+                .is_none_or(|url| source["primaryURL"].as_str() == Some(url))
+            && self
+                .backup_urls
+                .as_deref()
+                .is_none_or(|urls| same_backups(&source["backupURLs"], urls))
+    }
+}
+
+fn same_backups(actual: &Value, urls: &[&str]) -> bool {
+    actual.as_array().is_some_and(|actual| {
+        actual
+            .iter()
+            .map(Value::as_str)
+            .eq(urls.iter().copied().map(Some))
+    })
+}
+
+fn guest_backups(runtime: &mut Runtime, urls: &[&str]) -> Result<JValue, String> {
+    let vm = runtime.context.vm();
+    let values = urls.iter().map(|url| vm.alloc_string(url)).collect();
+    let class = vm
+        .ensure_class_by_desc("Ljava/util/ArrayList;")
+        .map_err(|error| error.to_string())?;
+    Ok(JValue::Obj(vm.arena.alloc(
+        class,
+        vec![],
+        Some(dexvm::vm::object::Native::List(values)),
+    )))
 }
 
 // Discover initialized singletons by their methods without activating unused guest classes.
@@ -47,20 +111,22 @@ fn matches_contract(vm: &dexvm::vm::Vm, index: usize, contract: &[(&str, &str)])
 }
 
 impl Runtime {
-    pub fn set_source_adapter_factories(&mut self, factories: Vec<SourceAdapterFactory>) {
-        self.source_adapter_factories = factories;
-    }
     fn source_adapters(
         &mut self,
         provider: usize,
+        registration: Option<&ProviderRegistration>,
     ) -> Result<Vec<Box<dyn SourceSettingsAdapter>>, String> {
-        for discover in self.source_adapter_factories.clone() {
-            let adapters = discover(self, provider)?;
+        for discover in [snapshot::discover, named_sources::discover] {
+            let adapters = discover(self)?;
             if !adapters.is_empty() {
                 return Ok(adapters);
             }
         }
-        Ok(Vec::new())
+        Ok(vec![provider::registered_provider(
+            self,
+            provider,
+            registration,
+        )?])
     }
     fn settings_singleton(&mut self, descriptor: &str) -> Result<u32, String> {
         let vm = self.context.vm();
@@ -79,17 +145,21 @@ impl Runtime {
         }
     }
     pub fn extension_sources(&mut self, provider: usize) -> Result<Value, String> {
+        self.extension_sources_with_registration(provider, None)
+    }
+    pub(crate) fn extension_sources_with_registration(
+        &mut self,
+        provider: usize,
+        registration: Option<&ProviderRegistration>,
+    ) -> Result<Value, String> {
         let mut sources = Vec::new();
-        for adapter in self.source_adapters(provider)? {
-            sources.extend(
-                adapter
-                    .read(self)?
-                    .as_array()
-                    .ok_or("invalid source schema")?
-                    .clone(),
-            );
+        for adapter in self.source_adapters(provider, registration)? {
+            let Value::Array(rows) = adapter.read(self)? else {
+                return Err("invalid source schema".into());
+            };
+            sources.extend(rows);
         }
-        Ok(json!(sources))
+        Ok(Value::Array(sources))
     }
     pub fn configure_extension_sources(
         &mut self,
@@ -100,35 +170,79 @@ impl Runtime {
         if overrides.is_empty() {
             return Ok(());
         }
-        let adapters = self.source_adapters(provider)?;
-        let mut descriptors = Vec::new();
-        for adapter in &adapters {
-            descriptors.push(adapter.read(self)?);
+        let adapters = self.source_adapters(provider, None)?;
+        self.apply_source_overrides(&adapters, overrides)
+    }
+
+    fn apply_source_overrides(
+        &mut self,
+        adapters: &[Box<dyn SourceSettingsAdapter>],
+        overrides: &[Value],
+    ) -> Result<(), String> {
+        enum Owner {
+            Missing,
+            Unique(usize),
+            Ambiguous,
         }
-        let mut seen = std::collections::HashSet::new();
-        for settings in overrides {
-            let key = source_key(settings)?;
-            if !seen.insert(key.to_string()) {
-                return Err("duplicate extension source".into());
+        let edits = overrides
+            .iter()
+            .map(SourceEdit::parse)
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut owners: HashMap<_, _> = edits
+            .iter()
+            .map(|edit| (edit.key, Owner::Missing))
+            .collect();
+        for (index, adapter) in adapters.iter().enumerate() {
+            let sources = adapter.read(self)?;
+            for row in sources.as_array().into_iter().flatten() {
+                let Some(owner) = source_key(row).ok().and_then(|key| owners.get_mut(key)) else {
+                    continue;
+                };
+                match *owner {
+                    Owner::Missing => *owner = Owner::Unique(index),
+                    Owner::Unique(previous) if previous != index => *owner = Owner::Ambiguous,
+                    _ => {}
+                }
             }
-            let matches: Vec<_> = descriptors
-                .iter()
-                .enumerate()
-                .filter(|(_, sources)| {
-                    sources.as_array().is_some_and(|items| {
-                        items.iter().any(|item| source_key(item).ok() == Some(key))
-                    })
-                })
-                .map(|(index, _)| index)
-                .collect();
-            if matches.len() != 1 {
-                return Err("unknown or ambiguous extension source".into());
-            }
-            adapters[matches[0]].apply(self, settings)?;
+        }
+        // Check and apply in request order, after reading all owners. Removing a
+        // key lets repeated overrides fail without a second set of identities.
+        for edit in edits {
+            let index = match owners.remove(edit.key) {
+                Some(Owner::Unique(index)) => index,
+                Some(_) => return Err("unknown or ambiguous extension source".into()),
+                None => return Err("duplicate extension source".into()),
+            };
+            adapters[index].apply(self, &edit)?;
         }
         Ok(())
     }
 }
+
+fn source_descriptor(
+    key: impl Into<String>,
+    name: impl Into<Value>,
+    enabled: bool,
+    primary_url: impl Into<Value>,
+    backup_urls: Value,
+    supports_backups: bool,
+    registered_provider: bool,
+) -> Value {
+    Value::Object(
+        [
+            ("key".into(), Value::String(key.into())),
+            ("name".into(), name.into()),
+            ("isEnabled".into(), enabled.into()),
+            ("primaryURL".into(), primary_url.into()),
+            ("backupURLs".into(), backup_urls),
+            ("supportsBackupURLs".into(), supports_backups.into()),
+            ("isRegisteredProvider".into(), registered_provider.into()),
+        ]
+        .into_iter()
+        .collect(),
+    )
+}
+
 fn source_key(settings: &Value) -> Result<&str, String> {
     settings["key"]
         .as_str()
@@ -142,21 +256,12 @@ pub(super) fn confirm_overrides(sources: Value, overrides: &Value) -> Result<Val
         return Ok(sources);
     };
     let actual = sources.as_array().ok_or("invalid source schema")?;
-    for expected in overrides {
-        let key = source_key(expected)?;
-        let primary = &expected["primaryURL"];
+    for edit in overrides {
+        let edit = SourceEdit::parse(edit)?;
         let matches = actual
             .iter()
-            .find(|source| source_key(source).ok() == Some(key))
-            .is_some_and(|source| {
-                source["isEnabled"] == expected["isEnabled"]
-                    && (primary.is_null()
-                        || primary.as_str() == Some("")
-                        || &source["primaryURL"] == primary)
-                    && expected
-                        .get("backupURLs")
-                        .is_none_or(|backups| &source["backupURLs"] == backups)
-            });
+            .find(|source| source_key(source).ok() == Some(edit.key))
+            .is_some_and(|source| edit.matches(source));
         if !matches {
             return Err("extension rejected source settings".into());
         }
@@ -166,6 +271,105 @@ pub(super) fn confirm_overrides(sources: Value, overrides: &Value) -> Result<Val
 
 fn encoded(runtime: &mut Runtime, value: JValue) -> Result<Value, String> {
     jsoncodec::encode(runtime.context.vm(), value, 0).map_err(|e| format!("{e:?}"))
+}
+
+#[test]
+fn routes_overrides_to_unique_owners_in_request_order() {
+    struct Adapter(Value);
+    impl SourceSettingsAdapter for Adapter {
+        fn read(&self, _: &mut Runtime) -> Result<Value, String> {
+            Ok(self.0.clone())
+        }
+
+        fn apply(&self, _: &mut Runtime, edit: &SourceEdit<'_>) -> Result<(), String> {
+            assert!(self
+                .0
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| source_key(row) == Ok(edit.key)));
+            if edit.enabled {
+                Ok(())
+            } else {
+                Err("setter failed".into())
+            }
+        }
+    }
+
+    let mut runtime = Runtime::prepare(
+        include_bytes!("../../../../../Tests/Fixtures/runtime-fixture.dex"),
+        &[],
+    )
+    .unwrap();
+    let adapters: Vec<Box<dyn SourceSettingsAdapter>> = vec![
+        Box::new(Adapter(
+            json!([{"key":"one","name":"Not a key"}, {"key":"one"},
+                      {"name":"Legacy"}, {"key":"shared"}, {}]),
+        )),
+        Box::new(Adapter(
+            json!([{"key":"shared"}, {"key":"two"}, {"key":"shared"}]),
+        )),
+    ];
+
+    assert_eq!(
+        runtime.apply_source_overrides(
+            &adapters,
+            &json!([{"key":"two","isEnabled":true}, {"key":"one","isEnabled":true},
+                    {"key":null,"name":"Legacy","isEnabled":true}])
+            .as_array()
+            .unwrap(),
+        ),
+        Ok(())
+    );
+    for (overrides, error) in [
+        (
+            json!([{"key":"shared","isEnabled":true}]),
+            "unknown or ambiguous extension source",
+        ),
+        (
+            json!([{"name":"Not a key","isEnabled":true}]),
+            "unknown or ambiguous extension source",
+        ),
+        (json!([{"key":null}]), "missing source identity"),
+        (
+            json!([{"name":"Legacy","isEnabled":true}, {"key":"Legacy","isEnabled":true}]),
+            "duplicate extension source",
+        ),
+        (
+            json!([{"key":"two","isEnabled":false}, {"key":"shared","isEnabled":true}]),
+            "setter failed",
+        ),
+    ] {
+        assert_eq!(
+            runtime
+                .apply_source_overrides(&adapters, overrides.as_array().unwrap())
+                .unwrap_err(),
+            error
+        );
+    }
+}
+
+#[test]
+fn source_descriptors_preserve_null_and_empty_urls_and_backup_order() {
+    let backups = json!(["https://first.example", "https://second.example"]);
+    assert_eq!(
+        source_descriptor("one", "One", false, "", backups.clone(), true, false),
+        json!({"key":"one","name":"One","isEnabled":false,"primaryURL":"",
+               "backupURLs":backups,"supportsBackupURLs":true,"isRegisteredProvider":false})
+    );
+    assert_eq!(
+        source_descriptor(
+            "provider:one",
+            "One",
+            true,
+            Value::Null,
+            json!([]),
+            false,
+            true,
+        ),
+        json!({"key":"provider:one","name":"One","isEnabled":true,"primaryURL":null,
+               "backupURLs":[],"supportsBackupURLs":false,"isRegisteredProvider":true})
+    );
 }
 
 #[test]
