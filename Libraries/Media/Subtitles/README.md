@@ -8,7 +8,9 @@ Apple builds can request the archives with `RUNTIME_SUBTITLES=1` and export
 the Swift binding with `prepare-ios-host.py --subtitles`.
 
 1. Parse SRT, WebVTT or ASS/SSA dialogue with `parse`, or supply ordered
-   `Cue` values directly. Use seconds for timestamps and video duration.
+   `Cue` values directly. Input uses UTF-8 or BOM-marked UTF-16, with a
+   Windows-1252 fallback for non-Unicode sidecars. Use seconds for timestamps
+   and video duration.
 2. Call `estimate` with the subtitles to correct first and the video-clock
    reference second. Choose Text, Timing, Speech, Pauses or Automatic.
    For multiple references, call `evaluate` per reference and pass the
