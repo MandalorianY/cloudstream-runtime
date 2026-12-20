@@ -9,6 +9,27 @@ fn fixture() -> Vec<u8> {
 }
 
 #[test]
+fn resource_table_recovers_after_pressure_and_is_private_to_its_vm() {
+    use std::{cell::Cell, rc::Rc};
+    let bytes = include_bytes!("../../../../Tests/Fixtures/custom-settings.cs3");
+    let program = PreparedProgram::load(bytes, &[]).unwrap();
+    let denied = Rc::new(Cell::new(true));
+    let check = denied.clone();
+    let mut first = Context::from_prepared(&program, SandboxOptions::default()).unwrap();
+    first.vm().execution.memory_pressure = Some(Rc::new(move |_| check.get()));
+    assert!(first.vm().resource_table().is_err());
+    denied.set(false);
+    let table = first.vm().resource_table().unwrap().unwrap();
+    assert!(table
+        .identifiers
+        .contains_key(&("layout".into(), "settings".into())));
+
+    let mut second = Context::from_prepared(&program, SandboxOptions::default()).unwrap();
+    second.vm().execution.memory_pressure = Some(Rc::new(|_| true));
+    assert!(second.vm().resource_table().is_err());
+}
+
+#[test]
 fn multidex_cross_dex_calls() {
     // classes.dex: m2.Base (superclass) + m2.Main; classes2.dex:
     // m2.Helper which extends Base. Exercises cross-dex class loading,

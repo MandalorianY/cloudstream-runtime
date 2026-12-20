@@ -1,6 +1,5 @@
 //! Older source collections use individual getters and setters instead of a snapshot.
 use super::*;
-use dexvm::vm::object::Native;
 
 struct SourceCollectionAdapter {
     state: u32,
@@ -74,34 +73,40 @@ impl SourceSettingsAdapter for SourceCollectionAdapter {
             } else {
                 json!([])
             };
-            result.push(
-                json!({"key": self.key(name), "name": name, "isEnabled": enabled,
-                "primaryURL": url.as_str().unwrap_or(""), "backupURLs": urls,
-                "supportsBackupURLs": self.backups.is_some(), "isRegisteredProvider": false}),
-            );
+            result.push(source_descriptor(
+                self.key(name),
+                name,
+                enabled,
+                url,
+                urls,
+                self.backups.is_some(),
+                false,
+            ));
         }
-        Ok(json!(result))
+        Ok(Value::Array(result))
     }
-    fn apply(&self, runtime: &mut Runtime, settings: &Value) -> Result<(), String> {
-        let name = settings["name"].as_str().ok_or("missing source name")?;
-        if self.key(name) != source_key(settings)? {
+    fn apply(&self, runtime: &mut Runtime, edit: &SourceEdit<'_>) -> Result<(), String> {
+        let name = edit.name.ok_or("missing source name")?;
+        if self.key(name) != edit.key {
             return Err("source identity mismatch".into());
         }
+        if self.backups.is_none()
+            && edit
+                .backup_urls
+                .as_ref()
+                .is_some_and(|urls| !urls.is_empty())
+        {
+            return Err("source does not support backup URLs".into());
+        }
         let argument = runtime.context.vm().alloc_string(name);
-        let enabled = settings["isEnabled"]
-            .as_bool()
-            .ok_or("missing source state")?;
         Self::call(
             runtime,
             self.state,
             "setEnabled",
             "(Ljava/lang/String;Z)V",
-            &[argument, JValue::Int(i32::from(enabled))],
+            &[argument, JValue::Int(i32::from(edit.enabled))],
         )?;
-        let url = settings["primaryURL"]
-            .as_str()
-            .ok_or("missing source URL")?;
-        if !url.is_empty() {
+        if let Some(url) = edit.primary_url {
             let value = runtime.context.vm().alloc_string(url);
             Self::call(
                 runtime,
@@ -111,28 +116,8 @@ impl SourceSettingsAdapter for SourceCollectionAdapter {
                 &[argument, value],
             )?;
         }
-        let urls = settings["backupURLs"]
-            .as_array()
-            .ok_or("invalid backup URLs")?;
-        if let Some(backups) = self.backups {
-            // Runtime safety bound only; the extension owns and validates its actual backup limit.
-            if urls.len() > 128 {
-                return Err("source settings input limit".into());
-            }
-            let mut values = Vec::new();
-            for url in urls {
-                values.push(
-                    runtime
-                        .context
-                        .vm()
-                        .alloc_string(url.as_str().ok_or("invalid backup URL")?),
-                );
-            }
-            let vm = runtime.context.vm();
-            let class = vm
-                .ensure_class_by_desc("Ljava/util/ArrayList;")
-                .map_err(|e| e.to_string())?;
-            let list = JValue::Obj(vm.arena.alloc(class, vec![], Some(Native::List(values))));
+        if let (Some(backups), Some(urls)) = (self.backups, edit.backup_urls.as_deref()) {
+            let list = guest_backups(runtime, urls)?;
             let accepted = Self::call(
                 runtime,
                 backups,
@@ -143,8 +128,6 @@ impl SourceSettingsAdapter for SourceCollectionAdapter {
             if accepted.as_int() == 0 {
                 return Err("extension rejected backup URLs".into());
             }
-        } else if !urls.is_empty() {
-            return Err("source does not support backup URLs".into());
         }
         Ok(())
     }
@@ -152,7 +135,6 @@ impl SourceSettingsAdapter for SourceCollectionAdapter {
 
 pub(super) fn discover(
     runtime: &mut Runtime,
-    _provider: usize,
 ) -> Result<Vec<Box<dyn SourceSettingsAdapter>>, String> {
     let state_classes = candidates(
         runtime,

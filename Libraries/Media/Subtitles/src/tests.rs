@@ -76,6 +76,20 @@ fn parses_unicode_captions_and_excludes_drawings() {
 }
 
 #[test]
+fn parses_legacy_western_captions_without_overriding_unicode() {
+    let legacy = b"1\r\n00:00:01,000 --> 00:00:03,000\r\nCaf\xe9 d\x92\xe9t\xe9 : 2\x80.";
+    let unicode = "1\r\n00:00:01,000 --> 00:00:03,000\r\nCafé d’été : 2€.";
+    let expected = vec![Cue {
+        start: 1.0,
+        end: 3.0,
+        text: "Café d’été : 2€.".into(),
+    }];
+    assert_eq!(parse(unicode.as_bytes()), Some(expected.clone()));
+    assert_eq!(parse(legacy), Some(expected));
+    assert!(parse(&[b"\xef\xbb\xbf".as_slice(), legacy].concat()).is_none());
+}
+
+#[test]
 fn dense_cues_observe_cancellation_and_the_token_budget() {
     let calls = std::cell::Cell::new(0);
     let cue = Cue {

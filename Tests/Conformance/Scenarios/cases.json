@@ -2,12 +2,15 @@
   "package": [
     "archive::tests::live_snapshot_reuse_requires_identical_bytes",
     "provider_discovery::tests::combined_discovery_preserves_capabilities_sources_and_registration_order",
+    "provider_discovery::tests::discovery_reads_each_name_once_and_preserves_wire_identity_and_source_keys",
     "provider_discovery::tests::combined_discovery_keeps_integrity_and_cancellation_checks",
     "boundary_tests::public_contract_matches_dispatch_and_fixture_across_both_entry_points"
   ],
   "catalog": [
     "canonical::host_vectors",
     "canonical::tests::search_and_episode_generations_share_one_shape",
+    "operations::request_tests::catalog_results_keep_metadata_after_normalizing_sdk_shapes",
+    "operations::request_tests::home_preview_excludes_private_row_data_and_preserves_the_final_projection",
     "home_pages::tests::published_rows_merge_with_compact_rows_in_metadata_order"
   ],
   "episodes": [
@@ -34,10 +37,13 @@
   ],
   "settings": [
     "plugin_settings::deletion_preserves_concurrent_edits",
+    "operations::request_tests::sources_toggle_without_requiring_optional_addresses",
+    "operations::request_tests::settings_omit_unchanged_preferences_and_report_only_real_updates",
     "custom_settings::tests::guest_controls_validate_persist_reopen_and_reset",
     "custom_settings::tests::replay_does_not_repeat_writes_over_concurrent_host_edits"
   ],
   "streams": [
+    "operations::request_tests::stream_completion_follows_lookup_intent_with_or_without_http",
     "canonical::host_vectors",
     "canonical::tests::subtitle_ownership_uses_the_longest_extractor",
     "canonical::tests::legacy_streams_preserve_typed_precedence_and_signed_uuid"

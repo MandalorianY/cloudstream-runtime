@@ -116,14 +116,18 @@ impl Vm {
         )))
     }
 
-    /// String payload of a java.lang.String value, if any.
+    /// Owned string payload of a java.lang.String value, if any.
     pub fn str_of_jvalue(&self, v: JValue) -> Option<String> {
-        if v.is_null() {
+        self.str_ref_of_jvalue(v).map(str::to_owned)
+    }
+
+    /// Borrow the string payload without copying it from the guest heap.
+    pub fn str_ref_of_jvalue(&self, v: JValue) -> Option<&str> {
+        let JValue::Obj(id) = v else {
             return None;
-        }
-        let id = v.as_obj();
-        match &self.arena.objects[id as usize].native {
-            Some(object::Native::Str(s)) => Some(s.clone()),
+        };
+        match self.arena.objects.get(id as usize)?.native.as_ref()? {
+            object::Native::Str(text) => Some(text.as_str()),
             _ => None,
         }
     }

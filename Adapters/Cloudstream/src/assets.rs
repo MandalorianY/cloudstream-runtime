@@ -5,8 +5,8 @@ use dexvm::vm::object::Native;
 use dexvm::vm::value::JValue;
 use dexvm::vm::Vm;
 
-pub(crate) fn resource_table(vm: &Vm) -> Option<dexvm::manifest::ResourceTable> {
-    dexvm::manifest::ResourceTable::parse(&vm.read_resource("resources.arsc").ok().flatten()?).ok()
+pub(crate) fn resource_table(vm: &Vm) -> Option<std::rc::Rc<dexvm::manifest::ResourceTable>> {
+    vm.resource_table().ok().flatten()
 }
 
 fn get_identifier(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {

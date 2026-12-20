@@ -35,20 +35,38 @@ loading the guest. Invalid fields return `invalidRequest`. Unknown fields remain
 allowed. Android provider payloads are not interpreted as invocation controls:
 pass playback data as a string without trimming, URL validation or re-encoding
 its contents. Do not send `initialStreams` as an operation. Set `firstLink` on
-`streams` instead.
+`streams` instead. Without `firstLink`, the runtime collects all links and
+subtitles the guest emits, rather than returning after the first viable source.
 Partial updates requested with `reportHome`, `reportDetails` or `reportLinks`
 never replace the final reply.
+
+Source rows can report a null or empty `primaryURL`. An edit sets
+`isEnabled` without changing the address when `primaryURL` is missing, null,
+or empty. Omit `backupURLs` to leave backups alone; an empty array clears them
+when the source supports backup URLs. The `sources` operation confirms the
+requested changes against the guest's observed values.
 
 Use `cs_runtime_archive` to read the manifest, descriptor and fingerprint
 without executing code. If supplying `discoveryManifest` on `discover`, include
 `expectedFingerprint`. The adapter verifies the manifest and plugin descriptor
 against that snapshot before guest initialization.
 
-Search returns `{items, hasNext}`; a plain SDK list is a single page.
+Search returns `{items, hasNext}`; a plain SDK list is a single page. Optional
+provider catalog metadata is matched by the unchanged card locator for both
+SDK result shapes. Home previews use the same shelf IDs and card normalization
+as the final response; optional metadata can arrive with the final response.
+A search card can have `videoFormat: "short"` when the catalog explicitly
+identified a short-form video. An absent value makes no claim about duration
+or format. This annotation leaves the extension's original URL and type intact.
 For Home, Search and recommendations, a blank card `name` can be recovered
 from a nonblank string `title` in a structured JSON locator (up to 64 KiB).
 A provider-supplied name takes precedence. Duplicate title keys and non-JSON
 syntax are not used as a fallback. The opaque `url` is not changed.
+Root-relative `posterUrl` and `backgroundPosterUrl` use the HTTPS title origin.
+Episodes use the enclosing title, not playback data. Details can fall back to
+the requested web locator if the title has none. Network-path references,
+backslashes in relative paths, control characters and unsafe origins do not
+resolve. Hosts must independently enforce public destination and header policy.
 Cards and details use `normalizedRating` (0–10 when present). Episodes form
 one array, deduplicated by data, season, episode and variant. Read
 `airDateSeconds` for the optional Unix time; the raw SDK `date` stays in
@@ -63,6 +81,11 @@ player presentation choices belong to the consumer.
 For guest playback, request `guestMedia: "plan"` first. Send the resulting
 token and segment count as `guestPlan: {token, count}` with `guestMedia: "serve"`.
 The regenerated timeline must match both before serving segments.
+
+A preferences result includes `restartRequired`. When true, persist the successful
+preference changes and reopen with no interaction history. Never replay a browser
+action. For other interactions keep the first snapshot and send the count of
+already applied actions as `previousActionCount`.
 
 An omitted reply `preferences` field means no change. Keep returned preferences
 separate from `value` and send the scoped snapshot on the next call. A preference

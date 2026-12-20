@@ -10,7 +10,7 @@ bind!("Lorg/schabi/newpipe/extractor/InfoItem$InfoType;","values","()[Lorg/schab
 bind!("Lorg/schabi/newpipe/extractor/InfoItem;","getInfoType","()Lorg/schabi/newpipe/extractor/InfoItem$InfoType;",true,|vm,a| Ok(slot(vm,a[0],0))),
 bind!("Lorg/schabi/newpipe/extractor/InfoItem;","getName","()Ljava/lang/String;",true,|vm,a| Ok(slot(vm,a[0],1))),
 bind!("Lorg/schabi/newpipe/extractor/InfoItem;","getThumbnails","()Ljava/util/List;",true,|vm,a| Ok(slot(vm,a[0],2))),
-bind!("Lorg/schabi/newpipe/extractor/InfoItem;","getUrl","()Ljava/lang/String;",true,|vm,a| Ok(slot(vm,a[0],3))),
+bind!("Lorg/schabi/newpipe/extractor/InfoItem;","getUrl","()Ljava/lang/String;",true,shorts::item_url),
 bind!("Lorg/schabi/newpipe/extractor/ListExtractor$InfoItemsPage;","getItems","()Ljava/util/List;",true,|vm,a| Ok(slot(vm,a[0],0))),
 bind!("Lorg/schabi/newpipe/extractor/ListExtractor$InfoItemsPage;","getNextPage","()Lorg/schabi/newpipe/extractor/Page;",true,|vm,a| Ok(slot(vm,a[0],1))),
 bind!("Lorg/schabi/newpipe/extractor/ListExtractor$InfoItemsPage;","hasNextPage","()Z",true,has_next),
@@ -105,6 +105,6 @@ bind!("Lorg/schabi/newpipe/extractor/stream/StreamInfo;","getInfo","(Lorg/schabi
 bind!("Lorg/schabi/newpipe/extractor/stream/StreamInfoItem;","getDuration","()J",true,|vm,a| Ok(slot(vm,a[0],4))),
 bind!("Lorg/schabi/newpipe/extractor/stream/StreamInfoItem;","getName","()Ljava/lang/String;",true,|vm,a| Ok(slot(vm,a[0],1))),
 bind!("Lorg/schabi/newpipe/extractor/stream/StreamInfoItem;","getThumbnails","()Ljava/util/List;",true,|vm,a| Ok(slot(vm,a[0],2))),
-bind!("Lorg/schabi/newpipe/extractor/stream/StreamInfoItem;","getUrl","()Ljava/lang/String;",true,|vm,a| Ok(slot(vm,a[0],3))),
+bind!("Lorg/schabi/newpipe/extractor/stream/StreamInfoItem;","getUrl","()Ljava/lang/String;",true,shorts::item_url),
 bind!("Lorg/schabi/newpipe/extractor/stream/StreamInfoItem;","isShortFormContent","()Z",true,|vm,a| Ok(slot(vm,a[0],5))),
 ];

@@ -1,6 +1,6 @@
 import Foundation
 
-extension RuntimeHelperRequest.Kind {
+extension RuntimeRequest.Kind {
 	static var archive: Self {
 		Self(rawValue: "cloudstream.archive")
 	}
@@ -21,6 +21,11 @@ struct CS3Manifest: Equatable, Codable {
 	let requiresResources: Bool
 }
 extension CS3Manifest {
+	/// The discovery invocation checks this name against the verified archive.
+	static func descriptor(for className: String) -> String {
+		"L" + className.replacingOccurrences(of: ".", with: "/") + ";"
+	}
+
 	private enum CodingKeys: String, CodingKey { case name, version, pluginClassName, requiresResources }
 	init(from decoder: any Decoder) throws {
 		let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -60,9 +65,8 @@ enum CS3Operation: String, Encodable {
 		}
 	}
 
-	func encode(to encoder: any Encoder) throws {
-		var value = encoder.singleValueContainer()
-		try value.encode(self == .initialStreams ? Self.streams.rawValue : rawValue)
+	var isStream: Bool {
+		self == .streams || self == .initialStreams
 	}
 }
 
@@ -85,7 +89,16 @@ nonisolated struct RuntimeGuestPlan: Codable {
 	let count: Int
 }
 
-struct CS3Request<Sources: Encodable, Preferences: Encodable, Manifest: Encodable>: Encodable {
+/// Missing address fields leave the guest's current addresses unchanged.
+nonisolated struct CS3SourceOverride: Encodable {
+	let key: String?
+	let name: String
+	let isEnabled: Bool
+	let primaryURL: String?
+	let backupURLs: [String]?
+}
+
+struct CS3Request<Preferences: Encodable, Manifest: Encodable>: Encodable {
 	let adapter = CS3AdapterContract.identifier
 	let schemaVersion = CS3AdapterContract.schemaVersion
 	let pluginClass: String
@@ -100,11 +113,93 @@ struct CS3Request<Sources: Encodable, Preferences: Encodable, Manifest: Encodabl
 	let provider: Int
 	let query: String?
 	let page: Int
-	let sourceOverrides: Sources?
+	let sourceOverrides: [CS3SourceOverride]?
 	let preferences: Preferences
 	let expectedFingerprint: String?
 	let discoveryManifest: Manifest?
 	let useBundledSDK: Bool
 	let executionTimeoutMillis: Int
 	let diagnostics: Bool
+}
+
+extension CS3Request {
+	var hostKind: RuntimeRequest.Kind {
+		discoveryManifest == nil ? .execute : .discover
+	}
+
+	init(
+		pluginClass: String,
+		operation: CS3Operation,
+		reportEvents: Bool,
+		supportsGuestMedia: Bool,
+		guestPlan: RuntimeGuestPlan?,
+		preferredSeason: Int?,
+		provider: Int,
+		query: String?,
+		page: Int,
+		sourceOverrides: [CS3SourceOverride]?,
+		preferences: Preferences,
+		expectedFingerprint: String?,
+		discoveryManifest: Manifest?,
+		useBundledSDK: Bool,
+		executionTimeoutMillis: Int,
+		diagnostics: Bool
+	) {
+		let streams = operation.isStream
+		self.init(
+			pluginClass: pluginClass,
+			operation: streams ? .streams : operation,
+			firstLink: operation == .initialStreams,
+			reportLinks: streams && reportEvents && guestPlan == nil,
+			guestMedia: streams && supportsGuestMedia ? (guestPlan == nil ? "plan" : "serve") : nil,
+			guestPlan: streams && supportsGuestMedia ? guestPlan : nil,
+			reportHome: operation == .home && reportEvents,
+			reportDetails: operation == .details && reportEvents,
+			preferredSeason: preferredSeason,
+			provider: provider,
+			query: query,
+			page: page,
+			sourceOverrides: sourceOverrides,
+			preferences: preferences,
+			expectedFingerprint: expectedFingerprint,
+			discoveryManifest: operation == .discover ? discoveryManifest : nil,
+			useBundledSDK: useBundledSDK,
+			executionTimeoutMillis: executionTimeoutMillis,
+			diagnostics: diagnostics
+		)
+	}
+}
+
+extension RuntimeGuestPlan {
+	enum Frame {
+		case poll
+		case segment(index: Int, bytes: Data, acknowledgement: Data)
+	}
+
+	func ordinal(_ index: Int) -> Data? {
+		guard (0 ..< count).contains(index), let value = UInt16(exactly: index) else {
+			return nil
+		}
+		return Data([UInt8(value >> 8), UInt8(truncatingIfNeeded: value)])
+	}
+
+	func decode(_ data: Data) -> Frame? {
+		let prefix = 17
+		guard token.utf8.count == prefix - 1, data.first == 0,
+		      data.dropFirst().prefix(prefix - 1).elementsEqual(token.utf8) else {
+			return nil
+		}
+		if data.count == prefix {
+			return .poll
+		}
+		let body = data.dropFirst(prefix)
+		guard (3 ... (2 + 2 * 1024 * 1024)).contains(body.count) else {
+			return nil
+		}
+		let index = body.prefix(2).reduce(0) { $0 * 256 + Int($1) }
+		guard let acknowledgement = ordinal(index) else {
+			return nil
+		}
+		return .segment(index: index, bytes: body.dropFirst(2), acknowledgement: acknowledgement)
+	}
 }

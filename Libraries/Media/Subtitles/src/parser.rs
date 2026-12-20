@@ -117,6 +117,22 @@ fn ass(input: &str) -> Vec<Cue> {
 pub(super) const MAX_STYLED_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PLAIN_BYTES: usize = 2 * 1024 * 1024;
 
+fn windows_1252(input: &[u8]) -> String {
+    // WHATWG Windows-1252 index for the bytes that differ from Latin-1.
+    const EXTENDED: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
+        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
+        'ž', 'Ÿ',
+    ];
+    input
+        .iter()
+        .map(|&byte| match byte {
+            0x80..=0x9f => EXTENDED[usize::from(byte - 0x80)],
+            _ => char::from(byte),
+        })
+        .collect()
+}
+
 pub fn parse(input: &[u8]) -> Option<Vec<Cue>> {
     if input.len() > MAX_STYLED_BYTES {
         return None;
@@ -135,7 +151,13 @@ pub fn parse(input: &[u8]) -> Option<Vec<Cue>> {
             .collect::<Result<String, _>>()
             .ok()?
     } else {
-        std::str::from_utf8(input).ok()?.to_owned()
+        match std::str::from_utf8(input) {
+            Ok(text) => text.to_owned(),
+            Err(_) if !input.starts_with(b"\xef\xbb\xbf") && !input.contains(&0) => {
+                windows_1252(input)
+            }
+            Err(_) => return None,
+        }
     };
     let text = raw
         .replace("\r\n", "\n")

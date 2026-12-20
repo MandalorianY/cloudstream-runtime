@@ -21,7 +21,6 @@ struct SnapshotAdapter {
 
 pub(super) fn discover(
     runtime: &mut Runtime,
-    _: usize,
 ) -> Result<Vec<Box<dyn SourceSettingsAdapter>>, String> {
     let states = candidates(
         runtime,
@@ -152,11 +151,18 @@ impl Source {
             .as_bool()
             .ok_or("invalid source state")?;
         let url = &preference["url"];
+        if (!url.is_null() && !url.is_object())
+            || [&url["resolved"], &url["configured"]]
+                .iter()
+                .any(|value| !value.is_null() && !value.is_string())
+        {
+            return Err("invalid primary URL".into());
+        }
         let primary = url["resolved"]
             .as_str()
-            .or_else(|| url["configured"].as_str())
             .filter(|url| !url.is_empty())
-            .ok_or("invalid primary URL")?;
+            .or_else(|| url["configured"].as_str())
+            .or_else(|| url["resolved"].as_str());
         let backup_override = &preference["backupOverride"];
         let backups = if backup_override.is_null() {
             &self.backups
@@ -166,10 +172,15 @@ impl Source {
         if !backups.is_array() {
             return Err("invalid backup URLs".into());
         }
-        Ok(json!({
-            "key": self.id, "name": self.name, "isEnabled": enabled, "primaryURL": primary,
-            "backupURLs": backups, "supportsBackupURLs": true, "isRegisteredProvider": false,
-        }))
+        Ok(source_descriptor(
+            self.id.as_str(),
+            self.name.as_str(),
+            enabled,
+            json!(primary),
+            backups.clone(),
+            true,
+            false,
+        ))
     }
 }
 
@@ -186,30 +197,19 @@ impl SourceSettingsAdapter for SnapshotAdapter {
             .map(Value::Array)
     }
 
-    fn apply(&self, runtime: &mut Runtime, settings: &Value) -> Result<(), String> {
-        let key = source_key(settings)?;
+    fn apply(&self, runtime: &mut Runtime, edit: &SourceEdit<'_>) -> Result<(), String> {
         let source = self
             .sources
             .iter()
-            .find(|source| source.id == key)
+            .find(|source| source.id == edit.key)
             .ok_or("unknown source")?;
         let snapshot = self.snapshot(runtime)?;
         let current = source.settings(&snapshot)?;
-        let enabled = settings["isEnabled"]
-            .as_bool()
-            .ok_or("missing source state")?;
-        let url = settings["primaryURL"]
-            .as_str()
-            .ok_or("missing source URL")?;
-        let backups = settings["backupURLs"]
-            .as_array()
-            .ok_or("invalid backup URLs")?;
-        if backups.len() > 128 || backups.iter().any(|url| !url.is_string()) {
-            return Err("invalid backup URLs".into());
-        }
-
-        let id = runtime.context.vm().alloc_string(key);
-        if !url.is_empty() && settings["primaryURL"] != current["primaryURL"] {
+        let id = runtime.context.vm().alloc_string(edit.key);
+        if let Some(url) = edit
+            .primary_url
+            .filter(|url| current["primaryURL"].as_str() != Some(url))
+        {
             let url = runtime.context.vm().alloc_string(url);
             if !call(
                 runtime,
@@ -223,17 +223,12 @@ impl SourceSettingsAdapter for SnapshotAdapter {
                 return Err("extension rejected primary URL".into());
             }
         }
-        if settings["backupURLs"] != current["backupURLs"] {
-            let vm = runtime.context.vm();
-            let values = backups
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|url| vm.alloc_string(url))
-                .collect();
-            let class = vm
-                .ensure_class_by_desc("Ljava/util/ArrayList;")
-                .map_err(|e| e.to_string())?;
-            let list = JValue::Obj(vm.arena.alloc(class, vec![], Some(Native::List(values))));
+        if let Some(urls) = edit
+            .backup_urls
+            .as_deref()
+            .filter(|urls| !same_backups(&current["backupURLs"], urls))
+        {
+            let list = guest_backups(runtime, urls)?;
             if !call(
                 runtime,
                 self.state,
@@ -246,7 +241,7 @@ impl SourceSettingsAdapter for SnapshotAdapter {
                 return Err("extension rejected backup URLs".into());
             }
         }
-        if settings["isEnabled"] != current["isEnabled"] {
+        if current["isEnabled"].as_bool() != Some(edit.enabled) {
             let vm = runtime.context.vm();
             let class = vm
                 .ensure_class_by_desc("Ljava/lang/Boolean;")
@@ -254,7 +249,7 @@ impl SourceSettingsAdapter for SnapshotAdapter {
             let enabled = JValue::Obj(vm.arena.alloc(
                 class,
                 vec![],
-                Some(Native::BoolBox(enabled)),
+                Some(Native::BoolBox(edit.enabled)),
             ));
             let class = vm
                 .ensure_class_by_desc("Ljava/util/LinkedHashMap;")
@@ -277,7 +272,8 @@ mod tests {
 
     #[test]
     fn snapshot_sources_can_be_discovered_and_configured_by_stable_id() {
-        let package = include_bytes!("../../../../../Tests/Fixtures/extension-settings-fixture.dex");
+        let package =
+            include_bytes!("../../../../../Tests/Fixtures/extension-settings-fixture.dex");
         let host = HostCapabilities::default();
         let mut request = json!({
             "pluginClass": "Lapp/cloudstream/GenericSettingsFixture$SnapshotPlugin;",
@@ -305,7 +301,8 @@ mod tests {
     fn sources_rejects_an_acknowledged_but_ignored_override() {
         use extension_runtime_core::{status::Status, ExtensionAdapter};
 
-        let package = include_bytes!("../../../../../Tests/Fixtures/extension-settings-fixture.dex");
+        let package =
+            include_bytes!("../../../../../Tests/Fixtures/extension-settings-fixture.dex");
         let host = HostCapabilities::default();
         let mut request = json!({
             "pluginClass": "Lapp/cloudstream/GenericSettingsFixture$SnapshotPlugin;",

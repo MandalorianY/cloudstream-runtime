@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::archive::ArchiveResources;
 use crate::dex::DexFile;
-use crate::manifest::{AppManifest, ManifestError, ResourceTable};
+use crate::manifest::{AppManifest, ManifestError};
 use crate::permission::{FilesystemPermission, NetworkPermission, Permission, ProcessPermission};
 use crate::vm::error::JvmError;
 pub use crate::vm::object::PreferenceValue as SettingValue;
@@ -199,27 +199,24 @@ impl Context {
             .read_resource("AndroidManifest.xml")
             .map_err(|error| ManifestError::Parse(error.to_string()))?
             .ok_or_else(|| ManifestError::Missing("AndroidManifest.xml".into()))?;
-        let table = self
-            .vm()
-            .read_resource("resources.arsc")
-            .map_err(|error| ManifestError::Parse(error.to_string()))?
-            .map(|bytes| ResourceTable::parse(&bytes))
-            .transpose()?;
-        crate::manifest::parse_manifest(&bytes, table.as_ref())
+        let table = self.vm().resource_table()?;
+        crate::manifest::parse_manifest(&bytes, table.as_deref())
     }
 
     /// Maps a resource id to its APK entry path via `resources.arsc`, e.g.
     /// the icon `0x7f010000` → `res/9w.png` in obfuscated builds.
     pub fn resource_path(&mut self, resource_id: u32) -> Option<String> {
-        let table = ResourceTable::parse(&self.resource_bytes("resources.arsc")?).ok()?;
-        table.path(resource_id)
+        self.vm().resource_table().ok().flatten()?.path(resource_id)
     }
 
     /// Maps a resource id to its string value via `resources.arsc`, e.g. a
     /// `@string/app_name` label.
     pub fn resource_string(&mut self, resource_id: u32) -> Option<String> {
-        let table = ResourceTable::parse(&self.resource_bytes("resources.arsc")?).ok()?;
-        table.string(resource_id)
+        self.vm()
+            .resource_table()
+            .ok()
+            .flatten()?
+            .string(resource_id)
     }
 
     /// The raw bytes of an APK entry (e.g. an icon path from

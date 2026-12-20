@@ -2,7 +2,7 @@ use super::PreparedProgram;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
 
-type Slot = Arc<Mutex<(Weak<PreparedProgram>, usize)>>;
+type Slot = Arc<Mutex<Weak<PreparedProgram>>>;
 #[derive(Default)]
 struct Recent {
     queue: VecDeque<(Arc<PreparedProgram>, usize)>,
@@ -20,7 +20,7 @@ impl ProgramCache {
         &self,
         key: String,
         retain: bool,
-        load: impl FnOnce() -> Result<(PreparedProgram, usize), E>,
+        load: impl FnOnce() -> Result<PreparedProgram, E>,
     ) -> Result<Arc<PreparedProgram>, E> {
         let slot = {
             let mut slots = self
@@ -32,7 +32,7 @@ impl ProgramCache {
                     Arc::strong_count(slot) > 1
                         || slot
                             .try_lock()
-                            .is_ok_and(|program| program.0.strong_count() > 0)
+                            .is_ok_and(|program| program.strong_count() > 0)
                 });
             }
             slots.entry(key).or_default().clone()
@@ -40,16 +40,15 @@ impl ProgramCache {
         let mut entry = slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let program = if let Some(program) = entry.0.upgrade() {
+        let program = if let Some(program) = entry.upgrade() {
             program
         } else {
-            let (program, cost) = load()?;
-            let program = Arc::new(program);
-            *entry = (Arc::downgrade(&program), cost);
+            let program = Arc::new(load()?);
+            *entry = Arc::downgrade(&program);
             program
         };
-        let cost = entry.1;
         drop(entry);
+        let cost = program.retained_payload_bytes();
         const LIMIT: usize = 8 * 1024 * 1024;
         if retain && (1..=LIMIT).contains(&cost) {
             let mut recent = self

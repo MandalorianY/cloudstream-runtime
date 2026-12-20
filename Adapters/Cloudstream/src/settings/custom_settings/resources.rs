@@ -12,16 +12,17 @@ fn recycle_attributes(_: &mut Vm, _: &[JValue]) -> R {
 }
 use crate::assets::resource_table as table;
 use dexvm::manifest::{parse_layout, LayoutElement, ResEntry};
+fn resource_text(id: u32, lookup: impl FnOnce(u32) -> Option<String>) -> String {
+    match id {
+        17039370 => "OK".into(),
+        17039360 => "Cancel".into(),
+        _ => lookup(id).unwrap_or_default(),
+    }
+}
 pub fn resolve_text(vm: &mut Vm, value: JValue) -> JValue {
     if let JValue::Int(id) = value {
-        let string = match id {
-            17039370 => "OK".into(),
-            17039360 => "Cancel".into(),
-            _ => table(vm)
-                .and_then(|t| t.string(id as u32))
-                .unwrap_or_default(),
-        };
-        vm.alloc_string(&string)
+        let string = resource_text(id as u32, |id| table(vm).and_then(|t| t.string(id)));
+        vm.alloc_owned_string(string)
     } else {
         value
     }
@@ -128,7 +129,7 @@ fn element(vm: &mut Vm, node: LayoutElement, resources: &dexvm::manifest::Resour
                 if key == "id" {
                     JValue::Int(id as i32)
                 } else {
-                    resolve_text(vm, JValue::Int(id as i32))
+                    vm.alloc_owned_string(resource_text(id, |id| resources.string(id)))
                 }
             }
             ResEntry::Int(i) => JValue::Int(i as i32),

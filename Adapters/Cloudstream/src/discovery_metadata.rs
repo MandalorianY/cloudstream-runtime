@@ -1,107 +1,52 @@
 //! Optional, provider-owned discovery metadata. No provider names or endpoint policies live here.
-use crate::{jsoncodec, Runtime};
+use crate::{detail_callbacks, Runtime};
 use serde_json::Value;
 
+pub(crate) struct Metadata(Value);
+
 impl Runtime {
-    pub(crate) fn enrich_discovery(&mut self, object: u32, response: &mut Value) {
-        let vm = self.context.vm();
-        let name = vm.intern("getCatalogDiscoveryMetadata");
-        let signature = vm.intern("()Ljava/lang/String;");
-        let mut class = Some(vm.arena.objects[object as usize].class);
-        let mut supported = false;
-        while let Some(id) = class {
-            let definition = &vm.classes[id as usize];
-            if definition.dispatch.contains_key(&(name, signature)) {
-                supported = true;
-                break;
-            }
-            class = definition.superclass;
+    pub(crate) fn catalog_metadata(&mut self, provider: u32) -> Option<Metadata> {
+        const METHOD: &str = "getCatalogDiscoveryMetadata";
+        const SIGNATURE: &str = "()Ljava/lang/String;";
+        if !detail_callbacks::supports(self.context.vm(), provider, METHOD, SIGNATURE) {
+            return None;
         }
-        if !supported {
-            strip_requests(response);
-            return;
-        }
-        let metadata = self
+        let value = self
             .context
-            .invoke_on(
-                object,
-                "getCatalogDiscoveryMetadata",
-                "()Ljava/lang/String;",
-                &[],
-            )
-            .ok()
-            .and_then(|value| jsoncodec::encode(self.context.vm(), value, 0).ok());
-        if let Some(text) = metadata
-            .as_ref()
-            .and_then(Value::as_str)
-            .filter(|s| s.len() <= 1024 * 1024)
+            .invoke_on(provider, METHOD, SIGNATURE, &[])
+            .ok()?;
+        let text = self.context.vm().str_ref_of_jvalue(value)?;
+        Metadata::parse(text)
+    }
+}
+
+impl Metadata {
+    fn parse(text: &str) -> Option<Self> {
+        if text.len() > 1024 * 1024 {
+            return None;
+        }
+        let value: Value = serde_json::from_str(text).ok()?;
+        (value["version"].as_u64() == Some(1) && value["items"].as_object()?.len() <= 1024)
+            .then_some(Self(value))
+    }
+
+    pub(crate) fn shelf_role(&self, key: &str) -> Option<&str> {
+        self.0["shelves"][key]
+            .as_str()
+            .filter(|role| matches!(*role, "trending" | "popular" | "recent" | "editorial"))
+    }
+
+    pub(crate) fn apply(&self, card: &mut Value) {
+        if let Some(extra) = card["url"]
+            .as_str()
+            .and_then(|key| self.0["items"].get(key))
         {
-            if let Ok(metadata) = serde_json::from_str::<Value>(text) {
-                merge(response, &metadata);
-            }
-        }
-        strip_requests(response);
-    }
-}
-
-fn strip_requests(response: &mut Value) {
-    if let Some(shelves) = response.get_mut("shelves").and_then(Value::as_array_mut) {
-        for shelf in shelves {
-            if let Some(object) = shelf.as_object_mut() {
-                object.remove("request");
-            }
+            merge_card(card, extra);
         }
     }
 }
 
-fn merge(response: &mut Value, metadata: &Value) {
-    if metadata["version"].as_u64() != Some(1) {
-        return;
-    }
-    let Some(items) = metadata["items"]
-        .as_object()
-        .filter(|items| items.len() <= 1024)
-    else {
-        return;
-    };
-    if let Some(shelves) = response.get_mut("shelves").and_then(Value::as_array_mut) {
-        for shelf in shelves {
-            if let Some(role) = shelf["request"]
-                .as_str()
-                .and_then(|key| metadata["shelves"][key].as_str())
-                .filter(|role| matches!(*role, "trending" | "popular" | "recent" | "editorial"))
-            {
-                shelf["discoveryRole"] = Value::String(role.into());
-            }
-            if let Some(cards) = shelf["items"].as_array_mut() {
-                for card in cards {
-                    merge_card(card, items);
-                }
-            }
-        }
-    }
-    if response.get("url").is_some() {
-        merge_card(response, items);
-        if let Some(cards) = response
-            .get_mut("recommendations")
-            .and_then(Value::as_array_mut)
-        {
-            for card in cards {
-                merge_card(card, items);
-            }
-        }
-    }
-    if let Some(cards) = response.get_mut("items").and_then(Value::as_array_mut) {
-        for card in cards {
-            merge_card(card, items);
-        }
-    }
-}
-
-fn merge_card(card: &mut Value, items: &serde_json::Map<String, Value>) {
-    let Some(extra) = card["url"].as_str().and_then(|key| items.get(key)) else {
-        return;
-    };
+fn merge_card(card: &mut Value, extra: &Value) {
     for key in [
         "overview",
         "posterUrl",
@@ -137,47 +82,42 @@ fn merge_card(card: &mut Value, items: &serde_json::Map<String, Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{canonical, operation::Operation};
     use serde_json::json;
+
     #[test]
     fn metadata_preserves_identity_and_ignores_credentials_and_unknown_roles() {
-        let mut response = json!({"shelves":[{"request":"opaque","items":[{"url":"id","name":"Localized title","posterHeaders":{"Accept":"image/*"}}]}]});
-        merge(
-            &mut response,
-            &json!({"version":1,"shelves":{"opaque":"trending"},"items":{"id":{"name":"Injected","url":"different","posterHeaders":{"Authorization":"secret"},"tags":["Drama"],"originalLanguage":"fr","popularity":42}}}),
-        );
-        assert_eq!(response["shelves"][0]["discoveryRole"], "trending");
-        let card = &response["shelves"][0]["items"][0];
+        let mut shelves = vec![
+            json!({"items":[{"url":"id","name":"Localized title","posterHeaders":{"Accept":"image/*"}}]}),
+        ];
+        let metadata = Metadata::parse(&json!({"version":1,"shelves":{"opaque":"trending","bad":"unknown"},"items":{"id":{"name":"Injected","url":"different","posterHeaders":{"Authorization":"secret"},"tags":["Drama"],"originalLanguage":"fr","popularity":42}}}).to_string()).unwrap();
+        canonical::home_shelves(&mut shelves, Some((&metadata, "opaque")));
+        assert_eq!(shelves[0]["discoveryRole"], "trending");
+        assert!(metadata.shelf_role("bad").is_none());
+        let card = &shelves[0]["items"][0];
         assert_eq!(card["url"], "id");
         assert_eq!(card["name"], "Localized title");
         assert!(card["posterHeaders"]["Authorization"].is_null());
         assert_eq!(card["tags"], json!(["Drama"]));
-        strip_requests(&mut response);
-        assert!(response["shelves"][0]["request"].is_null());
     }
+
     #[test]
     fn details_and_related_cards_receive_metadata_without_replacing_native_plot() {
         let mut response = json!({"url":"detail","plot":"Native synopsis","recommendations":[{"url":"related","name":"Related"}]});
-        merge(
-            &mut response,
-            &json!({"version":1,"items":{"detail":{"tags":["Comedy"],"originalLanguage":"en","voteCount":900},"related":{"popularity":12}}}),
-        );
+        let metadata = Metadata::parse(&json!({"version":1,"items":{"detail":{"tags":["Comedy"],"originalLanguage":"en","voteCount":900},"related":{"popularity":12}}}).to_string()).unwrap();
+        canonical::normalize_result(Operation::Details, &mut response, None, Some(&metadata));
         assert_eq!(response["plot"], "Native synopsis");
         assert_eq!(response["tags"], json!(["Comedy"]));
         assert_eq!(response["originalLanguage"], "en");
         assert_eq!(response["recommendations"][0]["popularity"], 12);
     }
+
     #[test]
     fn malformed_metadata_does_not_damage_native_cards() {
         let mut response = json!({"items":[{"url":"id"}]});
-        merge(
-            &mut response,
-            &json!({"version":1,"items":{"id":{"tags":[5],"popularity":-1,"voteCount":2.5,"overview":4}}}),
-        );
-        assert_eq!(response, json!({"items":[{"url":"id"}]}));
-        merge(
-            &mut response,
-            &json!({"version":2,"items":{"id":{"overview":"ignored"}}}),
-        );
-        assert_eq!(response, json!({"items":[{"url":"id"}]}));
+        let metadata = Metadata::parse(&json!({"version":1,"items":{"id":{"tags":[5],"popularity":-1,"voteCount":2.5,"overview":4}}}).to_string()).unwrap();
+        canonical::normalize_result(Operation::Search, &mut response, None, Some(&metadata));
+        assert_eq!(response["items"], json!([{"url":"id"}]));
+        assert!(Metadata::parse(r#"{"version":2,"items":{}}"#).is_none());
     }
 }

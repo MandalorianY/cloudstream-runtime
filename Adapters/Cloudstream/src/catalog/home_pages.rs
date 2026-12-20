@@ -1,5 +1,6 @@
 //! Schedule independent home sections on one guest heap, preserving metadata order.
 use super::*;
+use crate::discovery_metadata::Metadata;
 use dexvm::vm::scheduler::{self, EntryPoint, Transport};
 use std::{cell::RefCell, rc::Rc};
 const SIGNATURE: &str = "(ILcom/lagradost/cloudstream3/MainPageRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;";
@@ -131,12 +132,11 @@ impl Runtime {
                     let request =
                         request(self.context.vm(), row).map_err(|e| self.execution_error(e))?;
                     let results = results.clone();
-                    let update = report.then(|| row.clone());
                     entries.push(EntryPoint {
                         roots: vec![object, request.as_obj()],
                         body: Box::new(move |vm| {
                             let bytes = load(vm, object, page, request)?;
-                            let response = publish(vm, position, update.as_ref(), bytes);
+                            let response = publish(vm, position, report, bytes);
                             results.borrow_mut()[position] = response;
                             Ok(JValue::Null)
                         }),
@@ -177,35 +177,39 @@ impl Runtime {
                         .map_err(|e| self.execution_error(e))?;
                 }
                 let bytes = std::mem::take(&mut *result.borrow_mut());
-                responses.push(publish(
-                    self.context.vm(),
-                    position,
-                    report.then_some(row),
-                    bytes,
-                ));
+                responses.push(publish(self.context.vm(), position, report, bytes));
             }
         }
         // Pages now belong to host JSON. Release the last guest response before
         // assembling the output and invoking discovery metadata getters.
         self.collect_idle();
-        let mut response = assemble(rows, responses)?;
-        self.enrich_discovery(object, &mut response);
-        Ok(response)
+        assemble(rows, responses, || self.catalog_metadata(object))
     }
 }
 
 enum HomeRow {
     Encoded(Vec<u8>),
-    Published(Vec<Value>),
+    Decoded(Vec<Value>),
 }
 
-fn assemble(rows: &[Value], responses: Vec<HomeRow>) -> Result<Value, String> {
+fn assemble(
+    rows: &[Value],
+    responses: Vec<HomeRow>,
+    metadata: impl FnOnce() -> Option<Metadata>,
+) -> Result<Value, String> {
+    let responses = responses
+        .into_iter()
+        .enumerate()
+        .map(|(position, response)| match response {
+            HomeRow::Encoded(bytes) => decode_shelves(position, &bytes),
+            HomeRow::Decoded(items) => Ok(items),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let metadata = metadata();
     let mut shelves = Vec::new();
-    for (position, (row, response)) in rows.iter().zip(responses).enumerate() {
-        match response {
-            HomeRow::Encoded(bytes) => append_row(&mut shelves, position, row, &bytes)?,
-            HomeRow::Published(items) => shelves.extend(items),
-        }
+    for (row, mut items) in rows.iter().zip(responses) {
+        canonical::home_shelves(&mut items, metadata.as_ref().zip(row["data"].as_str()));
+        shelves.extend(items);
     }
     Ok(Value::Object(serde_json::Map::from_iter([(
         "shelves".into(),
@@ -213,50 +217,44 @@ fn assemble(rows: &[Value], responses: Vec<HomeRow>) -> Result<Value, String> {
     )])))
 }
 
-fn publish(vm: &Vm, position: usize, row: Option<&Value>, bytes: Vec<u8>) -> HomeRow {
-    let (Some(row), Some(emit)) = (row, vm.event_sink.as_ref()) else {
+fn publish(vm: &Vm, position: usize, report: bool, bytes: Vec<u8>) -> HomeRow {
+    let Some(emit) = vm.event_sink.as_ref().filter(|_| report) else {
         return HomeRow::Encoded(bytes);
     };
     if bytes.len() > 400 * 1024 {
         return HomeRow::Encoded(bytes);
     }
-    let mut shelves = Vec::new();
-    if append_row(&mut shelves, position, row, &bytes).is_err() || shelves.is_empty() {
-        // Preserve final assembly's validation of malformed or null responses.
+    let Ok(mut shelves) = decode_shelves(position, &bytes) else {
+        // Preserve final assembly's validation of malformed responses.
+        return HomeRow::Encoded(bytes);
+    };
+    if shelves.is_empty() {
         return HomeRow::Encoded(bytes);
     }
-    // The callback borrows the event synchronously. Move the cards into it,
-    // then reclaim them for ordered assembly instead of cloning and reparsing.
+    canonical::home_shelves(&mut shelves, None);
+    // The callback borrows the event synchronously. Reuse its cards for final assembly.
     let mut event = json!({"runtimeEvent": {"position": position, "page": {}}});
     event["runtimeEvent"]["page"]["shelves"] = Value::Array(shelves);
-    crate::canonical::normalize(
-        crate::operation::Operation::Home,
-        &mut event["runtimeEvent"]["page"],
-    );
     if serde_json::to_vec(&event).is_ok_and(|data| data.len() < 512 * 1024) {
         emit(&event);
     }
     // Keep compact bytes between tasks in the memory-limited helper and for large rows.
     if vm.execution.memory_pressure.is_none() && bytes.len() <= 32 * 1024 {
         if let Value::Array(items) = event["runtimeEvent"]["page"]["shelves"].take() {
-            return HomeRow::Published(items);
+            return HomeRow::Decoded(items);
         }
     }
     HomeRow::Encoded(bytes)
 }
 
-fn append_row(
-    shelves: &mut Vec<Value>,
-    position: usize,
-    row: &Value,
-    bytes: &[u8],
-) -> Result<(), String> {
+fn decode_shelves(position: usize, bytes: &[u8]) -> Result<Vec<Value>, String> {
     let mut response: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     // Android permits a null HomePageResponse for an individual row.
     // Keep the original positions so later pages merge into the right shelf.
     if response.is_null() {
-        return Ok(());
+        return Ok(Vec::new());
     }
+    let mut shelves = Vec::new();
     let has_next = response["hasNext"].clone();
     for (part, list) in response
         .get_mut("items")
@@ -265,7 +263,8 @@ fn append_row(
         .iter_mut()
         .enumerate()
     {
-        let mut shelf = json!({"id":format!("{position}:{part}"),"title":list["name"],"hasNextPage":has_next,"request":row["data"]});
+        let mut shelf =
+            json!({"id":format!("{position}:{part}"),"title":list["name"],"hasNextPage":has_next});
         shelf["items"] = list
             .get_mut("list")
             .map(Value::take)
@@ -275,7 +274,7 @@ fn append_row(
         }
         shelves.push(shelf);
     }
-    Ok(())
+    Ok(shelves)
 }
 
 #[cfg(test)]
@@ -294,11 +293,12 @@ mod tests {
                 HomeRow::Encoded(b"null".to_vec()),
                 HomeRow::Encoded(br#"{"hasNext":true,"items":[{"name":"B","list":[]}]}"#.to_vec()),
             ],
+            || None,
         )
         .unwrap();
         assert_eq!(page["shelves"][0]["id"], "1:0");
         assert_eq!(page["shelves"][0]["hasNextPage"], true);
-        assert!(assemble(&rows[..1], vec![HomeRow::Encoded(b"{}".to_vec())]).is_err());
+        assert!(assemble(&rows[..1], vec![HomeRow::Encoded(b"{}".to_vec())], || None).is_err());
     }
 
     fn runtime() -> Runtime {
@@ -327,20 +327,24 @@ mod tests {
         vm.event_sink = Some(Arc::new(|_| {}));
         let rows = [json!({"data":"a"}), json!({"data":"b"})];
         let bytes = br#"{"items":[{"name":"A","list":[1]},{"name":"B","list":[2]}]}"#.to_vec();
-        let second = publish(vm, 1, Some(&rows[1]), bytes.clone());
-        assert!(matches!(second, HomeRow::Published(_)));
+        let second = publish(vm, 1, true, bytes.clone());
+        assert!(matches!(second, HomeRow::Decoded(_)));
         let mut padded = bytes.clone();
         padded.resize(33 * 1024, b' ');
-        let first = publish(vm, 0, Some(&rows[0]), padded);
+        let first = publish(vm, 0, true, padded);
         assert!(matches!(first, HomeRow::Encoded(_)));
         let expected = assemble(
             &rows,
             vec![HomeRow::Encoded(bytes.clone()), HomeRow::Encoded(bytes)],
+            || None,
         )
         .unwrap();
-        assert_eq!(assemble(&rows, vec![first, second]).unwrap(), expected);
-        let invalid = publish(vm, 0, Some(&rows[0]), b"{}".to_vec());
-        assert!(assemble(&rows[..1], vec![invalid]).is_err());
+        assert_eq!(
+            assemble(&rows, vec![first, second], || None).unwrap(),
+            expected
+        );
+        let invalid = publish(vm, 0, true, b"{}".to_vec());
+        assert!(assemble(&rows[..1], vec![invalid], || None).is_err());
     }
     #[test]
     fn explicit_sequential_sections_keep_order_and_delay() {

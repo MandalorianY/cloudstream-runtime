@@ -99,7 +99,7 @@ for case in cases:
         preferences={},
         useBundledSDK=True,
         page=1,
-        query="fixture" if case["fixture"] == "concurrent-lookup" else None,
+        query=case.get("query", "fixture" if case["fixture"] == "concurrent-lookup" else None),
         pluginClass="L" + manifest["pluginClassName"].replace(".", "/") + ";",
         expectedFingerprint=hashlib.sha256((root / path).read_bytes()).hexdigest(),
     )
@@ -160,7 +160,7 @@ if sys.platform == "darwin":
         apple = root / "Hosts/Apple"
         sources = [
             str(file)
-            for folder in ("Contracts", "Cloudstream/Contracts", "Cloudstream/Shared")
+            for folder in ("Contracts", "Cloudstream/Contracts", "Cloudstream/Execution")
             for file in sorted((apple / folder).glob("*.swift"))
         ]
         subprocess.run(
@@ -173,7 +173,8 @@ if sys.platform == "darwin":
                 "-I",
                 "Bridge/include",
                 *sources,
-                str(apple / "Shared/RuntimeHelperExecuting.swift"),
+                str(apple / "Execution/RuntimeHostExecuting.swift"),
+                str(apple / "Execution/RuntimeRequestAdmission.swift"),
                 "Tests/Conformance/Runner/AppleProbe.swift",
                 library,
                 *flags,

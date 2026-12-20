@@ -72,14 +72,18 @@ fn response(adapter: &CStr, request: &str, libraries: &[RuntimeBuffer]) -> Value
 
 #[test]
 fn rejects_oversized_requests_before_parsing() {
-    assert_eq!(
-        response(
-            c"cloudstream",
-            &" ".repeat(host::MAX_REQUEST_BYTES + 1),
-            &[]
-        )["error"],
-        "runtime request limit"
-    );
+    let request = " ".repeat(host::MAX_REQUEST_BYTES + 1);
+    let native = host::Invocation {
+        adapter: "cloudstream",
+        package: &[],
+        libraries: &[],
+        request: &request,
+    }
+    .execute(&host::HostCapabilities::default())
+    .unwrap_err();
+    assert_eq!(native.code, status::Status::ResourceLimit);
+    assert_eq!(native.message, "runtime request limit");
+    assert_eq!(response(c"cloudstream", &request, &[]), native.envelope());
 }
 
 #[test]
@@ -156,29 +160,75 @@ fn library_descriptor_and_aggregate_limits() {
             expected
         );
     }
-    let bytes = vec![0u8; host::MAX_LIBRARY_BYTES];
-    let libraries: Vec<_> = (0..3)
-        .map(|_| RuntimeBuffer {
-            data: bytes.as_ptr(),
-            length: bytes.len(),
-        })
-        .collect();
-    assert_eq!(
-        response(c"fixture.echo", "{}", &libraries)["error"],
-        "runtime library limit"
-    );
+    let bytes = vec![0u8; host::MAX_LIBRARY_BYTES + 1];
+    for (libraries, message) in [
+        (vec![&bytes[..]], "runtime buffer limit"),
+        (
+            vec![&bytes[..host::MAX_LIBRARY_BYTES]; 3],
+            "runtime library limit",
+        ),
+        (
+            vec![&[][..]; host::MAX_LIBRARIES + 1],
+            "runtime library limit",
+        ),
+    ] {
+        let native = host::Invocation {
+            adapter: "fixture.echo",
+            package: &[],
+            libraries: &libraries,
+            request: "{}",
+        }
+        .execute(&host::HostCapabilities::default())
+        .unwrap_err();
+        assert_eq!(native.code, status::Status::ResourceLimit);
+        assert_eq!(native.message, message);
+        let descriptors: Vec<_> = libraries
+            .iter()
+            .map(|library| RuntimeBuffer {
+                data: library.as_ptr(),
+                length: library.len(),
+            })
+            .collect();
+        assert_eq!(
+            response(c"fixture.echo", "{}", &descriptors),
+            native.envelope()
+        );
+    }
 }
 
 #[test]
-fn owned_package_releases_the_host_reference_on_success_and_rejection() {
+fn package_size_status_matches_rust_and_releases_the_c_owner() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     unsafe extern "C" fn release(owner: *mut std::ffi::c_void) {
         (*(owner.cast::<AtomicUsize>())).fetch_add(1, Ordering::SeqCst);
     }
 
     let releases = AtomicUsize::new(0);
-    let bytes = [42u8];
-    for (index, length) in [bytes.len(), 64 * 1024 * 1024 + 1].into_iter().enumerate() {
+    let bytes = vec![42; host::MAX_PACKAGE_BYTES + 1];
+    for (index, length) in [host::MAX_PACKAGE_BYTES, bytes.len()]
+        .into_iter()
+        .enumerate()
+    {
+        let native = host::Invocation {
+            adapter: "fixture.echo",
+            package: &bytes[..length],
+            libraries: &[],
+            request: "{}",
+        }
+        .execute(&host::HostCapabilities::default());
+        let expected = if index == 0 {
+            status::Status::Success
+        } else {
+            status::Status::ResourceLimit
+        };
+        assert_eq!(
+            native
+                .as_ref()
+                .map_or_else(|failure| failure.code, |_| status::Status::Success),
+            expected
+        );
+
+        // The synchronous echo fixture does not retain the package.
         let package = ffi_execute::RuntimePackage {
             data: bytes.as_ptr(),
             length,
@@ -199,13 +249,16 @@ fn owned_package_releases_the_host_reference_on_success_and_rejection() {
                 &mut invocation,
                 &Default::default(),
                 &Default::default(),
-            )
-            .data;
+            );
             assert!(invocation.package.data.is_null());
             let response: Value =
-                serde_json::from_slice(CStr::from_ptr(result).to_bytes()).unwrap();
-            er_runtime_string_free(result);
+                serde_json::from_slice(CStr::from_ptr(result.data).to_bytes()).unwrap();
+            er_runtime_string_free(result.data);
             assert_eq!(response.get("error").is_some(), index != 0);
+            assert_eq!(result.code, expected as u32, "{response}");
+            if let Err(failure) = native {
+                assert_eq!(response, failure.envelope());
+            }
         }
         assert_eq!(releases.load(Ordering::SeqCst), index + 1);
     }
@@ -226,6 +279,7 @@ fn public_contract_matches_dispatch_and_fixture_across_both_entry_points() {
         }
     };
     let document = read(crate::er_runtime_contract_json());
+    assert_eq!(document["limits"], document["native"]["invocationLimits"]);
     assert_eq!(document, contract());
     assert_eq!(document["abiVersion"], 2);
     let adapter = &document["adapters"][0];

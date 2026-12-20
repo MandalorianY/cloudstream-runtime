@@ -1,6 +1,8 @@
 [
   { "fixture": "concurrent-lookup", "operation": "discover" },
   { "fixture": "concurrent-lookup", "operation": "search" },
+  { "fixture": "catalog", "operation": "search", "query": "list" },
+  { "fixture": "catalog", "operation": "search", "query": "page" },
   { "fixture": "concurrent-lookup", "operation": "details" },
   { "fixture": "concurrent-lookup", "operation": "streams" },
   { "fixture": "custom-settings", "operation": "preferences" },

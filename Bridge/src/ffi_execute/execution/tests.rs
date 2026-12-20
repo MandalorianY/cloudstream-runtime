@@ -457,3 +457,87 @@ fn expect_finish(rx: &mpsc::Receiver<Event>, expected: Status) {
         Event::Request(..) => panic!("unexpected guest HTTP request"),
     }
 }
+
+#[test]
+fn advisory_headroom_does_not_replace_provider_failure() {
+    struct Pressure {
+        limit: Option<usize>,
+        probes: usize,
+        requests: usize,
+    }
+    unsafe extern "C" fn pressure(bytes: usize, user: *mut c_void) -> i32 {
+        let state = &mut *user.cast::<Pressure>();
+        state.probes += usize::from(bytes == 4 * 1024 * 1024);
+        i32::from(state.limit == Some(bytes))
+    }
+    unsafe extern "C" fn offline(
+        _: *const scheduled::HttpRequest,
+        _: *const RuntimeBuffer,
+        ticket: *mut c_void,
+        user: *mut c_void,
+    ) {
+        if !ticket.is_null() {
+            (*user.cast::<Pressure>()).requests += 1;
+            scheduled::er_runtime_complete_v1(ticket, std::ptr::null(), 0, std::ptr::null(), 0, 0);
+        }
+    }
+    crate::tool_sdk::install().unwrap();
+    let package = include_bytes!("../../../../Tests/Fixtures/catalog.cs3");
+    for (provider, limit, expected) in [
+        (99, None, Status::ProviderFailure),
+        (99, Some(4 * 1024 * 1024), Status::ProviderFailure),
+        (0, Some(4 * 1024 * 1024), Status::Success),
+        (0, Some(0), Status::ResourceLimit),
+    ] {
+        let request = serde_json::json!({"operation":"search","provider":provider,
+            "pluginClass":"Lapp/cloudstream/CatalogFixture;","useBundledSDK":true,
+            "preferences":{},"page":1,"query":"basic"})
+        .to_string();
+        let mut state = Pressure {
+            limit,
+            probes: 0,
+            requests: 0,
+        };
+        let mut invocation = ERInvocation {
+            adapter: c"cloudstream".as_ptr(),
+            package: RuntimePackage {
+                data: package.as_ptr(),
+                length: package.len(),
+                owner: package.as_ptr().cast_mut().cast(),
+                release: Some(release),
+            },
+            request: RuntimeBuffer {
+                data: request.as_ptr(),
+                length: request.len(),
+            },
+            ..Default::default()
+        };
+        let services = ERHostServices {
+            submit: Some(offline),
+            user: std::ptr::from_mut(&mut state).cast(),
+            memory_pressure: Some(pressure),
+            available: crate::status::HTTP,
+            ..Default::default()
+        };
+        let policy = ERExecutionPolicy {
+            granted: crate::status::HTTP,
+            ..Default::default()
+        };
+        let result = unsafe { er_runtime_execute(&mut invocation, &services, &policy) };
+        assert!(!result.data.is_null());
+        let response: serde_json::Value = unsafe {
+            let response = serde_json::from_slice(std::slice::from_raw_parts(
+                result.data.cast::<u8>(),
+                result.length,
+            ));
+            crate::er_runtime_string_free(result.data);
+            response.unwrap()
+        };
+        assert_eq!(result.code, expected as u32, "{response}");
+        assert_eq!(state.probes > 0, limit != Some(0));
+        assert_eq!(state.requests, 0);
+        if expected == Status::ProviderFailure {
+            assert_eq!(response["error"], "provider unavailable");
+        }
+    }
+}

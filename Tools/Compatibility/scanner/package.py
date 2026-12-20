@@ -150,6 +150,8 @@ def run_package(
         "plugin_class": plugin_class,
         "device_evidence": device_evidence,
     }
+    if "catalog_listings" in meta:
+        result["catalog_listings"] = meta["catalog_listings"]
     if fixture:
         result["transport"] = "fixture_replay"
         for gap in result["gaps"]:
@@ -187,24 +189,55 @@ def run_package(
 
 
 def scope_packages(entries, static, maintained_sources, require_current_android):
-    selected = []
-    excluded = Counter()
-    for row in entries:
-        reference = static.get(row["sha256"])
+    def exclusion(row, reference):
         source = (reference or {}).get("source") or source_id(row["url"])
         if maintained_sources and source.lower() not in maintained_sources:
-            excluded["outside_maintained_sources"] += 1
-        elif require_current_android and str(row.get("catalog_status")) == "0":
-            excluded["marked_down_in_catalog"] += 1
-        elif require_current_android and (
-            reference is None or "prerelease" not in reference.get("unresolved", {})
-        ):
-            excluded["no_exact_current_android_reference"] += 1
-        elif require_current_android and any(
-            gap[0] in ("CloudStream SDK", "Extension-local")
-            for gap in reference["unresolved"]["prerelease"]
-        ):
-            excluded["unresolved_on_current_android"] += 1
+            return "outside_maintained_sources"
+        if require_current_android:
+            if str(row.get("catalog_status")) == "0":
+                return "marked_down_in_catalog"
+            if reference is None or "prerelease" not in reference.get("unresolved", {}):
+                return "no_exact_current_android_reference"
+            if any(
+                gap[0] in ("CloudStream SDK", "Extension-local")
+                for gap in reference["unresolved"]["prerelease"]
+            ):
+                return "unresolved_on_current_android"
+        return None
+
+    fields = (
+        "catalog_repo",
+        "url",
+        "internalName",
+        "name",
+        "version",
+        "catalog_status",
+    )
+    packages = {}
+    for row in entries:
+        packages.setdefault(row["sha256"], []).append(row)
+    selected = []
+    excluded = Counter()
+    for fingerprint, listings in packages.items():
+        # A mirror or disabled listing must not make identical eligible bytes unscannable.
+        ordered = sorted(
+            listings, key=lambda row: tuple(str(row.get(field)) for field in fields)
+        )
+        checked = [(row, exclusion(row, static.get(fingerprint))) for row in ordered]
+        representative = next((row for row, reason in checked if reason is None), None)
+        if representative is None:
+            excluded[checked[0][1]] += 1
         else:
-            selected.append(row)
+            selected.append(
+                {
+                    **representative,
+                    "catalog_listings": [
+                        {
+                            **{field: row[field] for field in fields if field in row},
+                            "scope_exclusion": reason,
+                        }
+                        for row, reason in checked
+                    ],
+                }
+            )
     return selected, dict(excluded)

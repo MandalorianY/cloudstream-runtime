@@ -62,6 +62,7 @@
         "url": {"type": "string"},
         "type": {"anyOf": [{"type": "string"}, {"type": "null"}]},
         "mediaKind": {"enum": ["movie", "series", "live"]},
+        "videoFormat": {"const": "short"},
         "posterUrl": {"anyOf": [{"type": "string"}, {"type": "null"}]},
         "posterHeaders": {"anyOf": [{"type": "object", "additionalProperties": {"type": "string"}}, {"type": "null"}]},
         "backgroundPosterUrl": {"anyOf": [{"type": "string"}, {"type": "null"}]},
@@ -265,7 +266,7 @@
     },
     "preferences": {
       "type": "object",
-      "required": ["settings", "requiresAndroidInterface"],
+      "required": ["settings", "requiresAndroidInterface", "restartRequired"],
       "properties": {
         "settings": {
           "type": "array",
@@ -294,7 +295,8 @@
             {"type": "null"}
           ]
         },
-        "requiresAndroidInterface": {"type": "boolean"}
+        "requiresAndroidInterface": {"type": "boolean"},
+        "restartRequired": {"type": "boolean"}
       }
     },
     "event": {

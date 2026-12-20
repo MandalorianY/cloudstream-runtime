@@ -105,10 +105,7 @@ fn run_jobs(
             // Reserve room for a response before increasing overlap. While
             // pressure is high, let active jobs advance and release their
             // state while keeping independent request progress possible.
-            let constrained = current
-                .execution
-                .check_allocation(RESPONSE_HEADROOM)
-                .is_err();
+            let constrained = !current.execution.has_allocation_headroom(RESPONSE_HEADROOM);
             let available_requests = if constrained {
                 CONSTRAINED_HTTP_CONCURRENCY
             } else {
@@ -147,6 +144,7 @@ fn run_jobs(
             }
             jobs.wake_joined_scopes();
             let idle_transport = jobs.in_flight.is_empty() && jobs.pending_requests.is_empty();
+            let mut stack_limited = false;
             if jobs.ready.is_empty()
                 && jobs.in_flight.len() + jobs.pending_requests.len() < available_requests
             {
@@ -155,12 +153,13 @@ fn run_jobs(
                     jobs.take_awaited_job()
                         .or_else(|| jobs.cold.pop_front())
                         .or_else(|| jobs.entries.pop_front())
-                } else if current.execution.check_allocation(STACK_HEADROOM).is_ok() {
+                } else if current.execution.has_allocation_headroom(STACK_HEADROOM) {
                     // Awaited children can release wave after wave of parked parents.
                     // If the broker has no work, allow a queued producer to wake them too.
                     jobs.take_awaited_job()
                         .or_else(|| idle_transport.then(|| jobs.cold.pop_front()).flatten())
                 } else {
+                    stack_limited = !jobs.cold.is_empty();
                     None
                 };
                 if let Some(task) = next {
@@ -191,6 +190,9 @@ fn run_jobs(
                         })
                     {
                         return root_result.take().expect("root has returned");
+                    }
+                    if stack_limited {
+                        return Err(current.execution.allocation_denied(STACK_HEADROOM));
                     }
                     return Err(JvmError::Fatal(format!(
                         "guest coroutines cannot make progress ({} waiting, {} queued)",
@@ -270,7 +272,7 @@ fn run_jobs(
             };
             // Reclaim at a safepoint before materializing a
             // large reply, while all parked stacks have their roots published.
-            let memory_pressure = owned.execution.check_allocation(0).is_err();
+            let memory_pressure = !owned.execution.has_allocation_headroom(0);
             let entered_pressure = constrained && !was_constrained;
             was_constrained = constrained;
             if completed_task

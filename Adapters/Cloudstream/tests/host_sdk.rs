@@ -1,8 +1,8 @@
 //! Exercise the library without cfg(test)'s embedded SDK fixture.
 
-use cloudstream_adapter::operations::{execute, install_sdk, sdk_libraries};
-use extension_runtime_core::HostCapabilities;
-use serde_json::json;
+use cloudstream_adapter::operations::{install_sdk, sdk_libraries, CloudstreamAdapter};
+use extension_runtime_core::{ExtensionAdapter, HostCapabilities};
+use serde_json::{json, Value};
 
 #[test]
 fn pinned_resources_are_atomic_and_shared_across_invocations() {
@@ -27,7 +27,17 @@ fn pinned_resources_are_atomic_and_shared_across_invocations() {
         "pluginClass": "Lapp/cloudstream/CustomSettingsFixture;",
         "useBundledSDK": true
     });
-    let run = || execute(package, &[], &request, &HostCapabilities::default());
+    let invoke = |libraries: &[&[u8]], request: &Value| {
+        CloudstreamAdapter
+            .execute(
+                package,
+                libraries,
+                &request.to_string(),
+                &HostCapabilities::default(),
+            )
+            .map(|wire| serde_json::from_str::<Value>(&wire).unwrap())
+    };
+    let run = || invoke(&[], &request);
     assert!(run().is_err());
     assert!(!install_sdk(files[1..].to_vec()));
     let mut reordered = files.clone();
@@ -42,7 +52,7 @@ fn pinned_resources_are_atomic_and_shared_across_invocations() {
     assert!(!install_sdk(files.clone()));
     let mut explicit = request.clone();
     explicit["useBundledSDK"] = json!(false);
-    let expected = execute(package, &files, &explicit, &HostCapabilities::default()).unwrap();
+    let expected = invoke(&files, &explicit).unwrap();
     std::thread::scope(|scope| {
         let first = scope.spawn(run);
         assert_eq!(run().unwrap(), expected);

@@ -41,6 +41,10 @@ impl Failure {
         out["issue"] = issue;
         out
     }
+
+    pub(crate) fn retain_diagnostics(&mut self, error: extension_runtime_core::AdapterFailure) {
+        self.details = Self::from(error).details;
+    }
 }
 impl std::fmt::Display for Failure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

@@ -3,6 +3,36 @@ import Synchronization
 import Testing
 
 struct RuntimeInProcessTests {
+	@Test("Queued cancellation reports only the reached gates to the waiting task", .timeLimit(.minutes(1)))
+	func admissionTiming() async throws {
+		let host = RuntimeRequestAdmission(capacity: 1)
+		let native = RuntimeRequestAdmission(capacity: 1)
+		let phases = RecordedPhases()
+		try await native.withPermit {
+			let waiting = Task { [host, native, phases] in
+				let observe: @Sendable (RuntimeExecutionPhase, Duration) -> Void = { phase, elapsed in
+					#expect(elapsed >= .zero)
+					phases.values.withLock { $0.append(phase) }
+				}
+				try await RuntimeRequestAdmission.$observeTiming.withValue(observe) {
+					try await host.withPermit(priority: .playback) {
+						try await native.withPermit(phase: .nativeGate) {
+							Issue.record("Cancelled invocation executed")
+						}
+					}
+				}
+			}
+			while await native.queuedCount == 0 {
+				try Task.checkCancellation()
+				await Task.yield()
+			}
+			waiting.cancel()
+			await #expect(throws: CancellationError.self) { try await waiting.value }
+		}
+		try await host.withPermit {}
+		#expect(phases.values.withLock { $0 } == [.hostQueue, .nativeGate])
+	}
+
 	@Test("A pinned snapshot never survives file replacement or removal")
 	func packageReplacement() throws {
 		let cache = RuntimePackageCache()
@@ -34,8 +64,8 @@ struct RuntimeInProcessTests {
 		let client = InProcessRuntimeClient { Probe(network: $0) }
 		let left = Broker()
 		let right = Broker()
-		let request = RuntimeHelperRequest(
-			kind: RuntimeHelperRequest.Kind(rawValue: "example"),
+		let request = RuntimeRequest(
+			kind: RuntimeRequest.Kind(rawValue: "example"),
 			package: Data(),
 			libraries: [],
 			request: Data()
@@ -61,13 +91,13 @@ struct RuntimeInProcessTests {
 
 	@Test("Host replies carry state changes only with a successful bounded response")
 	func replyBounds() async throws {
-		let request = RuntimeHelperRequest(
-			kind: RuntimeHelperRequest.Kind(rawValue: "example"),
+		let request = RuntimeRequest(
+			kind: RuntimeRequest.Kind(rawValue: "example"),
 			package: Data(),
 			libraries: [],
 			request: Data()
 		)
-		for count in [1, RuntimeHelperLimits.response + 1] {
+		for count in [1, RuntimeLimits.response + 1] {
 			let client = InProcessRuntimeClient { _ in ResultProbe(count: count) }
 			let reply = try await client.perform(request)
 			if count == 1 {
@@ -82,22 +112,26 @@ struct RuntimeInProcessTests {
 		}
 	}
 
-	private struct ResultProbe: RuntimeHelperExecuting {
+	private final class RecordedPhases: Sendable {
+		let values = Mutex<[RuntimeExecutionPhase]>([])
+	}
+
+	private struct ResultProbe: RuntimeHostExecuting {
 		let count: Int
 
 		func perform(
-			_: RuntimeHelperRequest,
+			_: RuntimeRequest,
 			isCancelled _: @escaping @Sendable () -> Bool
 		) async throws -> RuntimeExecutionResult {
 			RuntimeExecutionResult(data: Data(repeating: 42, count: count), stateChanged: true)
 		}
 	}
 
-	private struct Probe: RuntimeHelperExecuting {
+	private struct Probe: RuntimeHostExecuting {
 		let network: (any RuntimeHTTPBroker)?
 
 		func perform(
-			_: RuntimeHelperRequest,
+			_: RuntimeRequest,
 			isCancelled: @escaping @Sendable () -> Bool
 		) async throws -> RuntimeExecutionResult {
 			let broker = try #require(network)

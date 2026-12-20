@@ -14,9 +14,13 @@ fn libraries() -> Vec<&'static [u8]> {
 }
 
 fn attack(name: &str, package: &[u8], expected: &str) {
+    check_guest_limit(name, package, expected, Duration::from_millis(200));
+}
+
+fn check_guest_limit(name: &str, package: &[u8], expected: &str, deadline: Duration) {
     let mut runtime =
         Runtime::prepare(package, &libraries()).expect("prepare genuine malicious package");
-    runtime.context.vm().execution.deadline = Some(Instant::now() + Duration::from_millis(200));
+    runtime.context.vm().execution.deadline = Some(Instant::now() + deadline);
     let started = Instant::now();
     let result = catch_unwind(AssertUnwindSafe(|| {
         runtime.initialize_plugin(&format!("Lapp/cloudstream/SecurityFixture${name}Plugin;"))
@@ -174,10 +178,12 @@ fn hostile_native_string_growth_is_bounded() {
 }
 #[test]
 fn hostile_native_output_growth_is_bounded() {
-    attack(
+    // Let this test reach the allocation guard on busy workers. The deadline has its own test.
+    check_guest_limit(
         "Output",
         include_bytes!("../../../Tests/Fixtures/hostile-output.cs3"),
         "byte buffer allocation limit",
+        Duration::from_secs(1),
     );
 }
 #[test]

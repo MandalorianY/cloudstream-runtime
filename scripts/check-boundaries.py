@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check runtime dependency direction and reject dependencies on a consuming app."""
 
+import argparse
 from pathlib import Path
 import re
 import sys
@@ -10,9 +11,10 @@ ROOT = Path(__file__).resolve().parent.parent
 PORTABLE_RUST = ("Core", "Adapters", "Bridge", "Libraries")
 
 
-def check(root):
+def check(root, generated_fixtures=()):
     root = root.resolve()
     errors = []
+    declared_fixtures = {root / "Tests/Fixtures" / name for name in generated_fixtures}
 
     def report(path, number, message):
         errors.append(f"{path.relative_to(root)}:{number}: {message}")
@@ -74,7 +76,7 @@ def check(root):
                 )
                 # The OS extension monitor exposes registration changes through Observation.
                 system_discovery = (
-                    path == root / "Hosts/Apple/iOS/Client/RuntimeHelperDiscovery.swift"
+                    path == root / "Hosts/Apple/Execution/Isolated/Client/RuntimeHelperDiscovery.swift"
                 )
                 if path.suffix in [".swift", ".template"]:
                     for module in modules:
@@ -130,8 +132,8 @@ def check(root):
                         )
                 if (
                     path.is_relative_to(root / "Hosts/Apple")
-                    and not path.is_relative_to(root / "Hosts/Apple/iOS")
-                    and not path.is_relative_to(apple_adapter / "iOS")
+                    and not path.is_relative_to(root / "Hosts/Apple/Execution/Isolated")
+                    and not path.is_relative_to(apple_adapter / "Execution/Isolated")
                 ):
                     if re.search(
                         r"\bimport\s+(XPC|Darwin|ExtensionFoundation)\b", line
@@ -178,8 +180,16 @@ def check(root):
             for match in re.finditer(
                 r'include_(?:bytes|str)!\s*\(\s*"([^"]+)"', contents
             ):
-                resource = (path.parent / match.group(1)).resolve()
-                if not resource.is_relative_to(root) or not resource.is_file():
+                candidate = path.parent / match.group(1)
+                resource = candidate.resolve()
+                will_generate = (
+                    resource in declared_fixtures
+                    and not candidate.is_symlink()
+                    and not resource.exists()
+                )
+                if not resource.is_relative_to(root) or (
+                    not resource.is_file() and not will_generate
+                ):
                     report(
                         path,
                         contents.count("\n", 0, match.start()) + 1,
@@ -242,7 +252,22 @@ def check(root):
 
 
 def main():
-    errors = check(ROOT)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--allow-unbuilt-fixtures",
+        action="store_true",
+        help="Permit missing, inventory-declared generated fixtures for a product source check",
+    )
+    args = parser.parse_args()
+    fixtures = ()
+    if args.allow_unbuilt_fixtures:
+        from fixture_inventory import fixture_names
+
+        try:
+            fixtures = fixture_names()
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"Could not read the generated fixture inventory: {error}\n")
+    errors = check(ROOT, fixtures)
     if errors:
         sys.stderr.write("\n".join(errors) + "\n")
         return 1

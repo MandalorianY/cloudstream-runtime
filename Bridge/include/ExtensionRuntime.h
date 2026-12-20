@@ -77,7 +77,8 @@ typedef int32_t (*ERTimezoneOffset)(int64_t epochMillis, void *user);
 // Execute on a worker; different invocations and callbacks can overlap. available
 // describes the broker; granted and required are invocation-local. A missing
 // requirement fails before guest execution. Return nonzero from cancelled to stop.
-// Package 64 MiB, request 1 MiB, up to 16 libraries (32 MiB each, 64 MiB total).
+// Invocation sizes are limited by ER_MAX_*; valid inputs over those limits return
+// ER_RESOURCE_LIMIT. Malformed package ownership returns ER_INVALID_PACKAGE.
 // ERResult.code is authoritative. missing is the mask of unmet requirements.
 // Free result.data once via er_runtime_string_free. length excludes the NUL.
 ERResult er_runtime_execute(ERInvocation *invocation, const ERHostServices *services,

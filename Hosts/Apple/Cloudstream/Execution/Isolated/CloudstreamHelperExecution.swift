@@ -4,41 +4,52 @@ import Synchronization
 import XPC
 
 /// The signed helper forwards callbacks through the injected XPC broker.
-struct CloudstreamHelperExecution: RuntimeHelperExecuting {
+struct CloudstreamHelperExecution: RuntimeHostExecuting {
 	private let session: XPCSession
 	private let memory: HelperMemoryPressure
+	private let availableServices: RuntimeServices
 
-	static func factory() -> @Sendable (XPCSession) -> any RuntimeHelperExecuting {
+	static func factory() -> @Sendable (XPCSession, RuntimeServices) -> any RuntimeHostExecuting {
 		let memory = HelperMemoryPressure()
-		return { CloudstreamHelperExecution(session: $0, memory: memory) }
+		return { CloudstreamHelperExecution(session: $0, memory: memory, availableServices: $1) }
 	}
 
 	func perform(
-		_ request: RuntimeHelperRequest,
+		_ request: RuntimeRequest,
 		isCancelled: @escaping @Sendable () -> Bool
 	) async throws -> RuntimeExecutionResult {
 		try await CloudstreamRuntimeExecution(
-			network: HelperNetworkExchange(session: session, memory: memory, isCancelled: isCancelled),
+			network: HelperNetworkExchange(
+				session: session,
+				memory: memory,
+				isCancelled: isCancelled,
+				availableServices: availableServices
+			),
 			storageRoot: FileManager.default
 				.urls(for: .applicationSupportDirectory, in: .userDomainMask)
 				.first?
 				.appending(component: "CloudstreamExtensionFiles", directoryHint: .isDirectory),
+			executor: .isolated,
 			shouldStop: { memory.shouldStop(reserving: $0) },
 			shouldStopExactAllocation: { memory.shouldStop(reserving: $0, exact: true) }
 		).perform(request, isCancelled: isCancelled)
 	}
 }
 private final class HelperNetworkExchange: RuntimeHTTPBroker {
-	var availableServices: RuntimeServices {
-		.all
-	}
+	let availableServices: RuntimeServices
 	private let session: XPCSession
 	private let memory: HelperMemoryPressure
 	private let isCancelled: @Sendable () -> Bool
-	init(session: XPCSession, memory: HelperMemoryPressure, isCancelled: @escaping @Sendable () -> Bool) {
+	init(
+		session: XPCSession,
+		memory: HelperMemoryPressure,
+		isCancelled: @escaping @Sendable () -> Bool,
+		availableServices: RuntimeServices
+	) {
 		self.session = session
 		self.memory = memory
 		self.isCancelled = isCancelled
+		self.availableServices = availableServices
 	}
 	func cancel() {}
 	func submit(_ input: RuntimeTransportInput, finish: @escaping RuntimeTransportCompletion) {

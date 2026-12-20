@@ -11,7 +11,7 @@ struct RuntimeHelperContractTests {
 			host: RuntimeHelperTestSupport.configuration,
 			launcher: launcher
 		)
-		let request = RuntimeHelperRequest(kind: .archive, package: Data(), libraries: [], request: Data())
+		let request = RuntimeRequest(kind: .archive, package: Data(), libraries: [], request: Data())
 		let first = Task { try await client.perform(request) }
 		await launcher.waitUntilLaunched()
 		first.cancel()
@@ -30,8 +30,8 @@ struct RuntimeHelperContractTests {
 		.enabled(if: RuntimeHelperTestSupport.isEmbedded)
 	)
 	func unsupportedOperation() async throws {
-		let request = RuntimeHelperRequest(
-			kind: RuntimeHelperRequest.Kind(rawValue: "fixture.unknown"),
+		let request = RuntimeRequest(
+			kind: RuntimeRequest.Kind(rawValue: "fixture.unknown"),
 			package: Data(),
 			libraries: [],
 			request: Data()

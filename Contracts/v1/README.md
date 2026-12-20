@@ -125,10 +125,11 @@ explicitly. Never silently substitute a successful response.
 
 ### Policy and contract generation
 
-[Native contract](native.json) defines the records, service masks, timezone modes
-and [statuses](STATUS.md). Run `python3 scripts/generate-native.py` from the runtime
-root. It emits Rust and C records, Swift status, service and issue types, and the
-[issue schema](error.schema.json). Standalone verification checks generated files.
+[Native contract](native.json) defines the records, invocation byte limits,
+service masks, timezone modes and [statuses](STATUS.md). Run
+`python3.14 scripts/generate-native.py` from the runtime root. It emits Rust and C
+records, shared invocation sizes for Rust, C and Swift, and status and issue
+types. Standalone verification checks the generated files and [issue schema](error.schema.json).
 
 The compiled service vocabulary is not permission. For each invocation advertise
 only installed brokers (`available`), select allowed services (`granted`) and
@@ -154,6 +155,8 @@ invocation state. Request and library bytes are copied at admission. Keep callba
 state alive until synchronous return, handle destruction or the executor's terminal callback. Supply request JSON as an `ERRuntimeBuffer` of borrowed
 UTF-8 bytes, without a trailing NUL. Initialize every field of `ERInvocation`, `ERHostServices` and `ERExecutionPolicy` (zero-initialization denies all services).
 Rebuild native clients against the matching pre-release header.
+An otherwise valid input above a native size ceiling returns `ER_RESOURCE_LIMIT`.
+Invalid package ownership still returns `ER_INVALID_PACKAGE`.
 
 - `available`: bitwise OR of ER_HTTP, ER_BROWSER (includes cookie commands),
   ER_SOCKET, ER_ENVIRONMENT, ER_MEDIA and ER_EVENTS. Nonzero requires submit.

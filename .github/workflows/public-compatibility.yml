@@ -27,28 +27,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - name: Restore source-built SDK
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: Resources/Cloudstream/*.dex
-          key: runtime-sdk-build-v1-${{ hashFiles('Adapters/Cloudstream/SDK/**', 'Adapters/Cloudstream/service-providers.json', 'scripts/sdk_build.py', 'scripts/sdk_inventory.py', 'scripts/build-sdk-libraries.py', 'scripts/android_sdk.py', 'Tools/Compatibility/Dockerfile') }}
-      - name: Verify or build SDK bundle
-        env:
-          SDK_GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          if ! python3.14 scripts/sdk_inventory.py --check; then
-            docker buildx build --target sdk-bundle --file Tools/Compatibility/Dockerfile \
-              --secret id=sdk_github_token,env=SDK_GITHUB_TOKEN \
-              --output type=local,dest=Resources/Cloudstream .
-            python3.14 scripts/sdk_inventory.py --check
-          fi
-      - name: Share verified SDK
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: runtime-sdk
-          path: Resources/Cloudstream/*.dex
-          if-no-files-found: error
-          retention-days: 1
+      - name: Prepare verified SDK bundle
+        uses: ./.github/actions/prepare-sdk
 
   scan:
     needs: sdk

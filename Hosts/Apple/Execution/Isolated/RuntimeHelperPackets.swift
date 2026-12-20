@@ -4,7 +4,9 @@ import XPC
 /// Validate untrusted helper data before exposing it to Foundation or decoding JSON.
 enum RuntimeHelperPackets {
 	enum Kind: Int64 { case http = 1, completed, httpResponse }
-	private static let failures: [RuntimeHelperReply.Failure] = [
+	// XPC v2 requires the invoking broker's capabilities. The generic request stays v1.
+	private static let requestVersion: Int64 = 2
+	private static let failures: [RuntimeReply.Failure] = [
 		.invalidArchive,
 		.unsupportedArchive,
 		.tooLarge,
@@ -145,7 +147,7 @@ enum RuntimeHelperPackets {
 	}
 	static func httpResponse(_ reply: RuntimeTransportReply) -> XPCDictionary {
 		guard reply.header.count <= 1024 * 1024,
-		      (reply.body?.count ?? 0) <= RuntimeHelperLimits.callbackBody else {
+		      (reply.body?.count ?? 0) <= RuntimeLimits.callbackBody else {
 			return packet(kind: .httpResponse, data: Data())
 		}
 		let result = packet(kind: .httpResponse, data: reply.header)
@@ -165,18 +167,19 @@ enum RuntimeHelperPackets {
 				return RuntimeTransportReply(header: header)
 			}
 			guard xpc_get_type(value) == XPC_TYPE_DATA,
-			      xpc_data_get_length(value) <= RuntimeHelperLimits.callbackBody,
+			      xpc_data_get_length(value) <= RuntimeLimits.callbackBody,
 			      permits(xpc_data_get_length(value)),
-			      let body = bytes(value, maximum: RuntimeHelperLimits.callbackBody) else {
+			      let body = bytes(value, maximum: RuntimeLimits.callbackBody) else {
 				return .unavailable
 			}
 			return RuntimeTransportReply(header: header, body: body)
 		}
 	}
-	static func request(_ request: RuntimeHelperRequest) -> XPCDictionary {
+	static func request(_ request: RuntimeRequest, availableServices: RuntimeServices = []) -> XPCDictionary {
 		var packet = XPCDictionary()
 		packet["operation"] = request.kind.rawValue
-		packet["version"] = Int64(request.version)
+		packet["version"] = request.version == 1 ? requestVersion : 0
+		packet["services"] = UInt64(availableServices.rawValue)
 		if let digest = request.fingerprint {
 			packet["digest"] = digest
 		}
@@ -199,7 +202,7 @@ enum RuntimeHelperPackets {
 		}
 		return packet
 	}
-	static func request(_ packet: XPCDictionary) -> RuntimeHelperRequest? {
+	static func request(_ packet: XPCDictionary) -> (invocation: RuntimeRequest, availableServices: RuntimeServices)? {
 		packet.withUnsafeUnderlyingDictionary { dictionary in
 			for (key, limit) in [("digest", 64), ("identity", 4096)] {
 				if let field = xpc_dictionary_get_value(dictionary, key) {
@@ -209,29 +212,31 @@ enum RuntimeHelperPackets {
 					}
 				}
 			}
-			guard xpc_dictionary_get_count(dictionary) <= 8,
+			guard xpc_dictionary_get_count(dictionary) <= 9,
 			      let operation = xpc_dictionary_get_value(dictionary, "operation"),
 			      xpc_get_type(operation) == XPC_TYPE_STRING,
-			      xpc_string_get_length(operation) <= RuntimeHelperLimits.operation,
+			      xpc_string_get_length(operation) <= RuntimeLimits.operation,
 			      let kind: String = packet["operation"],
-			      let version: Int = packet["version"], version == 1,
+			      let version: Int64 = packet["version"], version == requestVersion,
+			      let bits: UInt64 = packet["services"], let services = UInt32(exactly: bits),
+			      services & ~RuntimeServices.all.rawValue == 0,
 			      let libraries = xpc_dictionary_get_value(dictionary, "libraries"),
 			      xpc_get_type(libraries) == XPC_TYPE_ARRAY,
-			      xpc_array_get_count(libraries) <= RuntimeHelperLimits.libraryCount else {
+			      xpc_array_get_count(libraries) <= RuntimeLimits.libraryCount else {
 				return nil
 			}
 			let packageObject = xpc_dictionary_get_value(dictionary, "package")
 			let requestObject = xpc_dictionary_get_value(dictionary, "request")
-			guard let package = bytes(packageObject, maximum: RuntimeHelperLimits.package),
-			      let request = bytes(requestObject, maximum: RuntimeHelperLimits.request) else {
+			guard let package = bytes(packageObject, maximum: RuntimeLimits.package),
+			      let request = bytes(requestObject, maximum: RuntimeLimits.request) else {
 				return nil
 			}
 			var data: [Data] = []
-			var remaining = RuntimeHelperLimits.libraries
+			var remaining = RuntimeLimits.libraries
 			for index in 0 ..< xpc_array_get_count(libraries) {
 				guard let library = bytes(
 					xpc_array_get_value(libraries, index),
-					maximum: min(remaining, RuntimeHelperLimits.library)
+					maximum: min(remaining, RuntimeLimits.library)
 				) else {
 					return nil
 				}
@@ -242,17 +247,16 @@ enum RuntimeHelperPackets {
 			if timeout == nil, xpc_dictionary_get_value(dictionary, "timeout") != nil {
 				return nil
 			}
-			let value = RuntimeHelperRequest(
-				kind: RuntimeHelperRequest.Kind(rawValue: kind),
+			let value = RuntimeRequest(
+				kind: RuntimeRequest.Kind(rawValue: kind),
 				package: package,
 				libraries: data,
 				request: request,
-				version: version,
 				fingerprint: packet["digest"],
 				storageIdentity: packet["identity"],
 				executionTimeoutMillis: timeout
 			)
-			return value.isBounded ? value : nil
+			return value.isBounded ? (value, RuntimeServices(rawValue: services)) : nil
 		}
 	}
 	static func accepted(_ accepted: Bool, processID: Int32) -> XPCDictionary {
@@ -261,7 +265,7 @@ enum RuntimeHelperPackets {
 		packet["pid"] = processID
 		return packet
 	}
-	static func completed(_ reply: RuntimeHelperReply) -> XPCDictionary {
+	static func completed(_ reply: RuntimeReply) -> XPCDictionary {
 		var packet = packet(kind: .completed, data: reply.data)
 		packet["pid"] = reply.processID
 		packet["changed"] = reply.stateChanged
@@ -271,14 +275,14 @@ enum RuntimeHelperPackets {
 		packet["failure"] = Int64(reply.failure.flatMap { failures.firstIndex(of: $0).map { $0 + 1 } } ?? 0)
 		return packet
 	}
-	static func reply(_ packet: XPCDictionary) -> RuntimeHelperReply? {
+	static func reply(_ packet: XPCDictionary) -> RuntimeReply? {
 		guard kind(packet) == .completed, let pid: Int32 = packet["pid"], pid > 0,
 		      let failure: Int64 = packet["failure"], (0 ... Int64(failures.count)).contains(failure),
 		      let changed: Bool = packet["changed"],
-		      let data = bytes(packet, maximum: RuntimeHelperLimits.response, maximumFields: 6) else {
+		      let data = bytes(packet, maximum: RuntimeLimits.response, maximumFields: 6) else {
 			return nil
 		}
-		return RuntimeHelperReply(
+		return RuntimeReply(
 			data: data,
 			failure: failure == 0 ? nil : failures[Int(failure) - 1],
 			processID: pid,

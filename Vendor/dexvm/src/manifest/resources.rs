@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::mem::size_of;
 
 use super::{chunk_header, parse_string_pool, pool_size, u16_at, u32_at, ManifestError};
 
@@ -28,6 +29,13 @@ pub struct ResourceTable {
     values: Vec<String>,
     /// `type id -> entry index -> resolved entry`.
     types: HashMap<u8, HashMap<u32, ResEntry>>,
+    text_arrays: HashMap<u32, Vec<TextItem>>,
+}
+
+#[derive(Debug)]
+enum TextItem {
+    Pool(u32),
+    Ref(u32),
 }
 
 /// Android `Res_value` data types (the ones relevant here).
@@ -40,6 +48,41 @@ pub(super) mod res_type {
 }
 
 impl ResourceTable {
+    /// Cache weight of the decoded table, including strings expanded from the pool.
+    pub(crate) fn cache_weight(&self) -> usize {
+        fn map_size<K, V>(values: &HashMap<K, V>) -> usize {
+            values.capacity() * 2 * (size_of::<(K, V)>() + 1)
+        }
+        let names = self
+            .identifiers
+            .keys()
+            .map(|(kind, name)| kind.capacity() + name.capacity())
+            .sum::<usize>();
+        let entries = self.types.values().map(|entries| {
+            map_size(entries)
+                + entries
+                    .values()
+                    .filter_map(|value| match value {
+                        ResEntry::Str(text) => Some(text.capacity()),
+                        _ => None,
+                    })
+                    .sum::<usize>()
+        });
+        size_of::<Self>()
+            + map_size(&self.identifiers)
+            + names
+            + self.values.capacity() * size_of::<String>()
+            + self.values.iter().map(String::capacity).sum::<usize>()
+            + map_size(&self.types)
+            + entries.sum::<usize>()
+            + map_size(&self.text_arrays)
+            + self
+                .text_arrays
+                .values()
+                .map(|items| items.capacity() * size_of::<TextItem>())
+                .sum::<usize>()
+    }
+
     /// Parses the binary resource table. The container-relative layout is:
     /// a table-level string pool, then one package chunk holding the type
     /// and key string pools plus the per-type entry chunks.
@@ -87,14 +130,55 @@ impl ResourceTable {
     pub fn resolve(&self, resource_id: u32) -> Option<&ResEntry> {
         let mut current = resource_id;
         for _ in 0..8 {
-            let type_id = ((current >> 16) & 0xff) as u8;
-            let entry = current & 0xffff;
-            let value = self.types.get(&type_id)?.get(&entry)?;
+            let value = self.entry(current)?;
             if let ResEntry::Ref(next) = value {
                 current = *next;
                 continue;
             }
             return Some(value);
+        }
+        None
+    }
+
+    fn entry(&self, id: u32) -> Option<&ResEntry> {
+        self.types.get(&((id >> 16) as u8))?.get(&(id & 0xffff))
+    }
+
+    /// The labels or values of an Android string-array in document order.
+    pub fn text_array(&self, mut id: u32) -> Option<Vec<&str>> {
+        let package = id >> 24;
+        for _ in 0..8 {
+            if let Some(items) = self.text_arrays.get(&id) {
+                return items
+                    .iter()
+                    .map(|item| match item {
+                        TextItem::Pool(index) => {
+                            self.values.get(*index as usize).map(String::as_str)
+                        }
+                        TextItem::Ref(reference) => {
+                            let mut reference = *reference;
+                            for _ in 0..8 {
+                                if reference >> 24 != package {
+                                    return None;
+                                }
+                                match self.entry(reference)? {
+                                    ResEntry::Str(text) => return Some(text.as_str()),
+                                    ResEntry::Ref(alias) => reference = *alias,
+                                    _ => return None,
+                                }
+                            }
+                            None
+                        }
+                    })
+                    .collect();
+            }
+            let ResEntry::Ref(alias) = self.entry(id)? else {
+                return None;
+            };
+            if *alias >> 24 != package {
+                return None;
+            }
+            id = *alias;
         }
         None
     }
@@ -186,6 +270,7 @@ fn parse_type_chunk(
     }
     let offsets_at = off + 20 + config_size;
     let entries = table.types.entry(type_id).or_default();
+    let kind = type_names.get(type_id as usize - 1);
     for i in 0..entry_count {
         if offsets_at + 4 * i + 4 > end {
             return Err(ManifestError::Parse("entry offsets overrun".into()));
@@ -195,14 +280,18 @@ fn parse_type_chunk(
         if entry_at + 16 > end {
             continue;
         }
-        if let (Some(kind), Some(name)) = (
-            type_names.get(type_id as usize - 1),
-            key_names.get(u32_at(data, entry_at + 4) as usize),
-        ) {
-            table.identifiers.insert(
-                (kind.clone(), name.clone()),
-                (package_id << 24) | ((type_id as u32) << 16) | i as u32,
-            );
+        let id = (package_id << 24) | ((type_id as u32) << 16) | i as u32;
+        if let (Some(kind), Some(name)) = (kind, key_names.get(u32_at(data, entry_at + 4) as usize))
+        {
+            table.identifiers.insert((kind.clone(), name.clone()), id);
+        }
+        if u16_at(data, entry_at + 2) & 1 != 0 {
+            if kind.is_some_and(|kind| kind == "array") && !table.text_arrays.contains_key(&id) {
+                if let Some(items) = parse_text_array(&data[entry_at..end]) {
+                    table.text_arrays.insert(id, items);
+                }
+            }
+            continue;
         }
         // ResTable_entry: size u16, flags u16, key u32, then Res_value.
         let (vsize, _vres0, vtype, vdata) = {
@@ -242,4 +331,29 @@ fn parse_type_chunk(
         entries.entry(i as u32).or_insert(entry);
     }
     Ok(())
+}
+
+fn parse_text_array(entry: &[u8]) -> Option<Vec<TextItem>> {
+    // ResTable_map_entry has a 16-byte header. Each map's named value is 12 bytes.
+    let header = entry.get(..16)?;
+    let start = u16_at(header, 0) as usize;
+    let count = u32_at(header, 12) as usize;
+    if start < 16 || count > 512 {
+        return None;
+    }
+    entry
+        .get(start..start + count * 12)?
+        .chunks_exact(12)
+        .map(|item| {
+            if u16_at(item, 4) != 8 {
+                return None;
+            }
+            let value = u32_at(item, 8);
+            match item[7] {
+                res_type::STRING => Some(TextItem::Pool(value)),
+                res_type::REFERENCE => Some(TextItem::Ref(value)),
+                _ => None,
+            }
+        })
+        .collect()
 }

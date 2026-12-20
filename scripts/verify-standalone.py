@@ -247,14 +247,14 @@ def main():
             fixture = runtime / "Adapters/FixtureHost"
             fixture.mkdir()
             (fixture / "FixtureExecution.swift").write_text("""import Foundation
-struct FixtureExecution: RuntimeHelperExecuting {
-    func perform(_ request: RuntimeHelperRequest, isCancelled: @escaping @Sendable () -> Bool) throws -> RuntimeExecutionResult {
+struct FixtureExecution: RuntimeHostExecuting {
+    func perform(_ request: RuntimeRequest, isCancelled: @escaping @Sendable () -> Bool) throws -> RuntimeExecutionResult {
         RuntimeExecutionResult(data: request.request)
     }
 }
 """)
             (fixture / "host.json").write_text(
-                '{"clientSources": [], "helperSources": ["FixtureExecution.swift"], "executionFactory": "{ _ in FixtureExecution() }"}'
+                '{"clientSources": [], "helperSources": ["FixtureExecution.swift"], "executionFactory": "{ _, _ in FixtureExecution() }"}'
             )
             subprocess.run(
                 [

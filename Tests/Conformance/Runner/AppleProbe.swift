@@ -63,7 +63,7 @@ enum AppleProbe {
 				throw RuntimeHostError.unavailable
 			}
 			let cancelled = item["cancelled"] as? Bool == true
-			let request = try RuntimeHelperRequest(
+			let request = try RuntimeRequest(
 				kind: .execute,
 				package: Data(contentsOf: URL(fileURLWithPath: archive)),
 				libraries: [],

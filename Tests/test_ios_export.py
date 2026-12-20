@@ -29,7 +29,7 @@ class IOSExportTests(unittest.TestCase):
                 {
                     "clientSources": list(client),
                     "helperSources": list(helper),
-                    "executionFactory": "{ _ in FixtureExecution() }",
+                    "executionFactory": "{ _, _ in FixtureExecution() }",
                 }
             )
         )
@@ -101,7 +101,7 @@ class IOSExportTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_duplicate_source_is_rejected_before_writing(self):
-        self.define(client=["../../Hosts/Apple/Contracts/RuntimeHelperWire.swift"])
+        self.define(client=["../../Hosts/Apple/Contracts/RuntimeWire.swift"])
         result = self.export()
         self.assertIn("Duplicate exported", result.stderr)
         self.assertFalse(self.client.exists())
@@ -120,7 +120,7 @@ class IOSExportTests(unittest.TestCase):
 
     def test_unmanaged_source_is_preserved(self):
         self.client.mkdir()
-        source = self.client / "RuntimeHelperWire.swift"
+        source = self.client / "RuntimeWire.swift"
         source.write_text("// Consumer-owned code\n")
         before = self.snapshot()
         self.assertNotEqual(self.export().returncode, 0)

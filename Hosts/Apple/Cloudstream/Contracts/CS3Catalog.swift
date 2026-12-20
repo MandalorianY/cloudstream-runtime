@@ -67,6 +67,7 @@ struct CS3SearchItem: Decodable {
 	let url: String
 	let type: String?
 	let mediaKind: String?
+	let videoFormat: String?
 	let posterUrl: String?
 	let year: Int?
 	let normalizedRating: Double?

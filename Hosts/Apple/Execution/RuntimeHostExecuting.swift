@@ -2,33 +2,33 @@ import Foundation
 import Synchronization
 
 /// The host owns process control; the injected adapter owns operation semantics.
-protocol RuntimeHelperExecuting: Sendable {
-	func perform(_ request: RuntimeHelperRequest, isCancelled: @escaping @Sendable () -> Bool) async throws
+protocol RuntimeHostExecuting: Sendable {
+	func perform(_ request: RuntimeRequest, isCancelled: @escaping @Sendable () -> Bool) async throws
 		-> RuntimeExecutionResult
 }
 
-extension RuntimeHelperExecuting {
+extension RuntimeHostExecuting {
 	/// Both hosts apply the same response limits and failure mapping.
 	func boundedReply(
-		_ request: RuntimeHelperRequest,
+		_ request: RuntimeRequest,
 		processID: Int32,
 		isCancelled: @escaping @Sendable () -> Bool
-	) async -> RuntimeHelperReply {
+	) async -> RuntimeReply {
 		do {
 			let result = try await perform(request, isCancelled: isCancelled)
-			guard result.data.count <= RuntimeHelperLimits.response else {
-				throw RuntimeHelperReply.Failure.tooLarge
+			guard result.data.count <= RuntimeLimits.response else {
+				throw RuntimeReply.Failure.tooLarge
 			}
-			return RuntimeHelperReply(
+			return RuntimeReply(
 				data: result.data,
 				failure: nil,
 				processID: processID,
 				stateChanged: result.stateChanged
 			)
 		} catch {
-			return RuntimeHelperReply(
+			return RuntimeReply(
 				data: Data(),
-				failure: (error as? RuntimeHelperReply.Failure) ?? .unavailable,
+				failure: (error as? RuntimeReply.Failure) ?? .unavailable,
 				processID: processID
 			)
 		}

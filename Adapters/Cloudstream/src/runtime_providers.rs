@@ -1,6 +1,40 @@
 //! Provider discovery metadata and calls into registered providers and extractors.
 use super::*;
 
+const LOAD_SIGNATURE: &str =
+    "(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;";
+
+fn is_relative_detail_url(locator: &str) -> bool {
+    let value = locator.trim_start();
+    // Keep serialized identities and explicit provider schemes byte-for-byte.
+    !value.is_empty()
+        && !value.starts_with(['{', '[', '"'])
+        && !value.starts_with("http")
+        && !value.split_once(':').is_some_and(|(scheme, _)| {
+            scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        })
+}
+
+fn resolve_detail_url(vm: &mut Vm, receiver: JValue, original: JValue) -> Result<JValue, JvmError> {
+    let resolved = vm.invoke_static(
+        "Lcom/lagradost/cloudstream3/MainAPIKt;",
+        "fixUrl",
+        "(Lcom/lagradost/cloudstream3/MainAPI;Ljava/lang/String;)Ljava/lang/String;",
+        vec![receiver, original],
+    )?;
+    // A provider without a web base can still use opaque keys (default mainUrl is NONE).
+    let has_web_base = vm
+        .str_ref_of_jvalue(resolved)
+        .and_then(|value| value.split_once("://"))
+        .is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+        });
+    Ok(if has_web_base { resolved } else { original })
+}
+
 impl Runtime {
     pub fn search(&mut self, index: usize, query: &str, page: i32) -> Result<Value, String> {
         self.search_with_transport(index, query, page, None, || {})
@@ -27,6 +61,7 @@ impl Runtime {
     ) -> Result<Value, String> {
         let object = *self.providers.get(index).ok_or("provider unavailable")?;
         self.begin_provider_operation();
+        crate::newpipe::search_shorts::begin(self.context.vm());
         let query = self.context.vm().alloc_string(query);
         let args = vec![query, JValue::Int(page), JValue::Null];
         let signature = "(Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;";
@@ -37,9 +72,17 @@ impl Runtime {
         } else {
             self.context.invoke_on(object, "search", signature, &args)
         };
+        let shorts = crate::newpipe::search_shorts::finish(self.context.vm());
         let value = execution.map_err(|error| self.execution_error(error))?;
         let mut response = self.take_guest_json(value)?;
-        self.enrich_discovery(object, &mut response);
+        let metadata = self.catalog_metadata(object);
+        canonical::normalize_result(
+            operation::Operation::Search,
+            &mut response,
+            None,
+            metadata.as_ref(),
+        );
+        crate::newpipe::search_shorts::annotate(&mut response, &shorts);
         Ok(response)
     }
     pub fn details(&mut self, index: usize, url: &str) -> Result<Value, String> {
@@ -57,44 +100,63 @@ impl Runtime {
     ) -> Result<Value, String> {
         let object = *self.providers.get(index).ok_or("provider unavailable")?;
         self.begin_provider_operation();
+        if scoped_season.is_some() && !self.supports_scoped_details(object) {
+            return Ok(Value::Null);
+        }
+        let relative = is_relative_detail_url(url);
+        let locator = url;
         let url = self.context.vm().alloc_string(url);
-        let preview = if report_details {
-            detail_callbacks::invocation(self.context.vm(), object, url, preferred_season)
-                .map_err(|error| format!("{error:?}"))?
-        } else {
-            None
-        };
-        let (method, signature, args) = if let Some(season) = scoped_season {
-            if !self.supports_scoped_details(object) {
-                return Ok(Value::Null);
+        crate::newpipe::detail_lengths::begin(self.context.vm(), url);
+        let load = move |vm: &mut Vm| {
+            let receiver = JValue::Obj(object);
+            let url = if relative {
+                resolve_detail_url(vm, receiver, url)?
+            } else {
+                url
+            };
+            if let Some(season) = scoped_season {
+                return vm.invoke_virtual_args(
+                    receiver,
+                    detail_callbacks::SCOPED_METHOD,
+                    detail_callbacks::SCOPED_SIGNATURE,
+                    vec![url, JValue::Int(season), JValue::Null],
+                );
             }
-            (
-                detail_callbacks::SCOPED_METHOD,
-                detail_callbacks::SCOPED_SIGNATURE,
-                vec![url, JValue::Int(season), JValue::Null],
-            )
-        } else if let Some((signature, args)) = preview {
-            (detail_callbacks::METHOD, signature, args)
-        } else {
-            (
-                "load",
-                "(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
-                vec![url, JValue::Null],
-            )
+            if report_details {
+                if let Some((signature, args)) =
+                    detail_callbacks::invocation(vm, object, url, preferred_season)?
+                {
+                    return vm.invoke_virtual_args(
+                        receiver,
+                        detail_callbacks::METHOD,
+                        signature,
+                        args,
+                    );
+                }
+            }
+            vm.invoke_virtual_args(receiver, "load", LOAD_SIGNATURE, vec![url, JValue::Null])
         };
         let execution = if let Some(transport) = transport {
-            dexvm::vm::scheduler::run(self.context.vm(), transport, cancel, move |vm| {
-                vm.invoke_virtual_args(JValue::Obj(object), method, signature, args)
-            })
+            dexvm::vm::scheduler::run(self.context.vm(), transport, cancel, load)
         } else {
-            self.context.invoke_on(object, method, signature, &args)
+            load(self.context.vm())
         };
+        let duration = crate::newpipe::detail_lengths::finish(self.context.vm());
         let value = execution.map_err(|error| self.execution_error(error))?;
         let mut response = self.take_guest_json(value)?;
-        self.enrich_discovery(object, &mut response);
+        let metadata = self.catalog_metadata(object);
+        if let Some(duration) = duration {
+            duration.apply(&mut response);
+        }
+        canonical::normalize_result(
+            operation::Operation::Details,
+            &mut response,
+            Some(locator),
+            metadata.as_ref(),
+        );
         Ok(response)
     }
-    fn supports_scoped_details(&mut self, object: u32) -> bool {
+    pub(super) fn supports_scoped_details(&mut self, object: u32) -> bool {
         detail_callbacks::supports(
             self.context.vm(),
             object,
@@ -231,93 +293,74 @@ impl Runtime {
         }
         Ok(output)
     }
-    pub fn provider_identity(&mut self, index: usize) -> Result<String, String> {
-        let object = *self.providers.get(index).ok_or("provider unavailable")?;
-        let class = self.context.vm().arena.objects[object as usize].class;
-        let descriptor = self.context.vm().classes[class as usize].descriptor;
-        let class_name = self.context.vm().str_of(descriptor).to_string();
-        let name = self
+}
+
+#[test]
+fn detail_loaders_resolve_relative_urls_without_changing_provider_data() {
+    let mut runtime = Runtime::open_with_libraries(
+        include_bytes!("../../../Tests/Fixtures/catalog.cs3"),
+        crate::operations::BUNDLED_SDK,
+        "Lapp/cloudstream/CatalogFixture;",
+    )
+    .unwrap();
+    let object = runtime.providers[0];
+    let base = runtime.context.vm().alloc_string("https://catalog.example");
+    runtime
+        .context
+        .invoke_on(object, "setMainUrl", "(Ljava/lang/String;)V", &[base])
+        .unwrap();
+
+    let preview_signature = "(Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;";
+    for (name, signature) in [
+        (
+            "load",
+            "(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+        ),
+        (detail_callbacks::METHOD, preview_signature),
+        (
+            detail_callbacks::SCOPED_METHOD,
+            detail_callbacks::SCOPED_SIGNATURE,
+        ),
+    ] {
+        runtime
             .context
-            .invoke_on(object, "getName", "()Ljava/lang/String;", &[])
-            .map_err(|e| e.to_string())?;
-        let name = jsoncodec::encode(self.context.vm(), name, 0).map_err(|e| format!("{e:?}"))?;
-        let mut occurrence = 0;
-        for previous in 0..index {
-            let other = self.providers[previous];
-            let other_class = self.context.vm().arena.objects[other as usize].class;
-            if other_class != class {
-                continue;
-            }
-            let other_name = self
-                .context
-                .invoke_on(other, "getName", "()Ljava/lang/String;", &[])
-                .map_err(|e| e.to_string())?;
-            let other_name = jsoncodec::encode(self.context.vm(), other_name, 0)
-                .map_err(|e| format!("{e:?}"))?;
-            if other_name == name {
-                occurrence += 1;
-            }
-        }
-        Ok(json!([class_name, name, occurrence]).to_string())
+            .vm()
+            .register_native(NativeEntry {
+                class: "Lapp/cloudstream/CatalogFixture$Provider;",
+                name,
+                sig: signature,
+                instance: true,
+                f: |_, args| Ok(args[1]),
+            })
+            .unwrap();
     }
-    fn supports_search(&mut self, object: u32) -> bool {
-        let vm = self.context.vm();
-        let mut current = Some(vm.arena.objects[object as usize].class);
-        while let Some(id) = current {
-            let class = &vm.classes[id as usize];
-            if vm.str_of(class.descriptor) == "Lcom/lagradost/cloudstream3/MainAPI;" {
-                return false;
-            }
-            if class.methods.iter().any(|method| {
-                !method.static_method
-                    && vm.str_of(method.name) == "search"
-                    && (method.code.is_some() || method.native_key.is_some())
-                    && matches!(vm.str_of(method.sig),
-                    "(Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;" |
-                    "(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;")
-            }) {
-                return true;
-            }
-            current = class.superclass;
+    runtime.context.vm().event_sink = Some(std::sync::Arc::new(|_| {}));
+
+    for (locator, expected) in [
+        ("/show/42", "https://catalog.example/show/42"),
+        ("show/42", "https://catalog.example/show/42"),
+        ("//other.example/show/42", "https://other.example/show/42"),
+        (
+            "https://other.example/show/42",
+            "https://other.example/show/42",
+        ),
+        (
+            r#"{"deferredIdentity":true}"#,
+            r#"{"deferredIdentity":true}"#,
+        ),
+        (r#" ["show",42]"#, r#" ["show",42]"#),
+        ("provider:show/42", "provider:show/42"),
+    ] {
+        assert_eq!(runtime.details(0, locator).unwrap(), expected);
+        for season in [None, Some(1)] {
+            let transport: dexvm::vm::scheduler::Transport =
+                std::sync::Arc::new(|_| panic!("the fixture must not perform HTTP"));
+            assert_eq!(
+                runtime
+                    .details_with_transport(0, locator, Some(transport), true, None, season, || {})
+                    .unwrap(),
+                expected
+            );
         }
-        false
-    }
-    pub fn descriptors(&mut self) -> Result<Value, String> {
-        let mut results = Vec::new();
-        for (index, object) in self.providers.clone().into_iter().enumerate() {
-            let identity = self.provider_identity(index)?;
-            let search = self.supports_search(object);
-            let name = self
-                .context
-                .invoke_on(object, "getName", "()Ljava/lang/String;", &[])
-                .map_err(|e| e.to_string())?;
-            let name = match name {
-                JValue::Obj(id) => self.context.string_of(id).unwrap_or_default(),
-                _ => String::new(),
-            };
-            let language = self
-                .context
-                .invoke_on(object, "getLang", "()Ljava/lang/String;", &[])
-                .map_err(|e| e.to_string())?;
-            let language = match language {
-                JValue::Obj(id) => self.context.string_of(id).unwrap_or_default(),
-                _ => String::new(),
-            };
-            let home = self
-                .context
-                .invoke_on(object, "getHasMainPage", "()Z", &[])
-                .map_err(|e| e.to_string())?
-                .as_int()
-                != 0;
-            let types = self
-                .context
-                .invoke_on(object, "getSupportedTypes", "()Ljava/util/Set;", &[])
-                .map_err(|e| e.to_string())?;
-            let types =
-                jsoncodec::encode(self.context.vm(), types, 0).map_err(|e| format!("{e:?}"))?;
-            let scoped_details = self.supports_scoped_details(object);
-            results.push(json!({ "object": object, "name": name, "language": language, "supportsHome":home, "supportedTypes": types, "identity": identity, "supportsSearch": search, "supportsScopedDetails": scoped_details }));
-        }
-        Ok(json!(results))
     }
 }

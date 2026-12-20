@@ -77,6 +77,35 @@ fn combined_discovery_preserves_capabilities_sources_and_registration_order() {
 }
 
 #[test]
+fn discovery_reads_each_name_once_and_preserves_wire_identity_and_source_keys() {
+    let host = HostCapabilities::default();
+    let providers =
+        operations::execute(FIXTURE, &[], &request("IdentityPlugin", "discover"), &host).unwrap()
+            ["value"]
+            .clone();
+    let expected = [
+        r#"["Lapp/cloudstream/GenericSettingsFixture$IdentityProvider;","Écho / \"Q\"",0]"#,
+        r#"["Lapp/cloudstream/GenericSettingsFixture$Provider;","Écho / \"Q\"",0]"#,
+        r#"["Lapp/cloudstream/GenericSettingsFixture$IdentityProvider;","Écho / \"Q\"",1]"#,
+        r#"["Lapp/cloudstream/GenericSettingsFixture$IdentityProvider;","Another name",0]"#,
+    ];
+    assert_eq!(providers.as_array().unwrap().len(), expected.len());
+    for (index, identity) in expected.into_iter().enumerate() {
+        let provider = &providers[index];
+        let mut sources = request("IdentityPlugin", "sources");
+        sources["provider"] = json!(index);
+        let reply = operations::execute(FIXTURE, &[], &sources, &host).unwrap();
+        assert_eq!(provider["identity"], identity);
+        assert_eq!(
+            provider["sources"][0]["key"],
+            format!("provider:{identity}")
+        );
+        assert_eq!(provider["sources"][0]["name"], provider["name"]);
+        assert_eq!(reply["value"], provider["sources"]);
+    }
+}
+
+#[test]
 fn combined_discovery_preserves_scheduled_source_metadata() {
     let package = FIXTURE;
     let request = request("SnapshotPlugin", "discover");
@@ -107,6 +136,7 @@ fn combined_discovery_keeps_integrity_and_cancellation_checks() {
     assert!(
         operations::execute(FIXTURE, &[], &request, &HostCapabilities::default())
             .unwrap_err()
+            .message
             .contains("integrity")
     );
     request

@@ -6,20 +6,21 @@ import Foundation
 actor InProcessRuntimeClient: RuntimeHostClient {
 	nonisolated let packageCache: RuntimePackageCache? = RuntimePackageCache()
 	let admission: RuntimeRequestAdmission
-	private let makeExecutor: @Sendable ((any RuntimeHTTPBroker)?) -> any RuntimeHelperExecuting
+	private let makeExecutor: @Sendable ((any RuntimeHTTPBroker)?) -> any RuntimeHostExecuting
 
 	init(
 		capacity: Int = 2,
-		makeExecutor: @escaping @Sendable ((any RuntimeHTTPBroker)?) -> any RuntimeHelperExecuting
+		availableSlots: (@Sendable () -> Int)? = nil,
+		makeExecutor: @escaping @Sendable ((any RuntimeHTTPBroker)?) -> any RuntimeHostExecuting
 	) {
-		admission = RuntimeRequestAdmission(capacity: capacity)
+		admission = RuntimeRequestAdmission(capacity: capacity, availableSlots: availableSlots)
 		self.makeExecutor = makeExecutor
 	}
 
 	func invoke(
-		makeRequest: @Sendable () async throws -> RuntimeHelperRequest,
+		makeRequest: @Sendable () async throws -> RuntimeRequest,
 		network: (any RuntimeHTTPBroker)?
-	) async throws -> RuntimeHelperReply {
+	) async throws -> RuntimeReply {
 		let request = try await makeRequest()
 		try Task.checkCancellation()
 		let executor = makeExecutor(network)
