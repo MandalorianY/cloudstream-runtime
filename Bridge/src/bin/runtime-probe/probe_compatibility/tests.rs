@@ -332,9 +332,37 @@ fn verified_archive_reuse_keeps_phase_output_and_rejects_mismatched_bytes() {
     let snapshot = dexvm::PackageSnapshot::new(package)
         .verified(&digest)
         .unwrap();
-    let unshared = ProbeStorage::new().unwrap();
+    let mut unshared = ProbeStorage::new().unwrap();
     let mut shared = ProbeStorage::new().unwrap();
     shared.package_snapshot = Some(snapshot.clone());
+    // Replay successful Home rows. With the normal offline cutoff the number of
+    // siblings that reach the broker before cancellation depends on scheduling.
+    let responses: Vec<_> = (0..20)
+        .map(|index| {
+            let request = extension_runtime_core::HttpData {
+                method: "GET".into(),
+                url: format!("https://catalog.example/{index}"),
+                headers: Vec::new(),
+                body: None,
+                connect_timeout_ms: None,
+                read_timeout_ms: None,
+                proxy: None,
+                follow_redirects: None,
+                use_caches: None,
+            };
+            json!({"key": replay::key("home", 0, &request), "code": 200, "headers": [], "body": ""})
+        })
+        .collect();
+    let fixture = unshared.path.join("home-replay.json");
+    std::fs::write(
+        &fixture,
+        json!({"sha256": digest, "responses": responses}).to_string(),
+    )
+    .unwrap();
+    let (replay, _) = replay::Replay::load(fixture.to_str().unwrap(), &digest).unwrap();
+    let replay = Arc::new(replay);
+    unshared.replay = Some(replay.clone());
+    shared.replay = Some(replay);
     let plugin = "Lapp/cloudstream/CatalogFixture;";
     for (operation, query) in [
         ("discover", None),
@@ -360,6 +388,11 @@ fn verified_archive_reuse_keeps_phase_output_and_rejects_mismatched_bytes() {
             query,
             &shared,
         );
+        if operation == "home" {
+            assert_eq!(actual.0["replayed_responses"], 20);
+            assert_eq!(actual.0["http_attempts"], 0);
+            assert!(actual.0.get("error").is_none());
+        }
         assert_eq!(actual, expected);
     }
     let other = include_bytes!(concat!(
