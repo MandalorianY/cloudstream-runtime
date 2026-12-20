@@ -101,18 +101,13 @@ pub(super) fn bundled_program(
     let libraries = prepared_sdk_libraries(retain && host.suspend.is_none())
         .map_err(|error| AdapterFailure::new(Status::InternalFailure, error))?;
     host.programs.prepare(fingerprint, retain, || {
-        let expanded = std::cell::Cell::new(0usize);
-        let program = PreparedProgram::load_checked_with_snapshot(
+        PreparedProgram::load_checked_with_snapshot(
             bytes,
             host.package_snapshot.clone(),
             &[],
             libraries,
-            |size| {
-                expanded.set(expanded.get().saturating_add(size));
-                reserve_package(host, size)
-            },
+            |size| reserve_package(host, size),
         )
-        .map_err(package_failure)?;
-        Ok((program, bytes.len().saturating_add(expanded.get())))
+        .map_err(package_failure)
     })
 }

@@ -5,9 +5,16 @@ pub struct PreparedProgram {
     pub(super) dexes: Vec<Arc<DexFile>>,
     pub(super) application_dex_count: usize,
     pub(super) resources: Arc<ArchiveResources>,
+    retained_payload_bytes: usize,
 }
 
 impl PreparedProgram {
+    /// Retained archive and owned DEX bytes, excluding shared libraries and
+    /// transient reservations. This is a cache weight, not a process memory estimate.
+    pub fn retained_payload_bytes(&self) -> usize {
+        self.retained_payload_bytes
+    }
+
     pub fn load(data: &[u8], libraries: &[&[u8]]) -> Result<Self, ContextError> {
         Self::load_with_shared_libraries(data, libraries, &[])
     }
@@ -82,11 +89,87 @@ impl PreparedProgram {
         for raw in libraries {
             load(raw, None, &mut dexes)?;
         }
+        let retained_payload_bytes = dexes.iter().fold(resources.archive_bytes, |total, dex| {
+            total.saturating_add(dex.data.len())
+        });
         dexes.extend(shared_libraries.iter().cloned());
         Ok(Self {
             dexes,
             application_dex_count,
             resources: Arc::new(resources),
+            retained_payload_bytes,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::PackageSnapshot;
+    use std::{cell::RefCell, io::Write};
+    use zip::write::SimpleFileOptions;
+
+    const DEX: &[u8] = include_bytes!("../../../../Tests/Fixtures/runtime-fixture.dex");
+
+    fn archive(resource_bytes: usize) -> PackageSnapshot {
+        let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let stored =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        archive.start_file("classes.dex", stored).unwrap();
+        archive.write_all(DEX).unwrap();
+        archive.start_file("cover.bin", stored).unwrap();
+        archive.write_all(&vec![42u8; resource_bytes]).unwrap();
+        PackageSnapshot::new(archive.finish().unwrap().into_inner())
+    }
+
+    #[test]
+    fn borrowed_and_snapshot_packages_have_the_same_retained_cost() {
+        // Counting the borrowed archive copy twice would exceed the 8 MiB cache.
+        let snapshot = archive(4 * 1024 * 1024);
+        let bytes = snapshot.as_ref();
+        let reserves = RefCell::new(Vec::new());
+        let reserve = |size| {
+            reserves.borrow_mut().push(size);
+            Ok(())
+        };
+        let borrowed = PreparedProgram::load_checked(bytes, &[], &[], reserve).unwrap();
+        assert_eq!(*reserves.borrow(), [bytes.len(), DEX.len()]);
+        reserves.borrow_mut().clear();
+        let reused = PreparedProgram::load_checked_with_snapshot(
+            bytes,
+            Some(snapshot.clone()),
+            &[],
+            &[],
+            reserve,
+        )
+        .unwrap();
+        assert_eq!(*reserves.borrow(), [DEX.len()]);
+        assert_eq!(borrowed.retained_payload_bytes(), bytes.len() + DEX.len());
+        assert_eq!(
+            reused.retained_payload_bytes(),
+            borrowed.retained_payload_bytes()
+        );
+    }
+
+    #[test]
+    fn only_retained_archive_and_dex_payloads_are_charged() {
+        let shared = PreparedProgram::parse_static_libraries(&[DEX]).unwrap();
+        let plain = PreparedProgram::load_with_shared_libraries(DEX, &[], &shared).unwrap();
+        assert_eq!(plain.retained_payload_bytes(), DEX.len());
+
+        let package = archive(100);
+        let library = archive(200);
+        let combined = PreparedProgram::load_with_shared_libraries(
+            package.as_ref(),
+            &[library.as_ref()],
+            &shared,
+        )
+        .unwrap();
+        // Both ZIPs provide the same resource path. The app wins, so the library
+        // retains its parsed DEX but does not keep the ZIP alive.
+        assert_eq!(
+            combined.retained_payload_bytes(),
+            package.as_ref().len() + 2 * DEX.len()
+        );
     }
 }
