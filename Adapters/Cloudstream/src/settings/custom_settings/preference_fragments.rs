@@ -28,24 +28,55 @@ fn initialize(vm: &mut Vm, a: &[JValue]) -> R {
     Ok(JValue::Null)
 }
 
+fn persistent_key(vm: &Vm, item: JValue) -> Option<JValue> {
+    let key = get(vm, item, "key");
+    (get(vm, item, "persistent") != JValue::Int(0) && !text(vm, key).is_empty()).then_some(key)
+}
+
+fn persist_switch(vm: &mut Vm, store: JValue, key: JValue, value: JValue) -> R {
+    let editor = invoke(
+        vm,
+        store,
+        "edit",
+        "()Landroid/content/SharedPreferences$Editor;",
+        vec![],
+    )?;
+    invoke(
+        vm,
+        editor,
+        "putBoolean",
+        "(Ljava/lang/String;Z)Landroid/content/SharedPreferences$Editor;",
+        vec![key, value],
+    )?;
+    invoke(vm, editor, "apply", "()V", vec![])
+}
+
 fn add_preference(vm: &mut Vm, a: &[JValue]) -> R {
     let item = a[1];
     let desc =
         vm.str_of(vm.classes[vm.arena.objects[item.as_obj() as usize].class as usize].descriptor);
     if desc == SWITCH {
-        let key = get(vm, item, "key");
         let default = get(vm, item, "default");
-        let checked = if key.is_null_ref() {
-            default
-        } else {
+        let fallback = JValue::Int(i32::from(default == JValue::Int(1)));
+        let checked = if let Some(key) = persistent_key(vm, item) {
             let store = storage(vm)?;
-            invoke(
-                vm,
-                store,
-                "getBoolean",
-                "(Ljava/lang/String;Z)Z",
-                vec![key, default],
-            )?
+            if matches!(default, JValue::Int(_))
+                && invoke(vm, store, "contains", "(Ljava/lang/String;)Z", vec![key])?
+                    == JValue::Int(0)
+            {
+                persist_switch(vm, store, key, fallback)?;
+                fallback
+            } else {
+                invoke(
+                    vm,
+                    store,
+                    "getBoolean",
+                    "(Ljava/lang/String;Z)Z",
+                    vec![key, fallback],
+                )?
+            }
+        } else {
+            fallback
         };
         string(vm, item, "kind", "toggle");
         set(vm, item, "preferenceToggle", JValue::Int(1));
@@ -79,24 +110,9 @@ pub(super) fn change(vm: &mut Vm, item: JValue, checked: bool) -> R {
             return Ok(JValue::Null);
         }
     }
-    let key = get(vm, item, "key");
-    if !key.is_null_ref() {
+    if let Some(key) = persistent_key(vm, item) {
         let store = storage(vm)?;
-        let editor = invoke(
-            vm,
-            store,
-            "edit",
-            "()Landroid/content/SharedPreferences$Editor;",
-            vec![],
-        )?;
-        invoke(
-            vm,
-            editor,
-            "putBoolean",
-            "(Ljava/lang/String;Z)Landroid/content/SharedPreferences$Editor;",
-            vec![key, value],
-        )?;
-        invoke(vm, editor, "apply", "()V", vec![])?;
+        persist_switch(vm, store, key, value)?;
     }
     set(vm, item, "checked", value);
     Ok(JValue::Null)

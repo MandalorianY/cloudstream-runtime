@@ -47,6 +47,26 @@ cat >"$fixture_temp/res/layout/settings.xml" <<'XML'
 <TextView android:id="@+id/heading" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Guest-defined controls" />
 </LinearLayout>
 XML
+mkdir -p "$fixture_temp/res/xml" "$fixture_temp/res/values"
+cat >"$fixture_temp/res/xml/preference_settings.xml" <<'XML'
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+    <SwitchPreferenceCompat android:key="toggle" android:title="Enable feature" android:defaultValue="true" />
+    <ListPreference android:key="quality" android:title="Quality" android:entries="@array/quality_labels"
+        android:entryValues="@array/quality_values" android:defaultValue="auto" />
+    <EditTextPreference android:key="address" android:title="Address" />
+    <SeekBarPreference android:key="buffer" android:title="Buffer size" />
+    <SwitchPreferenceCompat android:key="transient" android:title="Temporary choice" android:defaultValue="true"
+        android:persistent="false" />
+    <SwitchPreferenceCompat android:key="implicit" android:title="No saved default" />
+</PreferenceScreen>
+XML
+cat >"$fixture_temp/res/values/preference_settings.xml" <<'XML'
+<resources>
+    <string name="quality_auto">Automatic</string>
+    <string-array name="quality_labels"><item>@string/quality_auto</item><item>High</item></string-array>
+    <string-array name="quality_values"><item>auto</item><item>high</item></string-array>
+</resources>
+XML
 cat >"$fixture_temp/AndroidManifest.xml" <<'XML'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.cloudstream.fixture"><application android:label="Settings fixture" /></manifest>
 XML

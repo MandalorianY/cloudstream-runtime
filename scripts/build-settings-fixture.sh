@@ -23,7 +23,17 @@ JAVA
 done
 cat >"$fixture_temp/stubs/com/lagradost/cloudstream3/MainAPI.java" <<'JAVA'
 package com.lagradost.cloudstream3;
-public class MainAPI { public void setName(String name) {} public void setMainUrl(String url) {} public void setLang(String lang) {} public Object search(String query, int page, kotlin.coroutines.Continuation continuation) { return null; } public java.util.Set<TvType> getSupportedTypes() { return null; } }
+public class MainAPI {
+    public String getName() { return null; }
+    public void setName(String name) {}
+    public String getMainUrl() { return null; }
+    public void setMainUrl(String url) {}
+    public void setLang(String lang) {}
+    public Object search(String query, int page, kotlin.coroutines.Continuation continuation) { return null; }
+    public Object loadLinks(String data, boolean casting, kotlin.jvm.functions.Function1 subtitles,
+                            kotlin.jvm.functions.Function1 links, kotlin.coroutines.Continuation continuation) { return null; }
+    public java.util.Set<TvType> getSupportedTypes() { return null; }
+}
 JAVA
 cat >"$fixture_temp/stubs/kotlin/coroutines/Continuation.java" <<'JAVA'
 package kotlin.coroutines; public interface Continuation {}
