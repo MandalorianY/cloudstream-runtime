@@ -389,6 +389,109 @@ class ScanTests(unittest.TestCase):
             },
         )
 
+    def test_scopes_all_listings_before_probing_identical_bytes_once(self):
+        with TemporaryDirectory() as directory:
+            snapshot = Path(directory)
+            (snapshot / "packages").mkdir()
+            archive = snapshot / "packages/example.cs3"
+            with ZipFile(archive, "w") as fixture:
+                fixture.writestr(
+                    "manifest.json", '{"pluginClassName":"example.Plugin"}'
+                )
+            digest = scan.sha256(archive)
+            mirror = "https://example.test/owner/archived/a.cs3"
+            upstream = "https://example.test/owner/current/b.cs3"
+            catalog = {
+                url: [
+                    {
+                        "catalog_repo": url + ".json",
+                        "internalName": name,
+                        "name": name,
+                        "version": 1,
+                        "status": status,
+                    }
+                    for name, status in rows
+                ]
+                for url, rows in (
+                    (mirror, [("Mirror", 1)]),
+                    (upstream, [("Down", 0), ("Active", 1)]),
+                )
+            }
+            reference = snapshot / "reference.json"
+            reference.write_text(
+                json.dumps(
+                    {"packages": [{"sha256": digest, "unresolved": {"prerelease": []}}]}
+                )
+            )
+            preflight = {
+                "package_decode_errors": 0,
+                "shared_decode_errors": 0,
+                "gaps": [],
+            }
+            probe_output = scan.subprocess.CompletedProcess(
+                [], 0, stdout=json.dumps({"dependency_preflight": preflight})
+            )
+            reports = []
+            for urls in ([mirror, upstream], [upstream, mirror]):
+                (snapshot / "catalog-index.json").write_text(json.dumps(catalog))
+                (snapshot / "download-index.json").write_text(
+                    json.dumps(
+                        [
+                            {
+                                "url": url,
+                                "status": "downloaded",
+                                "sha256": digest,
+                                "file": archive.name,
+                            }
+                            for url in urls
+                        ]
+                    )
+                )
+                with (
+                    redirect_stdout(io.StringIO()),
+                    patch.object(
+                        scan.subprocess, "run", return_value=probe_output
+                    ) as probe,
+                ):
+                    report = scan.main(
+                        argv=[
+                            "--snapshot",
+                            str(snapshot),
+                            "--probe",
+                            str(archive),
+                            "--preflight-only",
+                            "--jobs",
+                            "1",
+                            "--android-reference",
+                            str(reference),
+                            "--require-current-android",
+                            "--maintained-source",
+                            "owner/current",
+                            "--output",
+                            str(snapshot / "scan.json"),
+                        ]
+                    )
+                probe.assert_called_once()
+                [package] = report["packages"]
+                self.assertEqual(
+                    (package["sha256"], package["name"]), (digest, "Active")
+                )
+                self.assertEqual(report["excluded_from_scope"], {})
+                self.assertEqual(
+                    {
+                        listing["name"]: listing["scope_exclusion"]
+                        for listing in package["catalog_listings"]
+                    },
+                    {
+                        "Active": None,
+                        "Down": "marked_down_in_catalog",
+                        "Mirror": "outside_maintained_sources",
+                    },
+                )
+                reports.append(package)
+                catalog[upstream].reverse()
+            self.assertEqual(*reports)
+
     def test_triage_groups_packages_at_the_offline_boundary_without_guessing_codecs(
         self,
     ):

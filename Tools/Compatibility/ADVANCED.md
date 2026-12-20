@@ -31,6 +31,9 @@ For a maintained-package audit, pass `--maintained-source owner/repository` for 
 repository verified as non-archived. Add `--android-reference` with the exact-package
 linkage results from a current Android prerelease and `--require-current-android` to
 exclude packages marked down in the catalog or missing references on that baseline.
+Scope checks consider all catalog listings before running one probe per eligible
+package digest. The report keeps the listings and their scope exclusions under
+`catalog_listings`; the primary row is an eligible listing.
 `--android-api-jar` groups inherited methods by their Android declaration via `javap`.
 
 ## Resolve explicit samples without an emulator
