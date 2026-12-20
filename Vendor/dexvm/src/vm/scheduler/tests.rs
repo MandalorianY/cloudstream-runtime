@@ -295,6 +295,44 @@ fn completed_job_is_collected_before_memory_pressure_aborts_the_next_job() {
         entries,
     )
     .unwrap();
+    assert_eq!(vm.execution.failure.get(), None);
+}
+
+#[test]
+fn pressure_that_blocks_a_required_guest_stack_is_a_limit() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    vm.execution.memory_pressure = Some(std::rc::Rc::new(|bytes| bytes == STACK_HEADROOM));
+    vm.register_native(NativeEntry {
+        class: "Lfixture/Parked;",
+        name: "invoke",
+        sig: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+        instance: true,
+        f: |vm, _| {
+            wait(vm)?;
+            Ok(JValue::Null)
+        },
+    })
+    .unwrap();
+    let result = run(
+        &mut vm,
+        Arc::new(|_| panic!("no HTTP expected")),
+        || {},
+        |vm| {
+            let parked = vm.alloc_native("Lfixture/Parked;", Native::Opaque)?;
+            for _ in 0..RUNNING_TASK_LIMIT {
+                let job =
+                    vm.alloc_native("Lkotlinx/coroutines/Deferred;", Native::pending_job(None))?;
+                spawn(vm, job.as_obj(), parked, JValue::Null).map_err(JvmError::from)?;
+            }
+            wait(vm).map_err(JvmError::from)?;
+            Ok(JValue::Null)
+        },
+    );
+    assert!(matches!(result, Err(JvmError::Fatal(_))), "{result:?}");
+    assert_eq!(
+        vm.execution.failure.get(),
+        Some(crate::vm::execution::Fault::Limit)
+    );
 }
 
 #[test]
