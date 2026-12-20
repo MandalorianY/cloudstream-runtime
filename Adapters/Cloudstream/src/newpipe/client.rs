@@ -122,7 +122,10 @@ pub(super) fn video_id(url: &str) -> Option<&str> {
             .or_else(|| path.strip_prefix("shorts/"))
             .or_else(|| path.strip_prefix("live/"))?
     };
-    let id = id.split('#').next()?;
+    checked_video_id(id.split('#').next()?)
+}
+
+pub(super) fn checked_video_id(id: &str) -> Option<&str> {
     (id.len() == 11
         && id
             .bytes()

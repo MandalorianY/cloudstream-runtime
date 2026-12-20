@@ -2,6 +2,7 @@
 //! charge of link construction, callbacks, quality, and alternate audio.
 mod catalog;
 mod client;
+pub(crate) use catalog::{duration as detail_lengths, shorts as search_shorts};
 mod player;
 #[cfg(test)]
 mod tests;
@@ -148,7 +149,13 @@ pub(super) const TABLE: &[NativeEntry] = &[
     getter!(INFO, "getUrl", "()Ljava/lang/String;", 8),
     getter!(INFO, "getName", "()Ljava/lang/String;", 9),
     getter!(INFO, "getUploaderName", "()Ljava/lang/String;", 10),
-    getter!(INFO, "getDuration", "()J", 11),
+    NativeEntry {
+        class: INFO,
+        name: "getDuration",
+        sig: "()J",
+        instance: true,
+        f: catalog::duration::get,
+    },
     getter!(INFO, "getViewCount", "()J", 12),
     getter!(VIDEO, "getWidth", "()I", 3),
     getter!(VIDEO, "getFps", "()I", 4),
