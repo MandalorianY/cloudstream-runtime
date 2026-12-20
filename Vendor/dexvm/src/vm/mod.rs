@@ -23,9 +23,11 @@ mod throwables;
 mod unicode_scripts;
 pub mod value;
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use class::{Class, Method, ShimValue, ACC_NATIVE, ACC_STATIC, SHIM_CLASSES};
@@ -35,6 +37,7 @@ use value::{default_of, JValue};
 
 use crate::dex::insn::InvokeKind;
 use crate::dex::{CodeItem, DexFile, EncodedValue};
+use crate::manifest::{ManifestError, ResourceTable};
 
 /// What a native bridge can produce.
 #[derive(Debug)]
@@ -160,6 +163,7 @@ pub struct Vm {
     /// Non-DEX entries retained from the application and library APKs.
     /// These are package resources, not guest filesystem paths.
     pub(crate) resources: Arc<crate::archive::ArchiveResources>,
+    resource_table: OnceCell<Rc<ResourceTable>>,
     pub intern: Vec<Arc<str>>,
     pub intern_map: HashMap<Arc<str>, u32>,
     pub classes: Vec<Class>,
@@ -316,6 +320,24 @@ impl Vm {
         self.resources.contains(name)
     }
 
+    /// Reuse a small decoded table in this VM; transient read errors are not cached.
+    pub fn resource_table(&self) -> Result<Option<Rc<ResourceTable>>, ManifestError> {
+        if let Some(table) = self.resource_table.get() {
+            return Ok(Some(table.clone()));
+        }
+        let Some(bytes) = self
+            .read_resource("resources.arsc")
+            .map_err(|error| ManifestError::Parse(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        let table = Rc::new(ResourceTable::parse(&bytes)?);
+        if table.cache_weight() <= 256 * 1024 {
+            let _ = self.resource_table.set(table.clone());
+        }
+        Ok(Some(table))
+    }
+
     pub fn read_resource(&self, name: &str) -> Result<Option<Vec<u8>>, JvmError> {
         self.resources
             .read(name, |size| {
@@ -382,6 +404,7 @@ impl Vm {
             application_dex_count: dexes.len(),
             dexes,
             resources: Arc::default(),
+            resource_table: OnceCell::new(),
             intern: Vec::new(),
             intern_map: HashMap::new(),
             classes: Vec::new(),

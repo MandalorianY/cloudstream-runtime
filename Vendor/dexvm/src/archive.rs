@@ -171,6 +171,7 @@ pub(crate) struct ArchiveResources {
     // SDK archives through this handle, even if a library also has resources.
     pub(crate) application: Option<(usize, PackageSnapshot)>,
     files: HashMap<String, Entry>,
+    pub(crate) archive_bytes: usize,
 }
 
 pub(crate) const APPLICATION_PATH: &str = "/__guest__/application.cs3";
@@ -268,12 +269,17 @@ impl ArchiveResources {
             parse_dex(read_entry(&mut archive, index, size)?)?;
         }
         let archive = Arc::new(archive);
+        let previous_names = self.files.len();
         for (name, index, size) in files {
             self.files.entry(name).or_insert_with(|| Entry {
                 archive: Arc::clone(&archive),
                 index,
                 size,
             });
+        }
+        // A library with no unique resource does not retain its archive.
+        if application || self.files.len() != previous_names {
+            self.archive_bytes = self.archive_bytes.saturating_add(data.len());
         }
         Ok(())
     }
