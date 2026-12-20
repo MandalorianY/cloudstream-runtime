@@ -4,7 +4,7 @@ import runpy
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 api = runpy.run_path(
     str(Path(__file__).resolve().parents[1] / "scripts/apple_exports.py")
@@ -46,6 +46,29 @@ class AppleExports(unittest.TestCase):
             for profile in ("ios-isolated-client", "ios-isolated-helper"):
                 self.assertIn(source, {p.name for p in api["sources"](profile)})
         self.assertNotIn("CloudstreamHelperExecution.swift", names)
+
+    def test_callbacks_exported_only_with_native_execution(self):
+        for profile in ("apple-in-process", "ios-isolated-helper", "ios-isolated-client"):
+            with self.subTest(profile=profile):
+                names = {p.name for p in api["sources"](profile) if p.is_file()}
+                executes = profile != "ios-isolated-client"
+                self.assertEqual("CloudstreamRuntimeExecution.swift" in names, executes)
+                self.assertIn("RuntimeWire.swift", names)
+                self.assertIn("RuntimeHostExecuting.swift", names)
+                self.assertEqual("CS3CallbackExchange.swift" in names, executes)
+                self.assertEqual("CS3ProgramCache.swift" in names, executes)
+
+    def test_unchanged_export_reads_each_file_only_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            original = Path(tmp) / "fixture.dex"
+            original.write_bytes(b"fixture")
+            stage = api["stage_files"]
+            stage([original], out)
+            digest = Mock(wraps=api["digest"])
+            with patch.dict(stage.__globals__, digest=digest):
+                stage([original], out)
+            self.assertEqual(digest.call_count, 2)
 
     def test_retire_managed_files_only(self):
         with tempfile.TemporaryDirectory() as tmp:

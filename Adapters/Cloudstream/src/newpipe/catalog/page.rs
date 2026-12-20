@@ -63,15 +63,81 @@ fn first(v: &Value, keys: &[&str]) -> String {
         .find(|s| !s.is_empty())
         .unwrap_or_default()
 }
-fn pictures(vm: &mut Vm, v: &Value, keys: &[&str]) -> ResultValue {
-    let urls = keys
-        .iter()
+fn picture_urls(v: &Value, keys: &[&str]) -> Vec<String> {
+    keys.iter()
         .filter_map(|key| v.pointer(key))
         .map(player::images)
         .find(|p| !p.is_empty())
-        .unwrap_or_default();
-    images(vm, &urls)
+        .unwrap_or_default()
 }
+
+fn pictures(vm: &mut Vm, v: &Value, keys: &[&str]) -> ResultValue {
+    images(vm, &picture_urls(v, keys))
+}
+
+fn banner_urls(header: &Value) -> Vec<String> {
+    let stills = picture_urls(
+        header,
+        &[
+            "/c4TabbedHeaderRenderer/banner",
+            "/pageHeaderRenderer/content/pageHeaderViewModel/banner/imageBannerViewModel/image",
+        ],
+    );
+    if !stills.is_empty() {
+        return stills;
+    }
+    // A cinematic banner can expose only a playback command. Never use its stream URL.
+    header.pointer(concat!(
+        "/pageHeaderRenderer/content/pageHeaderViewModel/background/cinematicContainerViewModel",
+        "/videoBannerViewModel/videoBannerViewModel/playbackCommand/innertubeCommand/watchEndpoint/videoId"
+    )).and_then(Value::as_str)
+        .and_then(client::checked_video_id)
+        .map(|id| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
+        .into_iter().collect()
+}
+
+fn header_artwork(vm: &mut Vm, data: &Value, kind: Kind) -> Result<(JValue, JValue), NatErr> {
+    let avatars = picture_urls(
+        data,
+        &[
+            "/metadata/channelMetadataRenderer/avatar",
+            "/header/c4TabbedHeaderRenderer/avatar",
+            concat!(
+                "/header/pageHeaderRenderer/content/pageHeaderViewModel/image/",
+                "decoratedAvatarViewModel/avatar/avatarViewModel/image"
+            ),
+        ],
+    );
+    let banners = banner_urls(&data["header"]);
+    let cover = if kind == Kind::Channel && banners.is_empty() {
+        &avatars
+    } else {
+        &banners
+    };
+    Ok((images(vm, &avatars)?, images(vm, cover)?))
+}
+
+/// A video renderer explicitly carries a regular VOD time badge. No title,
+/// duration, URL shape or absence of a live badge makes a card a VOD by itself.
+fn has_vod_badge(v: &Value) -> bool {
+    if v["isLive"] == true
+        || !v["upcomingEventData"].is_null()
+        || v["badges"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|b| b["metadataBadgeRenderer"]["style"] == "BADGE_STYLE_TYPE_LIVE_NOW")
+    {
+        return false;
+    }
+    let mut time = v["thumbnailOverlays"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| o.get("thumbnailOverlayTimeStatusRenderer"));
+    time.next().is_some_and(|badge| badge["style"] == "DEFAULT") && time.next().is_none()
+}
+
 #[derive(Default)]
 struct Listing {
     items: Vec<JValue>,
@@ -124,7 +190,17 @@ impl Listing {
         }
         let kind = singleton(vm, TYPE, TYPES[ty], TYPE)?;
         let title = vm.alloc_string(&name);
-        let thumbs=pictures(vm,v,&["/thumbnail","/contentImage/thumbnailViewModel/image","/contentImage/collectionThumbnailViewModel/primaryThumbnail/thumbnailViewModel/image","/thumbnailViewModel/image"])?;
+        let thumbs = pictures(
+            vm,
+            v,
+            &[
+                "/thumbnail",
+                "/contentImage/thumbnailViewModel/image",
+                "/contentImage/collectionThumbnailViewModel/primaryThumbnail/thumbnailViewModel/image",
+                "/thumbnailViewModel/image",
+                "/thumbnailViewModel/thumbnailViewModel/image",
+            ],
+        )?;
         let path = ["watch?v=", "playlist?list=", "channel/"][ty];
         let url = vm.alloc_string(&format!("{BASE}/{path}{id}"));
         let length=first(v,&["/lengthSeconds","/lengthText","/contentImage/thumbnailViewModel/overlays/0/thumbnailBottomOverlayViewModel/badges/0/thumbnailBadgeViewModel/text"]);
@@ -147,6 +223,7 @@ impl Listing {
                 url,
                 JValue::Long(duration),
                 JValue::Int(short as i32),
+                JValue::Int(i32::from(k == Kind::Stream && !short && has_vod_badge(v))),
             ],
         )?);
         Ok(())
@@ -349,22 +426,7 @@ pub(super) fn request(vm: &mut Vm, e: JValue, k: Kind, next: bool) -> ResultValu
     } else {
         vm.alloc_string(&desc)
     };
-    let avatars = pictures(
-        vm,
-        &data,
-        &[
-            "/metadata/channelMetadataRenderer/avatar",
-            "/header/c4TabbedHeaderRenderer/avatar",
-        ],
-    )?;
-    let banners = pictures(
-        vm,
-        header,
-        &[
-            "/c4TabbedHeaderRenderer/banner",
-            "/pageHeaderRenderer/content/pageHeaderViewModel/banner/imageBannerViewModel/image",
-        ],
-    )?;
+    let (avatars, banners) = header_artwork(vm, &data, k)?;
     let mut thumbnails = pictures(
         vm,
         header,
@@ -415,4 +477,95 @@ pub(super) fn request(vm: &mut Vm, e: JValue, k: Kind, next: bool) -> ResultValu
             icons,
         ],
     )
+}
+
+#[test]
+fn catalog_uses_the_nested_short_thumbnail_without_affecting_regular_videos() {
+    let mut runtime = crate::Runtime::prepare(
+        include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3"),
+        crate::operations::BUNDLED_SDK,
+    )
+    .unwrap();
+    let vm = runtime.context.vm();
+    install(vm).unwrap();
+    let mut listing = Listing::default();
+    let contents = json!([
+        {"videoRenderer": {
+            "videoId": "regular_123",
+            "title": {"simpleText": "Regular video"},
+            "thumbnail": {"thumbnails": [{"url": "https://i.ytimg.com/vi/regular_123/poster.jpg"}]}
+        }},
+        {"shortsLockupViewModel": {
+            "onTap": {"innertubeCommand": {"reelWatchEndpoint": {"videoId": "shorts_1234"}}},
+            "overlayMetadata": {"primaryText": {"content": "Short video"}},
+            "thumbnailViewModel": {"thumbnailViewModel": {"image": {"sources": [
+                {"url": "https://i.ytimg.com/vi/shorts_1234/poster.jpg"}
+            ]}}}
+        }}
+    ]);
+    listing.walk(vm, &contents).unwrap();
+    assert_eq!(listing.items.len(), 2);
+    for (item, expected) in listing.items.into_iter().zip([
+        "https://i.ytimg.com/vi/regular_123/poster.jpg",
+        "https://i.ytimg.com/vi/shorts_1234/poster.jpg",
+    ]) {
+        let artwork = slot(vm, slot(vm, slot(vm, item, 2), 0), 0);
+        assert_eq!(vm.str_of_jvalue(artwork).as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn channel_video_banner_uses_only_the_banner_watch_id() {
+    let mut header = json!({"pageHeaderRenderer":{"content":{"pageHeaderViewModel":{
+        "background":{"cinematicContainerViewModel":{"videoBannerViewModel":{"videoBannerViewModel":{
+            "playbackCommand":{"innertubeCommand":{"watchEndpoint":{"videoId":"video_12345"}}}
+        }}}}
+    }}}});
+    assert_eq!(
+        banner_urls(&header),
+        ["https://i.ytimg.com/vi/video_12345/hqdefault.jpg"]
+    );
+    let model = &mut header["pageHeaderRenderer"]["content"]["pageHeaderViewModel"];
+    model["banner"] =
+        json!({"imageBannerViewModel":{"image":{"sources":[{"url":"//cdn.example/header"}]}}});
+    assert_eq!(banner_urls(&header), ["https://cdn.example/header"]);
+    let model = &mut header["pageHeaderRenderer"]["content"]["pageHeaderViewModel"];
+    model["banner"] = Value::Null;
+    model["background"]["cinematicContainerViewModel"]["videoBannerViewModel"]
+        ["videoBannerViewModel"]["playbackCommand"]["innertubeCommand"]["watchEndpoint"]
+        ["videoId"] = json!("invalid/123");
+    assert!(banner_urls(&header).is_empty());
+    assert!(banner_urls(&json!({"watchEndpoint":{"videoId":"other_12345"}})).is_empty());
+}
+
+#[test]
+fn missing_banner_uses_the_channel_avatar_but_not_for_playlists() {
+    let mut runtime = crate::Runtime::prepare(
+        include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3"),
+        crate::operations::BUNDLED_SDK,
+    )
+    .unwrap();
+    let vm = runtime.context.vm();
+    install(vm).unwrap();
+    let image = json!({"sources":[{"url":"//cdn.example/avatar"}]});
+    let avatar = json!({"decoratedAvatarViewModel":{"avatar":{"avatarViewModel":{"image":image}}}});
+    let mut data = json!({"header":{"pageHeaderRenderer":{"content":{"pageHeaderViewModel":{"image":avatar}}}}});
+    let (avatars, banners) = header_artwork(vm, &data, Kind::Channel).unwrap();
+    for list in [avatars, banners] {
+        let url = slot(vm, slot(vm, list, 0), 0);
+        assert_eq!(
+            vm.str_of_jvalue(url).as_deref(),
+            Some("https://cdn.example/avatar")
+        );
+    }
+    let (_, banners) = header_artwork(vm, &data, Kind::Playlist).unwrap();
+    assert!(slot(vm, banners, 0).is_null());
+    data["header"]["c4TabbedHeaderRenderer"] =
+        json!({"banner":{"thumbnails":[{"url":"https://cdn.example/legacy"}]}});
+    let (_, banners) = header_artwork(vm, &data, Kind::Channel).unwrap();
+    let url = slot(vm, slot(vm, banners, 0), 0);
+    assert_eq!(
+        vm.str_of_jvalue(url).as_deref(),
+        Some("https://cdn.example/legacy")
+    );
 }

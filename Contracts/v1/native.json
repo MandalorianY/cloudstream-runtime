@@ -25,6 +25,15 @@
     "invalidRequest": 12
   },
   "retryable": ["networkFailure", "timeout"],
+  "invocationLimits": {
+    "packageBytes": 67108864,
+    "requestBytes": 1048576,
+    "responseBytes": 16777216,
+    "libraries": 16,
+    "libraryBytes": 33554432,
+    "totalLibraryBytes": 67108864,
+    "privatePathBytes": 4096
+  },
   "replyLimits": {
     "headerPairs": 512,
     "metadataBytes": 32768,

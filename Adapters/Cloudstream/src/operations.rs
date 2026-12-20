@@ -260,9 +260,6 @@ impl extension_runtime_core::ExtensionAdapter for CloudstreamAdapter {
             }
         }
         let mut response = dispatch(package, libraries, &request, host)?;
-        if response.get("error").is_some() {
-            return Err(rejected(response, Status::InvalidPackage));
-        }
         // An omitted snapshot means unchanged, not empty.
         if response["preferences"] == request["preferences"] {
             if let Some(fields) = response.as_object_mut() {
@@ -291,20 +288,17 @@ fn check_schema_version(request: &Value) -> Result<(), AdapterFailure> {
     Ok(())
 }
 
-pub fn execute(
+#[cfg(test)]
+pub(crate) fn execute(
     bytes: &[u8],
     libraries: &[&[u8]],
     request: &Value,
     host: &HostCapabilities,
-) -> Result<Value, String> {
-    check_schema_version(request).map_err(|failure| failure.message)?;
-    match dispatch(bytes, libraries, request, host) {
-        Ok(value) => Ok(value),
-        Err(failure) => match failure.diagnostics {
-            Some(data) => serde_json::from_str(&data).map_err(|_| failure.message),
-            None => Err(failure.message),
-        },
-    }
+) -> Result<Value, AdapterFailure> {
+    use extension_runtime_core::ExtensionAdapter;
+    CloudstreamAdapter
+        .execute(bytes, libraries, &request.to_string(), host)
+        .map(|wire| serde_json::from_str(&wire).expect("adapter response"))
 }
 
 fn dispatch(
@@ -349,7 +343,10 @@ fn dispatch(
                         == request["pluginClass"].as_str()
             });
         if !valid {
-            return Ok(json!({"error":"package metadata mismatch","failure":"invalidManifest"}));
+            return Err(rejected(
+                json!({"error":"package metadata mismatch","failure":"invalidManifest"}),
+                Status::InvalidPackage,
+            ));
         }
     }
     let invocation = Invocation::parse(operation, request)?;
@@ -386,9 +383,14 @@ fn dispatch(
     };
     let mut output = execute_operation(&program, &invocation, request, host, None, None)?;
     if let Some(value) = output.get_mut("value") {
-        canonical::normalize(operation, value);
-        if operation == Operation::Streams {
-            catalog.enrich(value);
+        match operation {
+            // Catalog operations shape the result together with guest observations.
+            Operation::Home | Operation::Search | Operation::Details | Operation::SeasonDetails => {}
+            Operation::Streams => {
+                canonical::normalize(operation, value);
+                catalog.enrich(value);
+            }
+            _ => canonical::normalize(operation, value),
         }
     }
     Ok(output)

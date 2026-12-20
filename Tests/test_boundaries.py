@@ -42,9 +42,9 @@ class BoundaryTests(unittest.TestCase):
 
     def test_valid_minimal_layout_and_repeat_checks_have_no_shared_state(self):
         self.assertEqual(GATE.check(self.root), [])
-        self.write("Hosts/Apple/iOS/Client/Leak.swift", "import SwiftUI\n")
+        self.write("Hosts/Apple/Execution/Isolated/Client/Leak.swift", "import SwiftUI\n")
         self.assert_rejected("detached from rendering")
-        self.write("Hosts/Apple/iOS/Client/Leak.swift", "import Foundation\n")
+        self.write("Hosts/Apple/Execution/Isolated/Client/Leak.swift", "import Foundation\n")
         self.assertEqual(GATE.check(self.root), [])
 
     def test_platform_selection_stays_out_of_portable_host_and_core(self):
@@ -129,7 +129,7 @@ class BoundaryTests(unittest.TestCase):
             ),
             ("Contracts/Packets.swift", "import XPC", "Swift exports belong"),
             (
-                "Hosts/Apple/Shared/Packets.swift",
+                "Hosts/Apple/Execution/Packets.swift",
                 "import XPC",
                 "isolated helper dependency",
             ),
@@ -141,26 +141,26 @@ class BoundaryTests(unittest.TestCase):
 
     def test_generic_host_cannot_reference_a_new_adapter_type(self):
         self.write("Hosts/Apple/Cloudstream/New.swift", "struct NewSDKHandler {}\n")
-        self.write("Hosts/Apple/iOS/Helper/Leak.swift", "let handler: NewSDKHandler\n")
+        self.write("Hosts/Apple/Execution/Isolated/Helper/Leak.swift", "let handler: NewSDKHandler\n")
         self.assert_rejected("generic host depends on an ecosystem")
 
     def test_generic_host_cannot_import_or_call_the_new_native_abi(self):
         self.write(
-            "Hosts/Apple/iOS/Client/Leak.swift",
+            "Hosts/Apple/Execution/Isolated/Client/Leak.swift",
             "import ExtensionRuntime\ner_runtime_abi_version()\n",
         )
         self.assert_rejected("native ABI calls belong")
 
     def test_system_registration_can_use_observation(self):
         self.write(
-            "Hosts/Apple/iOS/Client/RuntimeHelperDiscovery.swift",
+            "Hosts/Apple/Execution/Isolated/Client/RuntimeHelperDiscovery.swift",
             "import Observation\n",
         )
         self.assertEqual(GATE.check(self.root), [])
 
     def test_other_runtime_files_still_reject_observation(self):
         self.write(
-            "Hosts/Apple/iOS/Client/RuntimeHelperLauncher.swift", "import Observation\n"
+            "Hosts/Apple/Execution/Isolated/Client/RuntimeHelperLauncher.swift", "import Observation\n"
         )
         self.assert_rejected("detached from rendering")
 
@@ -168,14 +168,14 @@ class BoundaryTests(unittest.TestCase):
         for module in ("SwiftUI", "UIKit", "SwiftData", "Observation; import UIKit"):
             with self.subTest(module=module):
                 self.write(
-                    "Hosts/Apple/iOS/Client/RuntimeHelperDiscovery.swift",
+                    "Hosts/Apple/Execution/Isolated/Client/RuntimeHelperDiscovery.swift",
                     f"import {module}\n",
                 )
                 self.assert_rejected("detached from rendering")
 
     def test_scoped_ui_import_in_a_template_is_detected(self):
         self.write(
-            "Hosts/Apple/iOS/Helper/Entry.swift.template",
+            "Hosts/Apple/Execution/Isolated/Helper/Entry.swift.template",
             "import struct SwiftUI.Text\n",
         )
         self.assert_rejected("detached from rendering")
@@ -186,6 +186,20 @@ class BoundaryTests(unittest.TestCase):
             'include_bytes!(\n "../../../../outside.dex"\n);\n',
         )
         self.assert_rejected("embedded resource is not self-contained")
+
+    def test_product_source_check_only_defers_declared_generated_fixtures(self):
+        source = "Core/src/reference.rs"
+        fixture = "example.dex"
+        self.write(source, 'include_bytes!("../../Tests/Fixtures/example.dex");\n')
+        self.assert_rejected("embedded resource is not self-contained")
+        self.assertEqual(GATE.check(self.root, [fixture]), [])
+        self.write(source, 'include_bytes!("../../Tests/Fixtures/missing.dex");\n')
+        self.assertTrue(GATE.check(self.root, [fixture]))
+        self.write(source, 'include_bytes!("../../Tests/Fixtures/example.dex");\n')
+        fixtures = self.root / "Tests/Fixtures"
+        fixtures.mkdir(parents=True)
+        (fixtures / fixture).symlink_to(self.root.parent / "elsewhere.dex")
+        self.assertTrue(GATE.check(self.root, [fixture]))
 
     def test_global_native_registry_cannot_be_reintroduced(self):
         self.write("Vendor/dexvm/src/native.rs", "static GLOBAL_NATIVES: Registry;\n")

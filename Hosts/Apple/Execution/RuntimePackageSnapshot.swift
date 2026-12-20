@@ -5,7 +5,7 @@ import Synchronization
 enum RuntimePackageSnapshot {
 	@concurrent
 	static func request(
-		kind: RuntimeHelperRequest.Kind,
+		kind: RuntimeRequest.Kind,
 		packagePath: String,
 		cache: RuntimePackageCache? = nil,
 		fingerprint: String? = nil,
@@ -13,14 +13,14 @@ enum RuntimePackageSnapshot {
 		libraryPaths: [String],
 		request: Data,
 		executionTimeoutMillis: Int? = nil
-	) async throws -> RuntimeHelperRequest {
-		guard libraryPaths.count <= RuntimeHelperLimits.libraryCount else {
+	) async throws -> RuntimeRequest {
+		guard libraryPaths.count <= RuntimeLimits.libraryCount else {
 			throw RuntimeHostError.tooLarge
 		}
 		var libraries: [Data] = []
-		var remaining = RuntimeHelperLimits.libraries
+		var remaining = RuntimeLimits.libraries
 		for path in libraryPaths {
-			let library = try read(path: path, maximum: min(RuntimeHelperLimits.library, remaining))
+			let library = try read(path: path, maximum: min(RuntimeLimits.library, remaining))
 			remaining -= library.count
 			libraries.append(library)
 		}
@@ -29,7 +29,7 @@ enum RuntimePackageSnapshot {
 		} else {
 			try read(path: packagePath)
 		}
-		return RuntimeHelperRequest(
+		return RuntimeRequest(
 			kind: kind,
 			package: package,
 			libraries: libraries,
@@ -39,7 +39,7 @@ enum RuntimePackageSnapshot {
 			executionTimeoutMillis: executionTimeoutMillis
 		)
 	}
-	static func read(path: String, maximum: Int = RuntimeHelperLimits.package) throws -> Data {
+	static func read(path: String, maximum: Int = RuntimeLimits.package) throws -> Data {
 		try Task.checkCancellation()
 		let url = URL(fileURLWithPath: path)
 		let scoped = url.startAccessingSecurityScopedResource()

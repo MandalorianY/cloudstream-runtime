@@ -18,18 +18,18 @@ Its Cargo manifests, lockfile, vendored interpreter, SDK assets, test fixtures, 
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `Core/`                           | Fresh VM creation, execution budgets, request admission and retry policy, denied capabilities, adapter interface and explicit dispatch | Vendored interpreter                                                                                          |
 | `Adapters/Cloudstream/src/`       | CS3 inspection, registration, SDK native methods, settings, provider operations and canonical results/events                           | Core and interpreter                                                                                          |
-| `Hosts/Apple/Shared/`             | Package snapshots, prioritized cancellable admission, execution contract, transport submissions and event dispatch                     | Generic contracts and injected broker                                                                         |
+| `Hosts/Apple/Execution/`             | Package snapshots, prioritized cancellable admission, execution contract, transport submissions and event dispatch                     | Generic contracts and injected broker                                                                         |
 | `Hosts/Apple/Browser/`            | iOS WebKit page, navigation policy, interception and scoped session reservations                                                       | Injected URL policy and consumer dialog model; profile storage, proxy and presentation belong to the consumer |
-| `Hosts/Apple/InProcess/`          | Bounded admission and injected async operation handler for consumers without a helper target                                           | Generic contracts and injected HTTP broker                                                                    |
-| `Hosts/Apple/Cloudstream/Shared/` | Bindings for Rust archive inspection and execution shared by Apple hosts                                                               | Generic contracts and C headers                                                                               |
+| `Hosts/Apple/Execution/InProcess/`          | Bounded admission and injected async operation handler for consumers without a helper target                                           | Generic contracts and injected HTTP broker                                                                    |
+| `Hosts/Apple/Cloudstream/Execution/` | Bindings for Rust archive inspection and execution shared by Apple hosts                                                               | Generic contracts and C headers                                                                               |
 | [Host v1](../Contracts/v1/README.md) | Portable invocation, capability policy and ownership contract                                                                          | No Apple SDK or consumer dependency                                                                           |
 | [Native host](../Bridge/src/host.rs) | Shared input limits, adapter dispatch and contract discovery                                                                           | Core capabilities and compiled adapters                                                                       |
 | `Bridge/`                         | C pointer validation, callback conversion, panic containment and JSON buffer allocation                                                | Core and compiled adapters                                                                                    |
 | `Hosts/Apple/Contracts/`          | Versioned requests, callback wire types, split HTTP replies, bounded packets and reply failures                                        | Foundation                                                                                                    |
-| `Hosts/Apple/iOS/`                | Isolated-only transport packets and memory policy                                                                                      | XPC and Darwin                                                                                                |
-| `Hosts/Apple/iOS/Client/`         | Admission, cancellation, helper discovery, confirmed process teardown, request lifetime and HTTP forwarding                            | Contracts and injected host configuration/broker                                                              |
-| `Hosts/Apple/iOS/Helper/`         | Helper lifecycle, watchdog and injected operation handler                                                                              | Contracts and ExtensionFoundation                                                                             |
-| `Hosts/Apple/Cloudstream/iOS/`    | Isolated helper network and memory policy                                                                                              | Shared adapter handler and XPC                                                                                |
+| `Hosts/Apple/Execution/Isolated/`                | Isolated-only transport packets and memory policy                                                                                      | XPC and Darwin                                                                                                |
+| `Hosts/Apple/Execution/Isolated/Client/`         | Admission, cancellation, helper discovery, confirmed process teardown, request lifetime and HTTP forwarding                            | Contracts and injected host configuration/broker                                                              |
+| `Hosts/Apple/Execution/Isolated/Helper/`         | Helper lifecycle, watchdog and injected operation handler                                                                              | Contracts and ExtensionFoundation                                                                             |
+| `Hosts/Apple/Cloudstream/Execution/Isolated/`    | Isolated helper network and memory policy                                                                                              | Shared adapter handler and XPC                                                                                |
 | `Resources/Cloudstream/`          | Pinned SDK and support library bytecode, plus bundled license notices                                                                  | No application resource paths                                                                                 |
 | `Adapters/Cloudstream/SDK/`       | SDK provenance, dependency manifest and license notices                                                                                | No application resource paths                                                                                 |
 | `Tests/`, `scripts/`              | Original fixtures, generators, boundary checks and standalone verification/builds                                                      | Tools supplied by the host developer                                                                          |
@@ -80,9 +80,16 @@ isolated helper resolves its own sandbox root; no consumer path crosses XPC.
 Both shipping apps use `InProcessRuntimeClient` with an injected
 `CloudstreamRuntimeExecution` handler. The optional iOS helper uses that same handler
 through its XPC broker. The generic in-process host knows no SDK operations,
-native ABI symbols, app models, or rendering framework. A dedicated concurrent
-Dispatch queue runs up to two independent invocations. Each holds its admission
-slot until its VM returns, including when cancellation cancels its own broker.
+native ABI symbols, app models, or rendering framework. At first use the apps size the
+shared native pool from active processors (leave one free, minimum one worker)
+and physical RAM (two workers below 5 GiB, three at 5–6 GiB, four above).
+The lower limit wins. Each worker supports two 8 MiB stacks. Both the app's
+host admission and shared cancellable submission gate use this slot count.
+The isolated helper retains two workers and four stacks, with separate client
+admission. Both modes preserve host request priority.
+Excess work waits asynchronously rather than relying on a lane dequeuing work during
+a burst. A running invocation holds both permits until its VM returns, including
+when cancellation stops its broker. Archive inspection does not use a VM slot.
 This host shares its consumer's process. It relies on interpreter execution
 budgets and bounded callbacks to stop a guest.
 
@@ -91,7 +98,9 @@ budgets and bounded callbacks to stop a guest.
 Swift consumers encode `CS3Request` with `CS3Operation`; `CS3DetailScope`
 maps metadata and season requests to the existing page field. Rust validates
 the operation with `Operation::parse` before dispatch. The generic host
-does not interpret these fields.
+does not interpret these fields. Compatibility probes and manual settings
+use the native host invocation result, including structured failures; direct
+VM tools and symbolic preflight remain separate.
 
 The adapter normalizes paging, ratings, episode variants, stream metadata and subtitle ownership before the host boundary. The adapter indexes advertised DRM alternatives per stream invocation for both direct and scheduled HTTP. Hosts retain rendering, credential scoping and delivery selection. See [normalized media](PORTING.md#consuming-normalized-media).
 
@@ -109,7 +118,7 @@ requires confirmed exit. When XPC reports a broken session first, the host
 gives the exit notification time to arrive before opening a shutdown session.
 Registration discovery observes the system
 `AppExtensionPoint.Monitor` with a single deadline. Only
-`Hosts/Apple/iOS/Client/RuntimeHelperDiscovery.swift` may import Observation for this
+`Hosts/Apple/Execution/Isolated/Client/RuntimeHelperDiscovery.swift` may import Observation for this
 system API; runtime exports continue to reject rendering and app-persistence
 frameworks. No UI state or renderer is owned by the runtime.
 
@@ -117,7 +126,7 @@ frameworks. No UI state or renderer is owned by the runtime.
 
 In the current application, `Cloudstream/Data/Adapters/Cloudstream` maps adapter responses to Domain models. `Cloudstream/Data/Network/Services/RuntimeNetworkExchange.swift` supplies the HTTP broker. Package management, persistence, business protocols, view state, and rendering remain application-owned; `AppContainer` composes them.
 
-The client receives `RuntimeHostConfiguration` with an extension point and helper bundle identifier, plus a `RuntimeHTTPBroker`. It never resolves the consumer's bundle or creates its networking service. The helper receives a `RuntimeHelperExecuting` implementation. Its transport accepts any operation identifier without interpreting provider operations. The adapter's `host.json` selects its Swift files and execution factory; the export generator supplies consumer-specific extension binding metadata.
+The client receives `RuntimeHostConfiguration` with an extension point and helper bundle identifier, plus a `RuntimeHTTPBroker`. It never resolves the consumer's bundle or creates its networking service. The helper receives a `RuntimeHostExecuting` implementation. Its transport accepts any operation identifier without interpreting provider operations. The adapter's `host.json` selects its Swift files and execution factory; the export generator supplies consumer-specific extension binding metadata.
 
 Process creation is supplied through `RuntimeHelperLaunching`, with a system implementation by default. Admission includes pending launch and confirmed teardown, even after cancellation. Operation handlers return bytes; the generic helper constructs transport replies, records its own process ID, and enforces response limits. HTTP broker responses are bounded before XPC forwarding.
 
@@ -151,15 +160,20 @@ cancellation callback through the generic execution contract and C ABI. Host cal
 
 Package preparation indexes ZIP resources and inflates bytecode one entry at a
 time. Resource reads establish allocation headroom before inflating the selected
-entry and verify its ZIP checksum. Overlapping invocations on the same host share immutable prepared bytecode
-and archive indexes for each verified package. A host owns its program cache;
-only the immutable bundled SDK is shared across independent hosts. Retention
-is limited to 8 MiB of compressed package and expanded DEX costs, and disabled
-for pressure-limited workers. A bounded
+entry and verify its ZIP checksum. Small Android resource tables are parsed on
+demand and reused only within the VM. Overlapping invocations on the same host
+share immutable prepared bytecode and archive indexes for each verified package.
+A host owns its program cache. Only the immutable bundled SDK is shared across
+independent hosts. Retention
+is limited to 8 MiB of retained archive and owned DEX payloads, excluding the
+shared SDK. This cache charge is independent of the allocation checks and is the
+same for borrowed bytes or a matching snapshot. Pressure-limited workers do not
+retain programs after use. A bounded
 weak index reuses a live verified snapshot only for identical bytes. Releasing
 the last owner permits eviction; a changed buffer cannot reuse a digest. The guest
 scheduler prefers work needed by active calls and reduces new HTTP overlap when
-the helper reports low allocation headroom.
+the helper reports low allocation headroom, without recording an allocation
+failure merely for reducing concurrency.
 
 Cloudstream provider operations run under the invocation deadline, cancellation,
 and memory checks. The DEX host can run sealed Rhino script scopes through the

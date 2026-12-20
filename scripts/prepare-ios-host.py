@@ -151,7 +151,7 @@ def main():
     if client.is_relative_to(helper) or helper.is_relative_to(client):
         parser.error("Client and helper destinations must not overlap")
     definition = json.loads(args.adapter_manifest.read_text())
-    template = (RUNTIME / "Hosts/Apple/iOS/Helper/Entry.swift.template").read_text()
+    template = (RUNTIME / "Hosts/Apple/Execution/Isolated/Helper/Entry.swift.template").read_text()
     factory = definition["executionFactory"]
     if not isinstance(factory, str) or not factory.strip():
         parser.error("Missing adapter execution factory")

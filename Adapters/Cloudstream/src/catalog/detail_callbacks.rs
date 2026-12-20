@@ -37,7 +37,7 @@ pub fn invocation(
     let object = vm.alloc_instance(class).map_err(NatErr::Fatal)?;
     vm.arena.objects[object as usize]
         .fields
-        .push(JValue::Int(0));
+        .extend([JValue::Int(0), url]);
     let callback = JValue::Obj(object);
     let args = match preferred_season {
         Some(season) if signature == SEASON_SIGNATURE => {
@@ -73,7 +73,16 @@ fn capture(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             {
-                crate::canonical::normalize(crate::operation::Operation::Details, &mut value);
+                if let Some(duration) = crate::newpipe::detail_lengths::current(vm) {
+                    duration.apply(&mut value);
+                }
+                let locator = vm.arena.objects[object].fields.get(1).copied();
+                crate::canonical::normalize_result(
+                    crate::operation::Operation::Details,
+                    &mut value,
+                    locator.and_then(|v| vm.str_ref_of_jvalue(v)),
+                    None,
+                );
                 emit(&json!({"runtimeEvent": value}));
             }
         }

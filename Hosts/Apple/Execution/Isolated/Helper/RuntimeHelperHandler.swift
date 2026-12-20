@@ -10,11 +10,11 @@ final class RuntimeHelperHandler: XPCPeerHandler {
 	private let started = Mutex(false)
 	private let cancellation = RuntimeExecutionCancellation()
 	private let slots: RuntimeHelperSlots
-	private let makeExecution: @Sendable (XPCSession) -> any RuntimeHelperExecuting
+	private let makeExecution: @Sendable (XPCSession, RuntimeServices) -> any RuntimeHostExecuting
 	init(
 		session: XPCSession,
 		slots: RuntimeHelperSlots,
-		makeExecution: @escaping @Sendable (XPCSession) -> any RuntimeHelperExecuting
+		makeExecution: @escaping @Sendable (XPCSession, RuntimeServices) -> any RuntimeHostExecuting
 	) {
 		self.makeExecution = makeExecution
 		self.session = session
@@ -25,13 +25,13 @@ final class RuntimeHelperHandler: XPCPeerHandler {
 	}
 	func handleIncomingRequest(_ packet: XPCDictionary) -> XPCDictionary? {
 		let pid = ProcessInfo.processInfo.processIdentifier
-		guard let request = RuntimeHelperPackets.request(packet) else {
+		guard let (request, availableServices) = RuntimeHelperPackets.request(packet) else {
 			return RuntimeHelperPackets.accepted(false, processID: pid)
 		}
-		if request.kind == RuntimeHelperRequest.shutdown.kind {
+		if request.kind == RuntimeRequest.shutdown.kind {
 			_exit(0)
 		}
-		if request.kind == RuntimeHelperRequest.cancel.kind {
+		if request.kind == RuntimeRequest.cancel.kind {
 			cancellation.cancel()
 			return nil
 		}
@@ -53,7 +53,7 @@ final class RuntimeHelperHandler: XPCPeerHandler {
 			watchdog.setEventHandler { _exit(70) }
 			watchdog.resume()
 			defer { watchdog.cancel() }
-			var reply = await makeExecution(session).boundedReply(request, processID: pid) {
+			var reply = await makeExecution(session, availableServices).boundedReply(request, processID: pid) {
 				cancellation.isCancelled
 			}
 			reply.peakPhysicalFootprint = RuntimeProcessFootprint.sample()?.peak

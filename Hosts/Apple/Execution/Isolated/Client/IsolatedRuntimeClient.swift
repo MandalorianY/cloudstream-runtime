@@ -22,9 +22,9 @@ actor IsolatedRuntimeClient: RuntimeHostClient {
 	}
 
 	func invoke(
-		makeRequest: @Sendable () async throws -> RuntimeHelperRequest,
+		makeRequest: @Sendable () async throws -> RuntimeRequest,
 		network: (any RuntimeHTTPBroker)?
-	) async throws -> RuntimeHelperReply {
+	) async throws -> RuntimeReply {
 		try Task.checkCancellation()
 		let request = try await makeRequest()
 		let invocation = await RuntimeHelperInvocation(
@@ -41,7 +41,7 @@ actor IsolatedRuntimeClient: RuntimeHostClient {
 		}
 		try Task.checkCancellation()
 		guard reply.processID > 0, reply.processID != ProcessInfo.processInfo.processIdentifier,
-		      reply.data.count <= RuntimeHelperLimits.response else {
+		      reply.data.count <= RuntimeLimits.response else {
 			throw RuntimeHostError.unavailable
 		}
 		return reply
@@ -152,9 +152,9 @@ private final class RuntimeHelperInvocation {
 	private let timeout: Duration
 	private let onStarted: @Sendable (Int32) -> Void
 	private var session: XPCSession?
-	private var continuation: CheckedContinuation<RuntimeHelperReply, any Error>?
+	private var continuation: CheckedContinuation<RuntimeReply, any Error>?
 	private var deadline: Task<Void, Never>?
-	private var pendingResult: Result<RuntimeHelperReply, any Error>?
+	private var pendingResult: Result<RuntimeReply, any Error>?
 	private var completing = false
 
 	init(
@@ -169,7 +169,7 @@ private final class RuntimeHelperInvocation {
 		self.onStarted = onStarted
 	}
 
-	func run(_ request: RuntimeHelperRequest) async throws -> RuntimeHelperReply {
+	func run(_ request: RuntimeRequest) async throws -> RuntimeReply {
 		try Task.checkCancellation()
 		if pendingResult != nil {
 			throw CancellationError()
@@ -189,7 +189,7 @@ private final class RuntimeHelperInvocation {
 		}
 	}
 
-	private func start(_ request: RuntimeHelperRequest) async {
+	private func start(_ request: RuntimeRequest) async {
 		do {
 			let process = try await lifetime.acquire(id)
 			guard pendingResult == nil else {
@@ -203,7 +203,8 @@ private final class RuntimeHelperInvocation {
 			configureIncomingMessages(on: session)
 			try session.activate()
 			self.session = session
-			session.send(message: RuntimeHelperPackets.request(request)) { result in
+			let packet = RuntimeHelperPackets.request(request, availableServices: network?.availableServices ?? [])
+			session.send(message: packet) { result in
 				let pid: Int32? = try? result.get()["pid"]
 				let accepted = (try? result.get()["accepted", as: Bool.self]) == true
 				Task { @MainActor in
@@ -274,7 +275,7 @@ private final class RuntimeHelperInvocation {
 		stop(.failure(CancellationError()))
 	}
 
-	private func stop(_ result: Result<RuntimeHelperReply, any Error>) {
+	private func stop(_ result: Result<RuntimeReply, any Error>) {
 		guard pendingResult == nil, !completing else {
 			return
 		}
@@ -297,7 +298,7 @@ private final class RuntimeHelperInvocation {
 		}
 	}
 
-	private func finish(_ result: Result<RuntimeHelperReply, any Error>, interrupted: Bool = false) {
+	private func finish(_ result: Result<RuntimeReply, any Error>, interrupted: Bool = false) {
 		guard continuation != nil, !completing else {
 			return
 		}

@@ -48,6 +48,23 @@ def tracked_compiled_files():
     ]
 
 
+def action_pin_problems(root):
+    workflows = (root / ".github/workflows").glob("*.y*ml")
+    actions = (root / ".github/actions").rglob("action.y*ml")
+    for path in (*workflows, *actions):
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            step = re.match(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", line)
+            if (
+                step
+                and not step[1].startswith("./")
+                and not re.fullmatch(r"[^@]+@[0-9a-f]{40}", step[1])
+            ):
+                yield (
+                    f"{path.relative_to(root)}:{number}: "
+                    "pin the external action to a full commit SHA"
+                )
+
+
 def problems(distribution):
     tracked = tracked_compiled_files()
     if tracked:
@@ -58,15 +75,7 @@ def problems(distribution):
     sdk_inventory.verify()
     approved = fixture_inventory.verify()
     yield from documentation_problems(approved)
-    for workflow in (ROOT / ".github/workflows").glob("*.y*ml"):
-        for number, line in enumerate(workflow.read_text().splitlines(), 1):
-            step = re.match(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", line)
-            if (
-                step
-                and not step[1].startswith("./")
-                and not re.fullmatch(r"[^@]+@[0-9a-f]{40}", step[1])
-            ):
-                yield f"{workflow.name}:{number}: pin the external action to a full commit SHA"
+    yield from action_pin_problems(ROOT)
     register = json.loads((ROOT / "distribution.json").read_text())
     for missing in REQUIRED - register.keys():
         yield f"{missing}: absent from distribution register"

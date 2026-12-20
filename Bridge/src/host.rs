@@ -1,5 +1,9 @@
 //! Native host API. Runs synchronously on the caller's worker, never a UI thread.
 //! Each invocation borrows immutable inputs and receives its own capability set.
+pub use crate::status::{
+    MAX_LIBRARIES, MAX_LIBRARIES_BYTES, MAX_LIBRARY_BYTES, MAX_PACKAGE_BYTES, MAX_PATH_BYTES,
+    MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
+};
 pub use crate::{
     failure::Failure,
     profile::{admit, negotiate, profile},
@@ -21,33 +25,51 @@ pub fn system_timezone() -> Option<std::sync::Arc<dyn Fn(i64) -> i32 + Send + Sy
     }
 }
 
-pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
-pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
-pub const MAX_LIBRARIES: usize = 16;
-pub const MAX_LIBRARY_BYTES: usize = 32 * 1024 * 1024;
-pub const MAX_LIBRARIES_BYTES: usize = 64 * 1024 * 1024;
-pub const MAX_PATH_BYTES: usize = 4096;
+fn check_size(size: usize, maximum: usize, message: &'static str) -> Result<(), Failure> {
+    if size > maximum {
+        Err(Failure::new(Status::ResourceLimit, message))
+    } else {
+        Ok(())
+    }
+}
+
+pub(super) fn check_package_size(size: usize) -> Result<(), Failure> {
+    check_size(size, MAX_PACKAGE_BYTES, "runtime buffer limit")
+}
+
+pub(super) fn check_request_size(size: usize) -> Result<(), Failure> {
+    check_size(size, MAX_REQUEST_BYTES, "runtime request limit")
+}
+
+pub(super) fn check_library_count(count: usize) -> Result<(), Failure> {
+    check_size(count, MAX_LIBRARIES, "runtime library limit")
+}
+
+pub(super) fn charge_library(size: usize, remaining: &mut usize) -> Result<(), Failure> {
+    *remaining = remaining
+        .checked_sub(size)
+        .ok_or_else(|| Failure::new(Status::ResourceLimit, "runtime library limit"))?;
+    check_size(size, MAX_LIBRARY_BYTES, "runtime buffer limit")
+}
+
+pub(super) fn check_private_path_size(size: usize) -> Result<(), Failure> {
+    check_size(size, MAX_PATH_BYTES, "extension private files path limit")
+}
 
 /// Inspect the compiled contract without loading an extension or granting capabilities.
 pub fn contract() -> serde_json::Value {
+    let native: serde_json::Value =
+        serde_json::from_str(include_str!("../../Contracts/v1/native.json"))
+            .expect("native contract");
     serde_json::json!({
         "abiVersion": crate::status::ABI,
         "backend": crate::profile::backend(),
-        "native": serde_json::from_str::<serde_json::Value>(include_str!("../../Contracts/v1/native.json")).expect("native contract"),
+        "native": native,
         "errorSchema": serde_json::from_str::<serde_json::Value>(include_str!("../../Contracts/v1/error.schema.json")).expect("error schema"),
         "brokerSchema": serde_json::from_str::<serde_json::Value>(
             include_str!("../../Contracts/v1/broker.schema.json")
         ).expect("checked broker schema"),
-        "limits": {
-            "packageBytes": MAX_PACKAGE_BYTES,
-            "requestBytes": MAX_REQUEST_BYTES,
-            "responseBytes":MAX_RESPONSE_BYTES,
-            "libraries": MAX_LIBRARIES,
-            "libraryBytes": MAX_LIBRARY_BYTES,
-            "totalLibraryBytes": MAX_LIBRARIES_BYTES,
-            "privatePathBytes": MAX_PATH_BYTES
-        },
+        "limits": native["invocationLimits"],
         "capabilities": serde_json::from_str::<serde_json::Value>(
             include_str!("../../Contracts/v1/capabilities.json")
         ).expect("checked capability contract"),
@@ -68,33 +90,15 @@ impl Invocation<'_> {
     /// Returns the adapter's JSON envelope. Transport and dispatch failures are errors.
     /// Hosts must verify package provenance before calling this method.
     pub fn execute(&self, host: &HostCapabilities) -> Result<String, Failure> {
-        if self.package.len() > MAX_PACKAGE_BYTES {
-            return Err(Failure::new(Status::ResourceLimit, "runtime buffer limit"));
-        }
-        if self.request.len() > MAX_REQUEST_BYTES {
-            return Err(Failure::new(Status::ResourceLimit, "runtime request limit"));
-        }
-        if self.libraries.len() > MAX_LIBRARIES {
-            return Err(Failure::new(Status::ResourceLimit, "runtime library limit"));
-        }
+        check_package_size(self.package.len())?;
+        check_request_size(self.request.len())?;
+        check_library_count(self.libraries.len())?;
         let mut remaining = MAX_LIBRARIES_BYTES;
         for library in self.libraries {
-            remaining = remaining
-                .checked_sub(library.len())
-                .ok_or_else(|| Failure::new(Status::ResourceLimit, "runtime library limit"))?;
-            if library.len() > MAX_LIBRARY_BYTES {
-                return Err(Failure::new(Status::ResourceLimit, "runtime buffer limit"));
-            }
+            charge_library(library.len(), &mut remaining)?;
         }
-        if host
-            .private_files
-            .as_ref()
-            .is_some_and(|path| path.len() > MAX_PATH_BYTES)
-        {
-            return Err(Failure::new(
-                Status::ResourceLimit,
-                "extension private files path limit",
-            ));
+        if let Some(path) = &host.private_files {
+            check_private_path_size(path.len())?;
         }
         if host.cancelled.as_ref().is_some_and(|check| check()) {
             return Err(Failure::new(Status::Cancelled, "cancelled"));
@@ -115,19 +119,20 @@ impl Invocation<'_> {
                 Failure::new(Status::InternalFailure, "adapter failure")
             }
         })?
-        .map_err(|message| {
+        .map_err(|error| {
             if host.cancelled.as_ref().is_some_and(|check| check()) {
-                Failure::new(Status::Cancelled, "cancelled")
+                // Trusted probes cancel on external input and still need the observations
+                // recorded before the cutoff. Ship only a plain cancellation to other hosts.
+                let mut cancelled = Failure::new(Status::Cancelled, "cancelled");
+                if host.tooling {
+                    cancelled.retain_diagnostics(error);
+                }
+                cancelled
             } else {
-                Failure::from(message)
+                Failure::from(error)
             }
         })?;
-        if output.len() > MAX_RESPONSE_BYTES {
-            return Err(Failure::new(
-                Status::ResourceLimit,
-                "runtime response limit",
-            ));
-        }
+        check_size(output.len(), MAX_RESPONSE_BYTES, "runtime response limit")?;
         serde_json::from_str::<&RawValue>(&output)
             .map_err(|_| Failure::new(Status::InternalFailure, "invalid adapter response"))?;
         Ok(output)

@@ -26,7 +26,27 @@ public final class CatalogFixture extends Plugin {
         }
     }
 
+    public static final class SearchPage {
+        public final ArrayList<Card> items;
+        public final boolean hasNext = false;
+        SearchPage(ArrayList<Card> items) { this.items = items; }
+    }
+
     public static final class Provider extends MainAPI {
+        public Object search(String query, int page, Continuation continuation) {
+            ArrayList<Card> cards = new ArrayList<>();
+            cards.add(new Card("search?id=one%2Btwo"));
+            return query.equals("list") ? cards : new SearchPage(cards);
+        }
+
+        public String getCatalogDiscoveryMetadata() {
+            return "{\"version\":1,\"items\":{" +
+                "\"https://catalog.example/search?id=one%2Btwo\":{" +
+                "\"tags\":[\"Adventure\"],\"posterUrl\":\"/art/search.jpg\",\"name\":\"Ignored\"}," +
+                "\"https://catalog.example/0/0\":{\"posterUrl\":\"/art/home.jpg\"}}," +
+                "\"shelves\":{\"0\":\"editorial\"}}";
+        }
+
         public java.util.List<MainPageData> getMainPage() {
             ArrayList<MainPageData> pages = new ArrayList<>();
             for (int i = 0; i < 20; i++)

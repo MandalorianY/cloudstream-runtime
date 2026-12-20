@@ -164,15 +164,14 @@ def main(
     if args.require_current_android and not args.android_reference:
         parser.error("--require-current-android requires --android-reference")
     evidence = evidence_index(args.evidence, args.iphone_report, args.simulator_report)
-    entries = {}
-    for row in archive_rows:
-        if row["status"] == "downloaded":
-            origin = catalogs[row["url"]][0]
-            entries.setdefault(
-                row["sha256"], {**origin, **row, "catalog_status": origin.get("status")}
-            )
+    listings = (
+        {**listing, **row, "catalog_status": listing.get("status")}
+        for row in archive_rows
+        if row["status"] == "downloaded"
+        for listing in catalogs[row["url"]]
+    )
     selected, excluded = scope_packages(
-        entries.values(),
+        listings,
         static,
         set(args.maintained_source),
         args.require_current_android,
@@ -420,7 +419,14 @@ def main(
         "dependency_reference_sha256": {
             coordinate: sha256(path) for coordinate, path in coordinates
         },
-        "catalog_repositories": len({row["catalog_repo"] for row in rows}),
+        "catalog_repositories": len(
+            {
+                listing["catalog_repo"]
+                for row in rows
+                for listing in row["catalog_listings"]
+                if listing["scope_exclusion"] is None
+            }
+        ),
         "excluded_from_scope": excluded,
         "live_matrix": live,
         "android_playback_parity": parity,

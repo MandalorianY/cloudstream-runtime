@@ -18,9 +18,9 @@ let package = Package(name: "HostChecks", platforms: [.macOS(.v26)],
     for folder in (
         "Hosts/Apple/Contracts",
         "Hosts/Apple/Cloudstream/Contracts",
-        "Hosts/Apple/iOS",
-        "Hosts/Apple/Shared",
-        "Hosts/Apple/InProcess",
+        "Hosts/Apple/Execution/Isolated",
+        "Hosts/Apple/Execution",
+        "Hosts/Apple/Execution/InProcess",
         "Tests/Swift",
     ):
         for source in (root / folder).glob("*.swift"):

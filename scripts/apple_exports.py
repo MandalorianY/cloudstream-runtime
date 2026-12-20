@@ -22,27 +22,27 @@ def sources(profile, manifest=CLOUDSTREAM):
     def specified(key):
         return [adapter / path for path in definition[key]]
 
-    base = swift("Hosts/Apple/Contracts") + swift("Hosts/Apple/Shared")
+    base = swift("Hosts/Apple/Contracts") + swift("Hosts/Apple/Execution")
     if profile == "ios-isolated-helper":
         result = (
             base
-            + swift("Hosts/Apple/iOS")
-            + swift("Hosts/Apple/iOS/Helper")
+            + swift("Hosts/Apple/Execution/Isolated")
+            + swift("Hosts/Apple/Execution/Isolated/Helper")
             + specified("helperSources")
         )
     elif profile == "ios-isolated-client":
         result = (
             base
             + swift("Hosts/Apple/Browser")
-            + swift("Hosts/Apple/iOS")
-            + swift("Hosts/Apple/iOS/Client")
+            + swift("Hosts/Apple/Execution/Isolated")
+            + swift("Hosts/Apple/Execution/Isolated/Client")
             + specified("clientSources")
         )
     elif profile == "apple-in-process":
         result = (
             base
             + swift("Hosts/Apple/Browser")
-            + swift("Hosts/Apple/InProcess")
+            + swift("Hosts/Apple/Execution/InProcess")
             + specified("clientSources")
             + specified("inProcessSources")
         )
@@ -84,20 +84,21 @@ def stage_files(files, destination, *, record=None, generated=False):
     if len(mapping) != len(files):
         raise ValueError("Duplicate exported filename")
     current = {name: digest(path) for name, path in mapping.items()}
+    unchanged = set()
     for name in old.keys() | current.keys():
         target = destination / name
         if target.is_symlink():
             raise ValueError("Symlink in resource export: " + name)
-        if (
-            target.exists()
-            and not generated
-            and digest(target) not in (old.get(name), current.get(name))
-        ):
+        if not target.exists():
+            continue
+        existing = digest(target)
+        if existing == current.get(name):
+            unchanged.add(name)
+        elif not generated and existing != old.get(name):
             raise ValueError("Unmanaged resource conflict: " + name)
     for name, path in mapping.items():
-        target = destination / name
-        if not target.exists() or digest(target) != current[name]:
-            shutil.copy2(path, target)
+        if name not in unchanged:
+            shutil.copy2(path, destination / name)
     for name in old.keys() - current.keys():
         target = destination / name
         if target.exists() and digest(target) == old[name]:

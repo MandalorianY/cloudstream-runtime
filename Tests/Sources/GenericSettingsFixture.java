@@ -70,6 +70,53 @@ public final class GenericSettingsFixture {
             registerMainAPI(new Provider("Plain Source", "https://plain.example"));
         }
     }
+    public static final class UnconfiguredPlugin extends Plugin {
+        @Override
+        public void load(Context context) {
+            registerMainAPI(new Provider("Plain Source", "https://plain.example"));
+            registerMainAPI(new UnconfiguredProvider());
+        }
+    }
+    public static final class UnconfiguredProvider extends MainAPI {
+        @Override public String getName() { return "Unconfigured Source"; }
+        @Override public String getMainUrl() { return null; }
+    }
+    public static final class NamedPlugin extends Plugin {
+        @Override
+        public void load(Context context) {
+            registerMainAPI(new Provider("Named Collection", "https://collection.example"));
+            NamedState.INSTANCE.sourceNames();
+        }
+    }
+    public static final class NamedState {
+        public static final NamedState INSTANCE = new NamedState();
+        private boolean enabled = true;
+        private String url;
+        public List<String> sourceNames() { return Collections.singletonList("Named Source"); }
+        public boolean isSourceEnabled(String name) { return enabled; }
+        public String getSourceMainUrl(String name) { return url; }
+        public void setEnabled(String name, boolean value) { enabled = value; }
+        public void setSourceUrl(String name, String value) { url = value; }
+    }
+    public static final class IdentityPlugin extends Plugin {
+        @Override
+        public void load(Context context) {
+            registerMainAPI(new IdentityProvider("Écho / \"Q\""));
+            registerMainAPI(new Provider("Écho / \"Q\"", "https://other.example"));
+            registerMainAPI(new IdentityProvider("Écho / \"Q\""));
+            registerMainAPI(new IdentityProvider("Another name"));
+        }
+    }
+    public static final class IdentityProvider extends MainAPI {
+        private final String label;
+        private int nameReads;
+        public IdentityProvider(String label) { this.label = label; }
+        @Override
+        public String getName() {
+            if (++nameReads != 1) throw new IllegalStateException("read provider name twice");
+            return label;
+        }
+    }
     public static final class SearchPlugin extends Plugin {
         @Override
         public void load(Context context) {
@@ -109,6 +156,39 @@ public final class GenericSettingsFixture {
             registerMainAPI(new Provider("Snapshot Collection", "https://collection.example"));
             SnapshotState.INSTANCE.snapshot();
         }
+    }
+    /** Two independently configurable sources. These callbacks perform no I/O. */
+    public static final class StreamSourcesPlugin extends Plugin {
+        @Override
+        public void load(Context context) {
+            registerMainAPI(new StreamSourcesProvider());
+            SnapshotState.INSTANCE.snapshot();
+        }
+    }
+    public static final class StreamSourcesProvider extends MainAPI {
+        @Override
+        public Object loadLinks(String data, boolean casting, kotlin.jvm.functions.Function1 subtitles,
+                                kotlin.jvm.functions.Function1 links,
+                                kotlin.coroutines.Continuation continuation) {
+            for (Map.Entry<String, SnapshotPreference> source : SnapshotState.INSTANCE.snapshot().entrySet()) {
+                if (!source.getValue().enabled) continue;
+                String id = source.getKey();
+                subtitles.invoke(new FixtureSubtitle(id));
+                links.invoke(new FixtureLink(id));
+            }
+            return Boolean.TRUE;
+        }
+    }
+    public static final class FixtureLink {
+        public final String name;
+        public final String type = "M3U8";
+        public final String url;
+        FixtureLink(String id) { name = id; url = "https://stream.example/" + id + ".m3u8"; }
+    }
+    public static final class FixtureSubtitle {
+        public final String lang;
+        public final String url;
+        FixtureSubtitle(String id) { lang = id; url = "https://stream.example/" + id + ".vtt"; }
     }
     public static final class SnapshotRegistry {
         public static final SnapshotRegistry INSTANCE = new SnapshotRegistry();

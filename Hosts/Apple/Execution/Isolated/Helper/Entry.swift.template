@@ -9,7 +9,7 @@ struct EnhancedSecurityHelper: AppExtension {
 		AppExtensionPoint.Identifier(host: @HOST_BUNDLE_ID@, name: @EXTENSION_POINT@)
 	}
 	private let slots = RuntimeHelperSlots()
-	private let makeExecution: @Sendable (XPCSession) -> any RuntimeHelperExecuting = @EXECUTION_FACTORY@
+	private let makeExecution: @Sendable (XPCSession, RuntimeServices) -> any RuntimeHostExecuting = @EXECUTION_FACTORY@
 	var configuration: some AppExtensionConfiguration {
 		ConnectionHandler(onSessionRequest: { [slots, makeExecution] request in
 			request.accept { session in

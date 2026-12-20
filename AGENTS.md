@@ -38,7 +38,7 @@ downstream symptom.
 | Package inspection, registration, missing symbols                | `Adapters/Cloudstream/src/package.rs`, `provider_discovery/`, `dependency_preflight/`                                   | Provider-specific exceptions                          |
 | Operation dispatch, catalogs, episodes, streams, settings        | `Adapters/Cloudstream/src/`: `operation.rs`, `operations.rs`, `canonical.rs`, `catalog/`, `playback/`, `settings/` | Player selection, view state                          |
 | Rust/C disagreement, callbacks, pending work                     | `Bridge/src/host.rs`, `Bridge/src/ffi_execute/`, `Bridge/src/pending/`, `Bridge/include/`                                                   | Reinterpreting adapter payloads                       |
-| Host transport, lifecycle, browser and Swift binding             | `Hosts/Apple/`: `Shared/`, `InProcess/`, `iOS/`, `Browser/`, `Cloudstream/`                                             | App models, credentials, renderer ownership           |
+| Host transport, lifecycle, browser and Swift binding             | `Hosts/Apple/`: `Contracts/`, `Execution/`, `Browser/`, `Cloudstream/`                                             | App models, credentials, renderer ownership           |
 | Subtitle alignment and timing                                    | `Libraries/Media/Subtitles/`                                                                                                      | Provider identity, native playback                    |
 | Scan, replay or reporting                                        | `Tools/Compatibility/`, `Bridge/src/bin/runtime-probe/`, `Tests/Conformance/`                                       | Changing execution semantics just to improve a report |
 

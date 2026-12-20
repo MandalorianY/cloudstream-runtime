@@ -56,17 +56,21 @@ impl ExecutionControl {
             Ok(())
         }
     }
-    #[track_caller]
-    pub fn check_allocation(&self, bytes: usize) -> Result<(), JvmError> {
-        if self
+    /// Advisory: declining extra work doesn't record a terminal failure.
+    pub(super) fn has_allocation_headroom(&self, bytes: usize) -> bool {
+        !self
             .memory_pressure
             .as_ref()
             .is_some_and(|check| check(bytes))
-        {
-            self.failure.set(Some(Fault::Limit));
-            return Err(allocation_error(bytes, std::panic::Location::caller()));
+    }
+
+    #[track_caller]
+    pub fn check_allocation(&self, bytes: usize) -> Result<(), JvmError> {
+        if self.has_allocation_headroom(bytes) {
+            Ok(())
+        } else {
+            Err(self.allocation_denied(bytes))
         }
-        Ok(())
     }
 
     #[track_caller]
@@ -74,9 +78,14 @@ impl ExecutionControl {
         if self.permits_exact_allocation(bytes) {
             Ok(())
         } else {
-            self.failure.set(Some(Fault::Limit));
-            Err(allocation_error(bytes, std::panic::Location::caller()))
+            Err(self.allocation_denied(bytes))
         }
+    }
+
+    #[track_caller]
+    pub(super) fn allocation_denied(&self, bytes: usize) -> JvmError {
+        self.failure.set(Some(Fault::Limit));
+        allocation_error(bytes, std::panic::Location::caller())
     }
 
     pub fn permits_exact_allocation(&self, bytes: usize) -> bool {

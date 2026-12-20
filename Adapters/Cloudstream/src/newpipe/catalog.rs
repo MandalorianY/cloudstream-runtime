@@ -13,7 +13,9 @@ macro_rules! bind {
     };
 }
 mod bindings;
+pub(crate) mod duration;
 mod page;
+pub(crate) mod shorts;
 const SERVICE: &str = "Lorg/schabi/newpipe/extractor/services/youtube/YoutubeService;";
 const SERVICES: &str = "Lorg/schabi/newpipe/extractor/ServiceList;";
 const TYPE: &str = "Lorg/schabi/newpipe/extractor/InfoItem$InfoType;";
@@ -73,7 +75,7 @@ fn singleton(vm: &mut Vm, owner: &str, name: &str, ty: &str) -> ResultValue {
         )
         .map_err(NatErr::Fatal)?
     } else {
-        object(vm, ty, vec![JValue::Null; 2])?
+        object(vm, ty, vec![JValue::Null; 6])?
     };
     let c = &mut vm.classes[cid as usize];
     c.static_fields.insert(key, (cid, c.statics.len() as u32));
@@ -81,6 +83,14 @@ fn singleton(vm: &mut Vm, owner: &str, name: &str, ty: &str) -> ResultValue {
     c.statics_lazy.push(None);
     Ok(value)
 }
+fn installed_service(vm: &Vm) -> Option<JValue> {
+    let owner = vm.class_by_desc.get(vm.intern_map.get(SERVICES)?)?;
+    let key = (*vm.intern_map.get("YouTube")?, *vm.intern_map.get(SERVICE)?);
+    let definition = &vm.classes[*owner as usize];
+    let (_, index) = definition.static_fields.get(&key)?;
+    definition.statics.get(*index as usize).copied()
+}
+
 fn service(vm: &mut Vm) -> ResultValue {
     singleton(vm, SERVICES, "YouTube", SERVICE)
 }
@@ -145,6 +155,12 @@ fn slot(vm: &Vm, v: JValue, i: usize) -> JValue {
     }
     JValue::Null
 }
+fn native_class_is(vm: &Vm, value: JValue, descriptor: &str) -> bool {
+    let JValue::Obj(id) = value else { return false };
+    let class = &vm.classes[vm.arena.objects[id as usize].class as usize];
+    vm.str_of(class.descriptor) == descriptor
+}
+
 fn set(vm: &mut Vm, v: JValue, i: usize, val: JValue) -> ResultValue {
     if let JValue::Obj(id) = v {
         if let Some(Native::List(list)) = &mut vm.arena.objects[id as usize].native {

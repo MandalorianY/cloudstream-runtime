@@ -6,22 +6,15 @@ enum RuntimeRequestPriority: CaseIterable {
 	case playback
 }
 
-/// The complete capability surface exposed to the isolated process.
-enum RuntimeHelperLimits {
+/// Host packet limits; portable invocation sizes are generated from the native contract.
+extension RuntimeLimits {
 	static let operation = 128
-	static let package = 64 * 1024 * 1024
-	static let library = 32 * 1024 * 1024
-	static let libraryCount = 16
-	static let libraries = 64 * 1024 * 1024
-	static let request = 1024 * 1024
-	static let response = 16 * 1024 * 1024
 	// The isolated helper can receive eight callbacks in one invocation.
 	static let callbackBody = 768 * 1024
 	static let inProcessHTTPBody = 4 * 1024 * 1024
 	static let executionTimeout = 180_000
-
 }
-struct RuntimeHelperRequest {
+struct RuntimeRequest {
 	static let cancel = Self(kind: Kind(rawValue: "runtime.cancel"), package: Data(), libraries: [], request: Data())
 	static let shutdown = Self(
 		kind: Kind(rawValue: "runtime.shutdown"),
@@ -63,15 +56,15 @@ struct RuntimeHelperRequest {
 	var isBounded: Bool {
 		version == 1 && (fingerprint?.utf8.count ?? 0) <= 64 && (storageIdentity?.utf8.count ?? 0) <= 4096 &&
 			storageIdentity?.contains("\0") != true &&
-			(executionTimeoutMillis.map { (1000 ... RuntimeHelperLimits.executionTimeout).contains($0) } ?? true)
-			&& kind.rawValue.utf8.count <= RuntimeHelperLimits.operation
-			&& package.count <= RuntimeHelperLimits.package && request.count <= RuntimeHelperLimits.request
-			&& libraries.count <= RuntimeHelperLimits.libraryCount && libraries
-			.allSatisfy { $0.count <= RuntimeHelperLimits.library }
-			&& libraries.reduce(0) { $0 + $1.count } <= RuntimeHelperLimits.libraries
+			(executionTimeoutMillis.map { (1000 ... RuntimeLimits.executionTimeout).contains($0) } ?? true)
+			&& kind.rawValue.utf8.count <= RuntimeLimits.operation
+			&& package.count <= RuntimeLimits.package && request.count <= RuntimeLimits.request
+			&& libraries.count <= RuntimeLimits.libraryCount && libraries
+			.allSatisfy { $0.count <= RuntimeLimits.library }
+			&& libraries.reduce(0) { $0 + $1.count } <= RuntimeLimits.libraries
 	}
 }
-struct RuntimeHelperReply: Codable {
+struct RuntimeReply: Codable {
 	enum Failure: String, Codable,
 		Error { case invalidArchive, unsupportedArchive, tooLarge, invalidManifest, unavailable }
 	let data: Data

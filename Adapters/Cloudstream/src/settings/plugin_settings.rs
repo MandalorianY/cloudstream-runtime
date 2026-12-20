@@ -291,9 +291,13 @@ impl Runtime {
         let interface = root
             .is_object()
             .then(|| json!({"root":root,"preferences":initial_preferences}));
-        Ok(
-            json!({"settings":settings,"interface":interface,"requiresAndroidInterface":interface.is_none() && (unsupported || (has_interface && settings.is_empty()))}),
-        )
+        let restart = interface.is_some() && replay.is_some_and(|(actions, _)| {
+            actions.last().is_some_and(|action| action["kind"] == "browser")
+        });
+        Ok(json!({
+            "settings": settings, "interface": interface, "restartRequired": restart,
+            "requiresAndroidInterface": interface.is_none() && (unsupported || (has_interface && settings.is_empty()))
+        }))
     }
     pub fn settings_result_preferences(&mut self, current: &Value) -> Value {
         let after = self.plugin_preferences();

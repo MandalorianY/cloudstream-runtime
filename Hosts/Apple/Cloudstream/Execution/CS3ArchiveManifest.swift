@@ -4,7 +4,7 @@ import CloudstreamRuntime
 /// The portable adapter owns ZIP bounds, manifest rules, descriptors and SHA-256.
 extension CS3ArchiveInspection {
 	private struct ArchiveRejection: Decodable {
-		let error: RuntimeHelperReply.Failure
+		let error: RuntimeReply.Failure
 	}
 
 	static func inspect(_ data: Data) throws -> Data {
@@ -12,7 +12,7 @@ extension CS3ArchiveInspection {
 			cs_runtime_archive(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
 		}
 		guard let result else {
-			throw RuntimeHelperReply.Failure.invalidArchive
+			throw RuntimeReply.Failure.invalidArchive
 		}
 		defer { er_runtime_string_free(result) }
 		let bytes = Data(bytes: result, count: strlen(result))
