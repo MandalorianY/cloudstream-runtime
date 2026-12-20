@@ -7,12 +7,12 @@ struct RuntimeInProcessTests {
 	func admissionTiming() async throws {
 		let host = RuntimeRequestAdmission(capacity: 1)
 		let native = RuntimeRequestAdmission(capacity: 1)
-		let phases = Mutex<[RuntimeExecutionPhase]>([])
+		let phases = RecordedPhases()
 		try await native.withPermit {
-			let waiting = Task {
+			let waiting = Task { [host, native, phases] in
 				let observe: @Sendable (RuntimeExecutionPhase, Duration) -> Void = { phase, elapsed in
 					#expect(elapsed >= .zero)
-					phases.withLock { $0.append(phase) }
+					phases.values.withLock { $0.append(phase) }
 				}
 				try await RuntimeRequestAdmission.$observeTiming.withValue(observe) {
 					try await host.withPermit(priority: .playback) {
@@ -30,7 +30,7 @@ struct RuntimeInProcessTests {
 			await #expect(throws: CancellationError.self) { try await waiting.value }
 		}
 		try await host.withPermit {}
-		#expect(phases.withLock { $0 } == [.hostQueue, .nativeGate])
+		#expect(phases.values.withLock { $0 } == [.hostQueue, .nativeGate])
 	}
 
 	@Test("A pinned snapshot never survives file replacement or removal")
@@ -110,6 +110,10 @@ struct RuntimeInProcessTests {
 				#expect(!reply.stateChanged)
 			}
 		}
+	}
+
+	private final class RecordedPhases: Sendable {
+		let values = Mutex<[RuntimeExecutionPhase]>([])
 	}
 
 	private struct ResultProbe: RuntimeHostExecuting {
