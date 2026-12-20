@@ -144,16 +144,13 @@ unsafe fn prepare<'a>(
     if device.television > 1 || device.touchscreen > 1 {
         return Err("invalid device profile".into());
     }
-    if package.0.data.is_null()
-        || package.0.owner.is_null()
-        || package.0.release.is_none()
-        || package.0.length > host::MAX_PACKAGE_BYTES
-    {
+    if package.0.data.is_null() || package.0.owner.is_null() || package.0.release.is_none() {
         return Err(Failure::new(
             Status::InvalidPackage,
             "invalid package owner",
         ));
     }
+    host::check_package_size(package.0.length)?;
     let expected = if expected.is_null() || *expected == 0 {
         None
     } else {
@@ -169,11 +166,8 @@ unsafe fn prepare<'a>(
         PackageCheck::OnWorker => (snapshot, expected.map(str::to_owned)),
     };
     let identifier = input(adapter)?;
-    let slices =
-        library_buffers(libraries, count).map_err(|e| Failure::new(Status::ResourceLimit, e))?;
-    if request_json.length > host::MAX_REQUEST_BYTES {
-        return Err(Failure::new(Status::ResourceLimit, "runtime request limit"));
-    }
+    host::check_request_size(request_json.length)?;
+    let slices = library_buffers(libraries, count)?;
     let text = std::str::from_utf8(buffer(
         request_json.data,
         request_json.length,
@@ -197,12 +191,7 @@ unsafe fn prepare<'a>(
         None
     } else {
         let path = input(private_files)?;
-        if path.len() > host::MAX_PATH_BYTES {
-            return Err(Failure::new(
-                Status::ResourceLimit,
-                "extension private files path limit",
-            ));
-        }
+        host::check_private_path_size(path.len())?;
         (!path.is_empty()).then(|| path.to_owned())
     };
     let user_address = user as usize;
@@ -335,20 +324,21 @@ impl Captured<'_> {
 unsafe fn library_buffers<'a>(
     libraries: *const RuntimeBuffer,
     count: usize,
-) -> Result<Vec<&'a [u8]>, String> {
-    let limit_error = "runtime library limit";
+) -> Result<Vec<&'a [u8]>, Failure> {
+    host::check_library_count(count)?;
     if count == 0 {
         return Ok(Vec::new());
     }
-    if count > host::MAX_LIBRARIES || libraries.is_null() {
-        return Err(limit_error.into());
+    if libraries.is_null() {
+        return Err(Failure::new(Status::ResourceLimit, "runtime library limit"));
     }
     let mut remaining = host::MAX_LIBRARIES_BYTES;
     std::slice::from_raw_parts(libraries, count)
         .iter()
         .map(|library| {
-            remaining = remaining.checked_sub(library.length).ok_or(limit_error)?;
+            host::charge_library(library.length, &mut remaining)?;
             buffer(library.data, library.length, host::MAX_LIBRARY_BYTES)
+                .map_err(|error| Failure::new(Status::ResourceLimit, error))
         })
         .collect()
 }
