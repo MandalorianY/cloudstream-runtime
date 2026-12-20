@@ -383,9 +383,14 @@ fn dispatch(
     };
     let mut output = execute_operation(&program, &invocation, request, host, None, None)?;
     if let Some(value) = output.get_mut("value") {
-        canonical::normalize(operation, value);
-        if operation == Operation::Streams {
-            catalog.enrich(value);
+        match operation {
+            // Catalog operations shape the result together with guest observations.
+            Operation::Home | Operation::Search | Operation::Details | Operation::SeasonDetails => {}
+            Operation::Streams => {
+                canonical::normalize(operation, value);
+                catalog.enrich(value);
+            }
+            _ => canonical::normalize(operation, value),
         }
     }
     Ok(output)
