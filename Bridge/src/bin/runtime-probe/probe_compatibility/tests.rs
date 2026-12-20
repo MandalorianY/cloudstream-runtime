@@ -6,6 +6,60 @@ use super::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]
+fn probe_keeps_failed_operation_diagnostics_and_recovers() {
+    crate::tool_sdk::install().unwrap();
+    let storage = ProbeStorage::new().unwrap();
+    let files = storage.private_files();
+    let settings = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../Tests/Fixtures/custom-settings.cs3"
+    ));
+    let (failed, value) = probe(
+        settings,
+        "Lapp/cloudstream/CustomSettingsFixture$EmptyPlugin;",
+        "preferences",
+        &files,
+        0,
+        None,
+        &storage,
+    );
+    assert_eq!(failed["error"], "plugin registered no providers");
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["activation_failed"], true);
+    assert!(failed["lookups"].is_object());
+    assert!(value.is_null());
+    let (opened, _) = probe(
+        settings,
+        "Lapp/cloudstream/CustomSettingsFixture;",
+        "preferences",
+        &files,
+        0,
+        None,
+        &storage,
+    );
+    assert_eq!(opened["status"], "opened");
+    assert!(opened.get("error").is_none());
+
+    let package = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../Tests/Fixtures/concurrent-lookup.cs3"
+    ));
+    let (cutoff, value) = probe(
+        package,
+        "Lapp/cloudstream/ConcurrentLookupFixture;",
+        "search",
+        &files,
+        0,
+        Some("offline"),
+        &storage,
+    );
+    assert_eq!(cutoff["stopped_at_external_input"], true);
+    assert!(cutoff["error"].is_string());
+    assert!(cutoff["lookups"].is_object());
+    assert!(value.is_null());
+}
+
+#[test]
 fn public_observations_reject_other_probe_modes() {
     let positional = ["unused.cs3", "Lfixture/Plugin;", "unused digest"];
     for flags in [

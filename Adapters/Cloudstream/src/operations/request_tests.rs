@@ -88,14 +88,9 @@ fn supports_legacy_version_and_provider_defaults_but_rejects_unknown_versions() 
     );
 
     request["schemaVersion"] = json!(2);
-    assert_eq!(
-        execute(package, BUNDLED_SDK, &request, &host).unwrap_err(),
-        "unsupported adapter schema version"
-    );
-    let error = CloudstreamAdapter
-        .execute(package, BUNDLED_SDK, &request.to_string(), &host)
-        .unwrap_err();
+    let error = execute(package, BUNDLED_SDK, &request, &host).unwrap_err();
     assert_eq!(error.code, Status::UnsupportedOperation);
+    assert_eq!(error.message, "unsupported adapter schema version");
 }
 
 #[test]

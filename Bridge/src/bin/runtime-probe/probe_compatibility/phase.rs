@@ -1,8 +1,8 @@
 //! Run one adapter operation with the probe's host services and collect its evidence.
 
 use super::{live, replay, ProbeStorage};
+use cloudstream_runtime::host::{HostCapabilities, Invocation};
 use dexvm::vm::native::http::HttpResp;
-use extension_runtime_core::HostCapabilities;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
@@ -143,7 +143,13 @@ pub(super) fn probe(
     if let Some(snapshot) = &root.package_snapshot {
         request["expectedFingerprint"] = json!(snapshot.fingerprint());
     }
-    let outcome = cloudstream_adapter::operations::execute(package, &[], &request, &host);
+    let outcome = Invocation {
+        adapter: "cloudstream",
+        package,
+        libraries: &[],
+        request: &request.to_string(),
+    }
+    .execute(&host);
     let mut result = json!({
         "phase": if is_settings { "settings" } else { operation },
         "http_attempts": attempts.http.load(Ordering::Relaxed),
@@ -179,101 +185,108 @@ pub(super) fn probe(
     if !matches!(operation, "discover" | "preferences") {
         result["provider_index"] = json!(provider);
     }
+    let (mut envelope, failed) = match outcome {
+        Ok(data) => (
+            serde_json::from_str::<Value>(&data).expect("validated adapter response"),
+            false,
+        ),
+        Err(error) => (error.envelope(), true),
+    };
+    if let Some(lookups) = envelope.get_mut("lookups") {
+        result["lookups"] = lookups.take();
+    }
+    if envelope["activationFailed"] == true {
+        result["activation_failed"] = json!(true);
+    }
+    let partial = envelope["value"]["partial"] == true;
+    if partial {
+        result["partial"] = json!(true);
+    }
+    let diagnostics = || {
+        envelope["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+    };
+    let warnings: Vec<_> = diagnostics()
+        .filter(|s| {
+            s.starts_with("Guest compatibility failure: ")
+                || s.starts_with("Guest child failed: ")
+                || (partial && s.starts_with("Execution failed: "))
+        })
+        .take(32)
+        .map(|s| {
+            s.split("; recent methods:")
+                .next()
+                .unwrap_or(s)
+                .chars()
+                .take(1024)
+                .collect::<String>()
+        })
+        .collect();
+    if !warnings.is_empty() {
+        result["diagnostic_candidates"] = json!(warnings);
+    }
+    if let Some(path) = diagnostic_path.filter(|_| envelope.get("diagnostics").is_some()) {
+        if let Ok(mut log) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(log, "{operation}: {}", envelope["diagnostics"]);
+        }
+    }
     let mut output = Value::Null;
-    match outcome {
-        Ok(mut value) => {
-            if let Some(lookups) = value.get_mut("lookups") {
-                result["lookups"] = lookups.take();
-            }
-            if value["activationFailed"] == true {
-                result["activation_failed"] = json!(true);
-            }
-            if value["value"]["partial"] == true {
-                result["partial"] = json!(true);
-            }
-            let warnings: Vec<_> = value["diagnostics"]
+    if failed {
+        let message = envelope["error"]
+            .as_str()
+            .unwrap_or("runtime invocation failed");
+        let diagnostic = message
+            .starts_with("uncaught java exception")
+            .then(|| diagnostics().find_map(|line| line.strip_prefix("Execution failed: ")))
+            .flatten()
+            .unwrap_or(message);
+        let message = diagnostic
+            .split("; recent methods:")
+            .next()
+            .unwrap_or(diagnostic);
+        result["error"] = if envelope.get("diagnostics").is_some() {
+            json!(message)
+        } else {
+            json!(message.chars().take(500).collect::<String>())
+        };
+    } else if is_settings {
+        let settings = &envelope["value"];
+        result["status"] = json!(if settings["interface"].is_object()
+            || settings["settings"]
+                .as_array()
+                .is_some_and(|values| !values.is_empty())
+        {
+            "opened"
+        } else if result["stopped_at_external_input"] == true {
+            "external_input_required"
+        } else if settings["requiresAndroidInterface"] == true {
+            "unsupported"
+        } else {
+            "not_advertised"
+        });
+    } else {
+        output = envelope["value"].take();
+        let count = match operation {
+            "home" => output["shelves"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(Value::as_str)
-                .filter(|s| {
-                    s.starts_with("Guest compatibility failure: ")
-                        || s.starts_with("Guest child failed: ")
-                        || (value["value"]["partial"] == true
-                            && s.starts_with("Execution failed: "))
-                })
-                .take(32)
-                .map(|s| {
-                    s.split("; recent methods:")
-                        .next()
-                        .unwrap_or(s)
-                        .chars()
-                        .take(1024)
-                        .collect::<String>()
-                })
-                .collect();
-            if !warnings.is_empty() {
-                result["diagnostic_candidates"] = json!(warnings);
-            }
-            if let Some(path) = diagnostic_path {
-                if let Ok(mut log) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(path)
-                {
-                    let _ = writeln!(log, "{operation}: {}", value["diagnostics"]);
-                }
-            }
-            if let Some(error) = value.get("error") {
-                let diagnostic = value["diagnostics"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .find_map(|line| line.strip_prefix("Execution failed: "));
-                let message = error.as_str().unwrap_or_default();
-                result["error"] =
-                    match diagnostic.filter(|_| message.starts_with("uncaught java exception")) {
-                        Some(diagnostic) => json!(diagnostic
-                            .split("; recent methods:")
-                            .next()
-                            .unwrap_or(diagnostic)),
-                        None => json!(message.split("; recent methods:").next().unwrap_or(message)),
-                    };
-            } else if is_settings {
-                let settings = &value["value"];
-                result["status"] = json!(if settings["interface"].is_object()
-                    || settings["settings"]
-                        .as_array()
-                        .is_some_and(|values| !values.is_empty())
-                {
-                    "opened"
-                } else if result["stopped_at_external_input"] == true {
-                    "external_input_required"
-                } else if settings["requiresAndroidInterface"] == true {
-                    "unsupported"
-                } else {
-                    "not_advertised"
-                });
-            } else {
-                output = value["value"].take();
-                let count = match operation {
-                    "home" => output["shelves"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|s| s["items"].as_array())
-                        .map(Vec::len)
-                        .sum(),
-                    "search" => output["items"].as_array().map_or(0, Vec::len),
-                    "details" => usize::from(output.is_object()),
-                    "streams" => output["links"].as_array().map_or(0, Vec::len),
-                    _ => output.as_array().map_or(0, Vec::len),
-                };
-                result["output_count"] = json!(count);
-            }
-        }
-        Err(message) => result["error"] = json!(message.chars().take(500).collect::<String>()),
+                .filter_map(|s| s["items"].as_array())
+                .map(Vec::len)
+                .sum(),
+            "search" => output["items"].as_array().map_or(0, Vec::len),
+            "details" => usize::from(output.is_object()),
+            "streams" => output["links"].as_array().map_or(0, Vec::len),
+            _ => output.as_array().map_or(0, Vec::len),
+        };
+        result["output_count"] = json!(count);
     }
     if is_settings && result["status"].is_null() {
         result["status"] = json!(if result["stopped_at_external_input"] == true {

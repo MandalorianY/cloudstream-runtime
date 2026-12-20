@@ -1,5 +1,6 @@
 //! Manual runtime probe for local packages and explicitly supplied SDK files.
 use super::probe_compatibility::{episodes, first_episode, ProbeStorage};
+use cloudstream_runtime::host::Invocation;
 use serde_json::Value;
 
 struct BrowserProbeChild(std::process::Child);
@@ -42,8 +43,21 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             private_files: Some(storage.private_files()),
             ..Default::default()
         };
-        let settings =
-            cloudstream_adapter::operations::execute(&package, &libraries, &request, &host)?;
+        let result = Invocation {
+            adapter: "cloudstream",
+            package: &package,
+            libraries: &libraries,
+            request: &request.to_string(),
+        }
+        .execute(&host);
+        let settings: Value = match result {
+            Ok(data) => serde_json::from_str(&data)?,
+            Err(error) => {
+                save_output(&error.envelope())?;
+                let (code, _) = error.code.wire();
+                return Err(format!("settings invocation failed ({code})").into());
+            }
+        };
         save_output(&settings)?;
         // Preference values belong only in the explicitly requested output file.
         let value = &settings["value"];
