@@ -9,6 +9,7 @@ use raqote::{
 #[cfg(vm_graphics)]
 #[path = "../../../platform/apple/raster.rs"]
 pub(crate) mod apple;
+mod measure;
 mod shader;
 use shader::*;
 
@@ -98,7 +99,7 @@ fn scale(vm: &mut Vm, a: &[JValue]) -> R {
     Ok(JValue::Null)
 }
 fn command(vm: &mut Vm, a: &[JValue], op: u8) -> R {
-    let mut row = [0.; 5];
+    let mut row = [0.; 7];
     row[0] = op as f32;
     for (i, v) in a.iter().enumerate().skip(1) {
         row[i] = float_of(vm, *v);
@@ -108,10 +109,12 @@ fn command(vm: &mut Vm, a: &[JValue], op: u8) -> R {
         return Err(iae(vm, "invalid or excessive path"));
     }
     items.push(row);
+    vm.arena.update_payload_size(a[0].as_obj());
     Ok(JValue::Null)
 }
 fn path_init(vm: &mut Vm, a: &[JValue]) -> R {
     vm.arena.objects[a[0].as_obj() as usize].native = Some(Native::GraphicsPath(Vec::new()));
+    vm.arena.update_payload_size(a[0].as_obj());
     Ok(JValue::Null)
 }
 fn round_rect(p: &mut PathBuilder, [l, t, r, b]: [f32; 4], rx: f32, ry: f32) {
@@ -168,11 +171,12 @@ fn draw(vm: &mut Vm, a: &[JValue], kind: Shape) -> R {
         }
         Shape::Path => {
             require_payload!(vm, a[1] => Native::GraphicsPath(items));
-            for &[op, x, y, u, v] in items {
+            for &[op, x, y, u, v, tx, ty] in items {
                 match op as u8 {
                     0 => p.move_to(x, y),
                     1 => p.line_to(x, y),
                     2 => p.quad_to(x, y, u, v),
+                    4 => p.cubic_to(x, y, u, v, tx, ty),
                     _ => p.close(),
                 }
             }
@@ -468,8 +472,20 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "drawCircle" "(FFFLandroid/graphics/Paint;)V" => |vm,a|draw(vm,a,Shape::Circle);
         instance "drawRoundRect" "(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V" => |vm,a|draw(vm,a,Shape::Round);
         instance "drawPath" "(Landroid/graphics/Path;Landroid/graphics/Paint;)V" => |vm,a|draw(vm,a,Shape::Path);
+    ["Landroid/graphics/PointF;"]
+        instance "<init>" "()V" => return_void;
+        instance "<init>" "(FF)V" => measure::point;
+        instance "set" "(FF)V" => measure::point;
+    ["Landroid/graphics/PathMeasure;"]
+        instance "<init>" "()V" => return_void;
+        instance "<init>" "(Landroid/graphics/Path;Z)V" => measure::bind;
+        instance "setPath" "(Landroid/graphics/Path;Z)V" => measure::bind;
+        instance "getLength" "()F" => measure::length;
+        instance "getPosTan" "(F[F[F)Z" => measure::position;
     [PATH]
         instance "<init>" "()V" => path_init;
+        instance "reset" "()V" => path_init;
+        instance "cubicTo" "(FFFFFF)V" => |vm,a|command(vm,a,4);
         instance "moveTo" "(FF)V" => |vm,a|command(vm,a,0);
         instance "lineTo" "(FF)V" => |vm,a|command(vm,a,1);
         instance "quadTo" "(FFFF)V" => |vm,a|command(vm,a,2);

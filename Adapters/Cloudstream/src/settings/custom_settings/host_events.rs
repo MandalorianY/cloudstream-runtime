@@ -58,6 +58,21 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         true,
         lifecycle,
     )?;
+    // D8 moves Java interface defaults to a companion class. These callbacks
+    // have empty default bodies; overrides remain on the guest observer.
+    for name in [
+        "$default$onCreate", "$default$onStart", "$default$onResume",
+        "$default$onPause", "$default$onStop", "$default$onDestroy",
+    ] {
+        register(
+            vm,
+            "Landroidx/lifecycle/DefaultLifecycleObserver$-CC;",
+            name,
+            "(Landroidx/lifecycle/DefaultLifecycleObserver;Landroidx/lifecycle/LifecycleOwner;)V",
+            false,
+            no_android_lifecycle,
+        )?;
+    }
     for name in ["addObserver", "removeObserver"] {
         register(
             vm,

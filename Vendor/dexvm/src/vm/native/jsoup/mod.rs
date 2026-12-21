@@ -5,6 +5,7 @@ use dom_query::{Document, Matcher, NodeId, NodeRef, Selection};
 
 use crate::vm::object::JsoupDocRef;
 
+mod connection;
 mod selectors;
 use selectors::*;
 mod document;
@@ -93,6 +94,15 @@ pub(crate) const JSOUP_TABLE: &[NativeEntry] = binding_table! {
         instance "size" "()I" => elements_size;
     ["Lcom/fleeksoft/ksoup/nodes/Document;"] instance "select" "(Ljava/lang/String;)Lcom/fleeksoft/ksoup/select/Elements;" => ksoup_select;
     ["Lcom/fleeksoft/ksoup/select/Elements;"] instance "attr" "(Ljava/lang/String;)Ljava/lang/String;" => elements_attr;
+    ["Lorg/jsoup/Connection;"]
+        instance "userAgent" "(Ljava/lang/String;)Lorg/jsoup/Connection;" => connection::agent;
+        instance "timeout" "(I)Lorg/jsoup/Connection;" => |vm,a| connection::option(vm,a,"timeout");
+        instance "maxBodySize" "(I)Lorg/jsoup/Connection;" => |vm,a| connection::option(vm,a,"limit");
+        instance "followRedirects" "(Z)Lorg/jsoup/Connection;" => |vm,a| connection::option(vm,a,"follow");
+        instance "ignoreHttpErrors" "(Z)Lorg/jsoup/Connection;" => |vm,a| connection::option(vm,a,"ignore");
+        instance "get" "()Lorg/jsoup/nodes/Document;" => connection::get;
+    ["Lorg/jsoup/Jsoup;"]
+        static "connect" "(Ljava/lang/String;)Lorg/jsoup/Connection;" => connection::connect;
     ["Lorg/jsoup/Jsoup;"]
         static "parse" "(Ljava/io/InputStream;Ljava/lang/String;Ljava/lang/String;)Lorg/jsoup/nodes/Document;" => jsoup_parse_stream;
         static "parse" "(Ljava/lang/String;Ljava/lang/String;)Lorg/jsoup/nodes/Document;" => jsoup_parse_string;

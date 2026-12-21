@@ -107,12 +107,23 @@ assert 'headless_http' not in sys.modules
             patch("extension_audit.dashboard"),
         ):
             self.assertEqual(
-                run("diagnose", {"PACKAGE": str(PACKAGE), "OUT": str(output)}, binary),
+                run(
+                    "diagnose",
+                    {
+                        "PACKAGE": str(PACKAGE),
+                        "OUT": str(output),
+                        "ANDROID_API_JAR": "test sdk/android.jar",
+                    },
+                    binary,
+                ),
                 0,
             )
         build_probe.assert_not_called()
         args = scan.call_args.kwargs["argv"]
         self.assertEqual(args[args.index("--probe") + 1], str(binary))
+        self.assertEqual(
+            args[args.index("--android-api-jar") + 1], "test sdk/android.jar"
+        )
         self.assertEqual(
             scan.call_args.kwargs["api_report"], output.resolve() / "api.md"
         )

@@ -284,6 +284,10 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
             array(vm, active)
         },
     )?;
+    // Only non-back-stack transactions are supported; active fragments aren't entries.
+    register(vm, MANAGER, "getBackStackEntryCount", "()I", true, |_, _| {
+        Ok(JValue::Int(0))
+    })?;
     register(vm, MANAGER, "isDestroyed", "()Z", true, is_destroyed)?;
     register(
         vm,

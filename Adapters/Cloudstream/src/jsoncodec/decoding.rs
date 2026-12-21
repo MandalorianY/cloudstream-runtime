@@ -44,10 +44,10 @@ fn list_subclass_element(vm: &Vm, mut class: u32) -> Option<Ty> {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct DecodeFeatures {
-    pub(super)     empty_array_as_null: bool,
-    pub(super)     empty_string_as_null: bool,
-    pub(super)     accept_float_as_int: bool,
-    pub(super)     accept_single_value_as_array: bool,
+    pub(super) empty_array_as_null: bool,
+    pub(super) empty_string_as_null: bool,
+    pub(super) accept_float_as_int: bool,
+    pub(super) accept_single_value_as_array: bool,
 }
 
 pub(super) fn decode(
@@ -73,7 +73,7 @@ pub(super) type DecodeSchemas = HashMap<u32, Rc<Vec<DecodeField>>>;
 
 pub(super) struct DecodeField {
     field: Field,
-    pub(super)     shared: bool,
+    shared: bool,
 }
 
 fn decode_fields(
@@ -90,9 +90,12 @@ fn decode_fields(
         .into_iter()
         .rev()
         .filter(|field| field.flags & 0x80 == 0)
-        .map(|field| DecodeField {
-            shared: !names.insert(field.json_name.clone()),
-            field,
+        .map(|field| {
+            let mut shared = !names.insert(field.json_name.clone());
+            for alias in &field.input_aliases {
+                shared |= !names.insert(alias.clone());
+            }
+            DecodeField { shared, field }
         })
         .collect();
     plan.reverse();
@@ -269,6 +272,26 @@ pub(super) fn decode_value(
         _ => {}
     }
     let cid = vm.ensure_class_by_desc(&ty.desc).map_err(NatErr::Fatal)?;
+    if let Value::String(name) = &value {
+        let base = vm
+            .ensure_class_by_desc("Ljava/lang/Enum;")
+            .map_err(NatErr::Fatal)?;
+        if vm.is_assignable(cid, base).map_err(NatErr::Fatal)? {
+            let class = vm.class_obj(cid).map_err(NatErr::Fatal)?;
+            let name = vm.alloc_string(name);
+            return vm
+                .invoke_static(
+                    "Ljava/lang/Enum;",
+                    "valueOf",
+                    "(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Enum;",
+                    vec![class, name],
+                )
+                .map_err(|e| match e {
+                    JvmError::Uncaught(_) => type_mismatch(vm, ty, "known enum name"),
+                    other => NatErr::Fatal(other),
+                });
+        }
+    }
     let object = vm.alloc_instance(cid).map_err(NatErr::Fatal)?;
     // Jackson supports default construction plus field properties; execute defaults when supplied.
     let name = vm.intern("<init>");
@@ -324,11 +347,22 @@ pub(super) fn decode_value(
     for DecodeField { field: f, shared } in definitions.iter() {
         // Release each parsed subtree as it becomes guest data. Preserve repeated
         // aliases while moving the common single-owner case without string copies.
-        let value = if *shared {
-            map.get(&f.json_name).cloned()
-        } else {
-            map.remove(&f.json_name)
-        };
+        let value = std::iter::once(&f.json_name)
+            .chain(&f.input_aliases)
+            .find_map(|key| {
+                if *shared {
+                    map.get(key).cloned()
+                } else {
+                    map.remove(key)
+                }
+            });
+        if f.required && value.as_ref().is_none_or(Value::is_null) {
+            return Err(type_mismatch(
+                vm,
+                ty,
+                &format!("non-null field {}", f.json_name),
+            ));
+        }
         if let Some(value) = value {
             let here = |message: &str| {
                 format!(

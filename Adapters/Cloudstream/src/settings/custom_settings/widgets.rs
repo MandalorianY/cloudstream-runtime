@@ -1,8 +1,10 @@
 use super::*;
 mod drawables;
+mod image_requests;
 mod layout;
 mod text_input;
 mod accessibility;
+mod observer;
 mod view_bindings;
 pub use text_input::set_text;
 pub(super) use drawables::{install_colors, install_drawable_styles};
@@ -421,6 +423,7 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
     drawables::install_background(vm)?;
     recycler::install(vm)?;
     drawables::install_images(vm)?;
+    image_requests::install(vm)?;
     Ok(())
 }
 

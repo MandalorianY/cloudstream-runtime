@@ -501,8 +501,8 @@ pub enum Native {
         height: i32,
         pixels: Vec<u32>,
     },
-    /// Guest path commands (opcode and up to four coordinates).
-    GraphicsPath(Vec<[f32; 5]>),
+    /// Guest path commands (opcode and up to six coordinates).
+    GraphicsPath(Vec<[f32; 7]>),
     /// android.graphics.Canvas: destination bitmap (arena id).
     Canvas {
         bitmap: u32,

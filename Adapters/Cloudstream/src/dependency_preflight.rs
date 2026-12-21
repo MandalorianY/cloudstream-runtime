@@ -43,7 +43,21 @@ pub fn scan(package: &[u8]) -> Result<Value, String> {
         report["settings_receiver_dispatch"] = settings["receiver_dispatch"].clone();
         scope_settings(&mut report, settings);
     }
+    separate_advisories(&mut report);
     Ok(report)
+}
+
+// Apply the same feature and settings scoping before separating linked
+// placeholders from unresolved symbols. Neither is proof a path executed.
+fn separate_advisories(report: &mut Value) {
+    let (advisories, missing): (Vec<_>, Vec<_>) = report["gaps"]
+        .take()
+        .as_array_mut()
+        .unwrap()
+        .drain(..)
+        .partition(|row| matches!(row["kind"].as_str(), Some("noop_native" | "empty_class")));
+    report["gaps"] = Value::Array(missing);
+    report["platform_advisories"] = Value::Array(advisories);
 }
 
 fn scope_settings(report: &mut Value, mut settings: Value) {
@@ -321,7 +335,17 @@ impl Scan<'_> {
                 let component = descriptor.trim_start_matches('[');
                 if component.starts_with('L') {
                     let component = component.to_owned();
-                    self.class(&component, source);
+                    if let Some(id) = self.class(&component, source) {
+                        let class = &self.vm.classes[id as usize];
+                        if component.starts_with("Landroid/")
+                            && !class.is_interface
+                            && class.methods.is_empty()
+                            && class.instance_fields.is_empty()
+                            && class.static_fields.is_empty()
+                        {
+                            self.gap(("empty_class", component), source);
+                        }
+                    }
                 }
             }
             Reference::Field(index) => {
@@ -393,6 +417,14 @@ impl Scan<'_> {
                     .targets
                     .insert(source, self.method_symbol(class, slot));
             }
+            if let Some(key) = method.native_key {
+                if self.vm.str_of(key.0).starts_with("Landroid/") {
+                    let symbol = symbol();
+                    if self.vm.is_noop_native(key) {
+                        self.gap(("noop_native", symbol), source);
+                    }
+                }
+            }
             self.inspect_shared_method(class, slot);
         }
         Ok(())
@@ -424,6 +456,38 @@ mod tests {
                 {"kind":"class","symbol":"C","possible_features":[]},
                 {"kind":"method","symbol":"B->open","possible_features":["settings"]}
             ])
+        );
+    }
+
+    #[test]
+    fn no_op_is_advisory_and_respects_host_overrides() {
+        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+        let owner = "Landroid/app/Activity;";
+        let class = vm.check_class_linkage(owner).unwrap();
+        let reference = dexvm::vm::MethodRef {
+            class_desc: vm.intern(owner),
+            name: vm.intern("onCreate"),
+            sig: vm.intern("(Landroid/os/Bundle;)V"),
+            args: vec![],
+            ret: 0,
+        };
+        let key = vm
+            .inspect_method_linkage(class, &reference)
+            .unwrap()
+            .native_key
+            .unwrap();
+        assert!(vm.is_noop_native(key));
+        vm.register_platform_method(owner, "onCreate", "(Landroid/os/Bundle;)V", true, |_, _| {
+            Ok(JValue::Int(1))
+        })
+        .unwrap();
+        assert!(!vm.is_noop_native(key));
+        let mut report = json!({"gaps":[{"kind":"method"}, {"kind":"noop_native"}]});
+        separate_advisories(&mut report);
+        assert_eq!(report["gaps"], json!([{"kind":"method"}]));
+        assert_eq!(
+            report["platform_advisories"],
+            json!([{"kind":"noop_native"}])
         );
     }
 

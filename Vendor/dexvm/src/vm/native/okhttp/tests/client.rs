@@ -169,3 +169,25 @@ fn explicit_connection_pool_is_retained_when_cloning_a_client() {
         assert!(builder_pool(vm, &[builder, JValue::Null]).is_err());
     });
 }
+
+#[test]
+fn builder_accepts_explicitly_disabled_proxy_and_origin_authentication() {
+    with_vm(|vm| {
+        let none =
+            crate::vm::native::test_support::singleton(vm, "Lokhttp3/Authenticator;", "NONE");
+        let builder = opaque_object(vm, "Lokhttp3/OkHttpClient$Builder;").unwrap();
+        vm.invoke_virtual(builder, "<init>", "()V").unwrap();
+        for method in ["proxyAuthenticator", "authenticator"] {
+            assert_eq!(
+                vm.invoke_virtual_args(
+                    builder,
+                    method,
+                    "(Lokhttp3/Authenticator;)Lokhttp3/OkHttpClient$Builder;",
+                    vec![none]
+                )
+                .unwrap(),
+                builder
+            );
+        }
+    })
+}

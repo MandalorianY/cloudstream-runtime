@@ -250,6 +250,25 @@ def markdown(report):
             f"{name} | {coverage['lookup_counts'].get(name, 0)} | {stats['observed_targets']} | "
             f"{stats.get('conditional_targets', 0)} | {stats['static_only_targets']}"
         )
+    if requests := requirements.get("live_sample_requests"):
+        lines.extend(
+            [
+                "",
+                "## Providers needing a sample",
+                "",
+                "These static candidates are not runnable automatic cases. Provide a known query for a search-only provider or resolve its identity.",
+                "",
+                "Package | Provider | Reason | SHA-256",
+                "---|---|---|---",
+            ]
+        )
+        for request in requests:
+            provider = (
+                request.get("provider") or f"index {request.get('provider_index')}"
+            )
+            lines.append(
+                f"{code(request['extension'])} | {code(provider)} | {code(request['reason'])} | {code(request['sha256'])}"
+            )
     lines.extend(
         [
             "",

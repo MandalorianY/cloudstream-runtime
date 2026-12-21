@@ -192,6 +192,9 @@ Confirm filtered tests actually ran. Then apply the relevant gates:
 | SDK or bundled notices                          | `make sdk-check` with pinned inputs and Android Build Tools, plus `make repository-check`                                              |
 | Dependencies, workflows or release              | `make security-check`; follow [READINESS.md](docs/READINESS.md) and [RELEASING.md](docs/RELEASING.md) on a clean standalone candidate            |
 
+Treat upstream Cloudstream Android as a behavioral reference, not an architectural reference. Consult it when necessary to establish compatibility. Never copy its implementation, architecture, naming conventions or internal abstractions. Implement independently using idiomatic Rust and the runtime's existing architectural boundaries.
+
+
 Use Rust tests alongside their owner, Python `unittest` under `Tests/` and
 Swift Testing under `Tests/Apple/`. Keep portable fixtures offline and
 deterministic. If a conformance test moves, update its exact name in

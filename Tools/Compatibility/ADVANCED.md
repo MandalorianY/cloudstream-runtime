@@ -34,7 +34,19 @@ exclude packages marked down in the catalog or missing references on that baseli
 Scope checks consider all catalog listings before running one probe per eligible
 package digest. The report keeps the listings and their scope exclusions under
 `catalog_listings`; the primary row is an eligible listing.
-`--android-api-jar` groups inherited methods by their Android declaration via `javap`.
+`--android-api-jar` reads SDK classfiles directly, following superclass and
+interface declarations without loading classes or invoking Java. With
+`--local-references`, the highest installed SDK is selected unless explicitly
+overridden. Check `android_api_jar_sha256` for the actual input in either mode.
+This is declaration evidence, not proof the VM implements the API.
+
+Live suggestions require a unique provider name. Home providers can supply
+their own sample. For a search-only provider the planner uses a passed
+`--android-playback` sample with the same package digest and exact provider
+name, using its title when the query is absent. Otherwise check
+`feature_requirements.live_sample_requests` for `query_required`,
+`ambiguous_provider` or `no_catalog`. Supply a known query in a manual live
+case rather than assuming an empty or guessed query is representative.
 
 ## Resolve explicit samples without an emulator
 

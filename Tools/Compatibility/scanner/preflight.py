@@ -126,6 +126,7 @@ def preflight_review(row, features, previous):
         feature_risks={} if error else feature_risks(current["gaps"], features),
         receiver_dispatch=current.get("receiver_dispatch"),
         settings_receiver_dispatch=current.get("settings_receiver_dispatch"),
+        platform_advisories=current.get("platform_advisories", []),
         object_casts=current.get("object_casts", []),
         listener_accepts=current.get("listener_accepts", {}),
         cipher_requirements=cipher_requirements(current),
@@ -168,7 +169,7 @@ def save_instructions(path, probe_digest, package_digest, preflight):
         key: preflight[key]
         for key in ("package_decode_errors", "shared_decode_errors", "gaps")
     }
-    for key in ("receiver_dispatch", "settings_receiver_dispatch"):
+    for key in ("receiver_dispatch", "settings_receiver_dispatch", "platform_advisories"):
         if key in preflight:
             instructions[key] = preflight[key]
     instructions["object_casts"] = preflight.get("object_casts", [])

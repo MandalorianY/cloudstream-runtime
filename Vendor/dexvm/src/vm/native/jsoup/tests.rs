@@ -551,3 +551,101 @@ fn output_settings_apply_to_existing_nodes_without_touching_inline_markup() {
         }
     });
 }
+
+#[test]
+fn jsoup_connect_uses_host_transport_and_respects_response_options() {
+    with_vm(|vm| {
+        vm.http = Some(std::rc::Rc::new(|r| {
+            assert_eq!(r.method, "GET");
+            assert_eq!(r.url, "https://fixture.invalid/page");
+            assert_eq!(r.follow_redirects, Some(false));
+            assert_eq!(r.read_timeout_ms, Some(1275));
+            assert!(r
+                .headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("User-Agent") && v == "Fixture"));
+            let mut response = http::HttpResp::ok("<title>First</title><title>Second</title>");
+            response.code = 404;
+            Ok(response)
+        }));
+        let url = s(vm, "https://fixture.invalid/page");
+        let c = vm
+            .invoke_static(
+                "Lorg/jsoup/Jsoup;",
+                "connect",
+                "(Ljava/lang/String;)Lorg/jsoup/Connection;",
+                vec![url],
+            )
+            .unwrap();
+        let agent = s(vm, "Fixture");
+        for (name, ty, value) in [
+            ("userAgent", "Ljava/lang/String;", agent),
+            ("timeout", "I", JValue::Int(1275)),
+            ("followRedirects", "Z", JValue::Int(0)),
+            ("maxBodySize", "I", JValue::Int(20)),
+        ] {
+            assert_eq!(
+                vm.invoke_virtual_args(
+                    c,
+                    name,
+                    &format!("({ty})Lorg/jsoup/Connection;"),
+                    vec![value]
+                )
+                .unwrap(),
+                c
+            );
+        }
+        let get = "()Lorg/jsoup/nodes/Document;";
+        assert!(matches!(
+            vm.invoke_virtual(c, "get", get),
+            Err(JvmError::Uncaught(_))
+        ));
+        vm.invoke_virtual_args(
+            c,
+            "ignoreHttpErrors",
+            "(Z)Lorg/jsoup/Connection;",
+            vec![JValue::Int(1)],
+        )
+        .unwrap();
+        let doc = vm.invoke_virtual(c, "get", get).unwrap();
+        let title = vm
+            .invoke_virtual(doc, "title", "()Ljava/lang/String;")
+            .unwrap();
+        assert_eq!(jstr_of(vm, title), "First");
+        let selector = s(vm, "title");
+        let elements = document_select(vm, &[doc, selector]).unwrap();
+        assert_eq!(elements_size(vm, &[elements]).unwrap(), JValue::Int(1));
+    });
+}
+
+#[test]
+fn jsoup_connect_validates_before_dispatch_and_propagates_transport_failure() {
+    with_vm(|vm| {
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = calls.clone();
+        vm.http = Some(std::rc::Rc::new(move |r| {
+            seen.set(seen.get() + 1);
+            assert_eq!(r.follow_redirects, Some(true));
+            Err(http::TransportFailure::Network)
+        }));
+        let invalid = s(vm, "file:///test");
+        assert!(matches!(
+            connection::connect(vm, &[invalid]),
+            Err(NatErr::Throw(_))
+        ));
+        let url = s(vm, "https://fixture.invalid/icons");
+        let c = connection::connect(vm, &[url]).unwrap();
+        let bad = s(vm, "agent\r\nInjected: true");
+        assert!(matches!(
+            connection::agent(vm, &[c, bad]),
+            Err(NatErr::Throw(_))
+        ));
+        assert!(matches!(
+            connection::option(vm, &[c, JValue::Int(-1)], "limit"),
+            Err(NatErr::Throw(_))
+        ));
+        assert_eq!(calls.get(), 0);
+        assert!(matches!(connection::get(vm, &[c]), Err(NatErr::Throw(_))));
+        assert_eq!(calls.get(), 1);
+    });
+}

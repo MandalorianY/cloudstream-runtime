@@ -40,6 +40,9 @@ fn state(vm: &mut Vm, a: &[JValue]) -> R {
         return Err(failure(vm, "uninitialized behavior"));
     }
     if value == 5 {
+        if get(vm, a[0], "hideable") == JValue::Int(0) {
+            return Ok(JValue::Null);
+        }
         if let Some(Native::AndroidDialog(d)) = &vm.arena.objects[dialog.as_obj() as usize].native {
             if !d.cancelable {
                 return Ok(JValue::Null);
@@ -78,6 +81,57 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
         true,
         behavior,
     )?;
+    register(
+        vm,
+        SHEET,
+        "setDismissWithAnimation",
+        "(Z)V",
+        true,
+        |vm, a| {
+            let owner = behavior(vm, a)?;
+            set(vm, owner, "animateDismiss", a[1]);
+            Ok(JValue::Null)
+        },
+    )?;
+    register(
+        vm,
+        SHEET,
+        "getDismissWithAnimation",
+        "()Z",
+        true,
+        |vm, a| {
+            let owner = behavior(vm, a)?;
+            Ok(JValue::Int(get(vm, owner, "animateDismiss").as_int()))
+        },
+    )?;
+    register(vm, BEHAVIOR, "setDraggable", "(Z)V", true, |vm, a| {
+        set(vm, a[0], "draggable", a[1]);
+        Ok(JValue::Null)
+    })?;
+    register(vm, BEHAVIOR, "isDraggable", "()Z", true, |vm, a| {
+        Ok(JValue::Int(i32::from(
+            get(vm, a[0], "draggable") != JValue::Int(0),
+        )))
+    })?;
+    register(vm, BEHAVIOR, "setHideable", "(Z)V", true, |vm, a| {
+        set(vm, a[0], "hideable", a[1]);
+        Ok(JValue::Null)
+    })?;
+    register(vm, BEHAVIOR, "isHideable", "()Z", true, |vm, a| {
+        Ok(JValue::Int(i32::from(
+            get(vm, a[0], "hideable") != JValue::Int(0),
+        )))
+    })?;
+    register(vm, BEHAVIOR, "setMaxWidth", "(I)V", true, |vm, a| {
+        set(vm, a[0], "maxWidth", a[1]);
+        Ok(JValue::Null)
+    })?;
+    register(vm, BEHAVIOR, "getMaxWidth", "()I", true, |vm, a| {
+        Ok(match get(vm, a[0], "maxWidth") {
+            JValue::Null => JValue::Int(-1),
+            v => v,
+        })
+    })?;
     register(vm, BEHAVIOR, "setState", "(I)V", true, state)?;
     register(vm, BEHAVIOR, "getState", "()I", true, |vm, a| {
         Ok(get(vm, a[0], "state"))

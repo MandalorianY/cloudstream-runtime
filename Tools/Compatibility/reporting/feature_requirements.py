@@ -58,54 +58,91 @@ def route(gap, references, metadata):
     return "library_candidate", canonical, coordinates
 
 
-def verification_cases(rows, groups):
-    """Greedy cover of static (feature, shared target) pairs; not a claim of test coverage."""
-    pairs = defaultdict(set)
-    eligible = {
-        row["sha256"]: row
-        for row in rows
-        if row.get("offline_verdict") == "ready_for_live_test"
-    }
-    provider_names = {}
-    for digest, row in eligible.items():
-        providers = row.get("providers") or []
-        names = Counter(provider["name"] for provider in providers)
-        provider_names[digest] = (
-            [
-                p["name"]
-                for p in providers
-                if p["name"] and names[p["name"]] == 1 and p["supports_home"]
-            ]
-            if providers
-            else [None]
-        )
+def verification_cases(rows, groups, android_cases):
+    """Cover static feature targets without assuming every provider offers Home."""
+    samples = {}
+    for case in android_cases:
+        if case.get("result", "passed") != "passed" or not case.get("provider"):
+            continue
+        query = case.get("query") or case["title"]
+        if isinstance(query, str) and query.strip():
+            samples.setdefault(
+                (case["sha256"], case["provider"]),
+                {
+                    "query": query,
+                    "title": case["title"],
+                    "episode": case["episode"],
+                    "media": case["media"],
+                },
+            )
+
+    targets = defaultdict(set)
     for index, group in enumerate(groups):
         for feature, origins in group["features"].items():
-            if feature not in ("home", "search", "playback", "settings"):
+            if feature in ("home", "search", "playback", "settings"):
+                for digest in origins.get("static", ()):
+                    targets[digest].add((feature, index))
+
+    requests = []
+    pairs = defaultdict(set)
+    candidates = defaultdict(list)
+    for row in sorted(rows, key=lambda r: r["sha256"]):
+        digest = row["sha256"]
+        if row.get("offline_verdict") != "ready_for_live_test" or not targets.get(
+            digest
+        ):
+            continue
+        providers = row.get("providers") or []
+        names = Counter(p["name"] for p in providers)
+        for provider in providers or [{}]:
+            name = provider.get("name")
+            home = provider.get("supports_home", not providers)
+            search = provider.get("supports_search", True)
+            applicable = {
+                pair
+                for pair in targets[digest]
+                if (pair[0] != "home" or home) and (pair[0] != "search" or search)
+            }
+            if not applicable:
                 continue
-            for digest in origins.get("static", ()):
-                if provider_names.get(digest):
-                    pairs[digest].add((feature, index))
+            case = {"sha256": digest, "extension": row["name"]}
+            if providers:
+                if not name or names[name] != 1:
+                    requests.append(
+                        {
+                            **case,
+                            "provider_index": provider.get("index"),
+                            "reason": "ambiguous_provider",
+                        }
+                    )
+                    continue
+                case["provider"] = name
+            if home:
+                case["auto_sample"] = True
+            elif search and (sample := samples.get((digest, name))):
+                case.update(sample)
+            else:
+                requests.append(
+                    {**case, "reason": "query_required" if search else "no_catalog"}
+                )
+                continue
+            case["automatic_playback"] = True
+            if any(feature == "settings" for feature, _ in applicable):
+                case["open_settings"] = True
+            pairs[digest].update(applicable)
+            candidates[digest].append(case)
     cases = []
     remaining = set().union(*pairs.values())
     while remaining:
         digest = min(pairs, key=lambda key: (-len(remaining & pairs[key]), key))
-        row = eligible[digest]
-        case = {
-            "sha256": digest,
-            "extension": row["name"],
-            "auto_sample": True,
-            "automatic_playback": True,
-        }
-        if any(name == "settings" for name, _ in pairs[digest]):
-            case["open_settings"] = True
-        for name in provider_names[digest]:
-            cases.append({**case, "provider": name} if name else case)
+        cases.extend(candidates[digest])
         remaining.difference_update(pairs.pop(digest))
-    return cases
+    return cases, requests
 
 
-def feature_requirements(rows, references, owner_decision, metadata):
+def feature_requirements(
+    rows, references, owner_decision, metadata, *, android_cases=()
+):
     groups = {}
     counts = {
         name: Counter(
@@ -279,6 +316,7 @@ def feature_requirements(rows, references, owner_decision, metadata):
             item["coordinate"],
         )
     )
+    cases, requests = verification_cases(rows, groups.values(), android_cases)
     return {
         "features": {
             name: {**counts[name], "offline": dict(coverage[name])} for name in FEATURES
@@ -293,6 +331,7 @@ def feature_requirements(rows, references, owner_decision, metadata):
             key: sorted(values) for key, values in sorted(references.used.items())
         },
         "skipped_artifacts": sorted(references.skipped),
-        "suggested_live_matrix": verification_cases(rows, groups.values()),
+        "suggested_live_matrix": cases,
+        "live_sample_requests": requests,
         "targets": ranked,
     }

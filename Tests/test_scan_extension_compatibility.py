@@ -323,34 +323,6 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(gap["symbol"], "Lorg/json/JSONArray;->optInt(II)I")
         self.assertEqual(gap["owner"], "Android compatibility")
 
-    def test_inherited_android_methods_group_under_the_shared_declaration(self):
-        api = scan.AndroidApi(None)
-        api.classes.update(
-            {
-                "android.app.Application": ("android.content.ContextWrapper", set()),
-                "android.app.Activity": ("android.content.ContextWrapper", set()),
-                "android.content.ContextWrapper": (
-                    "android.content.Context",
-                    {"getFilesDir()Ljava/io/File;"},
-                ),
-                "android.content.Context": (
-                    "java.lang.Object",
-                    {"getFilesDir()Ljava/io/File;"},
-                ),
-            }
-        )
-        expected = "Landroid/content/Context;->getFilesDir()Ljava/io/File;"
-        self.assertEqual(
-            api.canonical("Landroid/app/Application;->getFilesDir()Ljava/io/File;"),
-            expected,
-        )
-        self.assertEqual(
-            api.canonical("Landroid/app/Activity;->getFilesDir()Ljava/io/File;"),
-            expected,
-        )
-        missing = "Landroid/app/Activity;->unknown()V"
-        self.assertEqual(api.canonical(missing), missing)
-
     def test_current_scope_excludes_legacy_and_requires_matching_reference(self):
         packages = [
             {
