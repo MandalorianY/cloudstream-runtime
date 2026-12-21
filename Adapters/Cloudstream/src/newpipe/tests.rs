@@ -44,9 +44,9 @@ fn extract_url(input: &str, response: String) -> Value {
         if index == 0 {
             assert_eq!(request.url, VISITOR);
             assert!(body["context"]["client"]["visitorData"].is_null());
-            return HttpResp::ok(
+            return Ok(HttpResp::ok(
                 json!({"responseContext":{"visitorData":"client-visitor"}}).to_string(),
-            );
+            ));
         }
         assert_eq!(
             index, 1,
@@ -55,7 +55,7 @@ fn extract_url(input: &str, response: String) -> Value {
         assert_eq!(request.url, PLAYER);
         assert_eq!(body["videoId"], "fixture_123");
         assert_eq!(body["context"]["client"]["visitorData"], "client-visitor");
-        HttpResp::ok(response.clone())
+        Ok(HttpResp::ok(response.clone()))
     });
     let result = runtime.extract(input, "").unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 2);
@@ -231,11 +231,11 @@ fn independent_vms_overlap_player_requests() {
                                 )
                                 .unwrap();
                             assert_eq!(*active, 2, "independent player requests must overlap");
-                            HttpResp::ok(
+                            Ok(HttpResp::ok(
                                 json!({"responseContext":{"visitorData":"isolated"}}).to_string(),
-                            )
+                            ))
                         } else {
-                            HttpResp::ok(page(adaptive(), false))
+                            Ok(HttpResp::ok(page(adaptive(), false)))
                         }
                     });
                     assert_eq!(
@@ -298,12 +298,12 @@ fn incomplete_public_response_can_use_web_player_for_the_same_video() {
     )
     .unwrap();
     runtime.set_http(move |request| match request.url.as_str() {
-        VISITOR => HttpResp::ok(json!({"responseContext":{"visitorData":"visitor"}}).to_string()),
-        PLAYER => HttpResp::ok(page(json!({}), false)),
+        VISITOR => Ok(HttpResp::ok(json!({"responseContext":{"visitorData":"visitor"}}).to_string())),
+        PLAYER => Ok(HttpResp::ok(page(json!({}), false))),
         WATCH => {
             assert_eq!(request.method, "GET");
             assert!(request.body.is_none());
-            HttpResp::ok(html.clone())
+            Ok(HttpResp::ok(html.clone()))
         }
         _ => panic!("unexpected request"),
     });

@@ -2,7 +2,6 @@
 
 use super::{live, replay, ProbeStorage};
 use cloudstream_runtime::host::{HostCapabilities, Invocation};
-use dexvm::vm::native::http::HttpResp;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
@@ -85,14 +84,14 @@ pub(super) fn probe(
                     *outcomes.entry(status).or_default() += 1;
                 }
                 if let Ok(response) = result {
-                    return response;
+                    return Ok(response);
                 }
             }
             if let Some(fixtures) = &fixtures {
                 let key = replay::key(&phase, provider, request);
                 if let Some(response) = fixtures.response(&key) {
                     http_attempts.matched.fetch_add(1, Ordering::Relaxed);
-                    return response;
+                    return Ok(response);
                 }
                 if let Ok(mut missing) = http_attempts.missing.lock() {
                     if missing.len() < 32 {
@@ -101,14 +100,7 @@ pub(super) fn probe(
                 }
             }
             http_attempts.http.fetch_add(1, Ordering::Relaxed);
-            HttpResp {
-                media_prefix: None,
-                redirect: None,
-                code: 503,
-                message: "Offline compatibility probe".into(),
-                headers: Vec::new(),
-                body: None,
-            }
+            Err(extension_runtime_core::TransportFailure::Network)
         })),
         browser: Some(Arc::new(move |request| browser(&browser_attempts, request))),
         environment: Some(Arc::new(move |request| {

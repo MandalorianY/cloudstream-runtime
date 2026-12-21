@@ -156,14 +156,14 @@ fn url_connection_enforces_permissions_headers_timeouts_and_errors() {
     let captured = requests.clone();
     vm.http = Some(Rc::new(move |request| {
         captured.borrow_mut().push(request.clone());
-        HttpResp {
+        Ok(HttpResp {
             media_prefix: None,
             redirect: None,
             code: 404,
             message: "Not Found".into(),
             headers: vec![("Content-Type".into(), "application/json".into())],
             body: Some(b"missing".to_vec()),
-        }
+        })
     }));
     assert!(vm
         .invoke_virtual_args(

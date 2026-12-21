@@ -129,9 +129,6 @@ fn response(vm: &mut Vm, connection: JValue) -> Result<Rc<ConnectionResponse>, N
     check_network_url(vm, &request.url)?;
     request.body = commit_body(vm, connection)?;
     let mut metadata = crate::vm::native::http::execute_http(vm, request)?;
-    if metadata.code == 599 {
-        return Err(NatErr::Throw(vm.err_ioe("connection failed")));
-    }
     let body = Rc::new(metadata.body.take().unwrap_or_default());
     let result = Rc::new(ConnectionResponse { metadata, body });
     if let Some(Native::UrlConnection { response, .. }) = payload_mut(vm, connection) {

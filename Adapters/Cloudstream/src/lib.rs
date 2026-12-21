@@ -347,12 +347,9 @@ impl Runtime {
     }
     pub fn set_http<F>(&mut self, callback: F)
     where
-        F: Fn(&dexvm::vm::native::http::HttpData) -> dexvm::vm::native::http::HttpResp + 'static,
+        F: Fn(&dexvm::vm::native::http::HttpData) -> dexvm::vm::native::http::HttpResult + 'static,
     {
-        self.context.grant(dexvm::permission::Permission::Network(
-            dexvm::permission::NetworkPermission::Any,
-        ));
-        self.context.set_http(callback);
+        extension_runtime_core::grant_http(&mut self.context, callback);
     }
 }
 

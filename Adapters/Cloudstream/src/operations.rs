@@ -212,6 +212,8 @@ fn vm_failure(vm: &mut Vm, message: String) -> AdapterFailure {
         Some(Fault::BrowserUnavailable) => (Status::UnsupportedCapability, BROWSER),
         Some(Fault::EnvironmentUnavailable) => (Status::UnsupportedCapability, ENVIRONMENT),
         Some(Fault::SocketUnavailable) => (Status::UnsupportedCapability, SOCKET),
+        Some(Fault::Cancelled) => (Status::Cancelled, 0),
+        Some(Fault::Host) => (Status::InternalFailure, 0),
         Some(Fault::Network) => (Status::NetworkFailure, 0),
         Some(Fault::Browser) => (Status::BrowserFailure, 0),
         Some(Fault::Limit) => (Status::ResourceLimit, 0),

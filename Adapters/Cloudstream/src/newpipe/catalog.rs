@@ -335,14 +335,14 @@ fn localized_search_paginates_without_refetching() {
         if calls.fetch_add(1,Ordering::SeqCst)==0{
             assert_eq!(req.url,"https://www.youtube.com/results?search_query=a%26b&hl=fr&gl=US");
             let body=json!({"contents":[{"videoRenderer":{"videoId":"fixture_123","title":{"runs":[{"text":"Moon"}]},"lengthText":{"simpleText":"1:05"}}},{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"cursor"}}}}]});
-            HttpResp::ok(format!(r#""INNERTUBE_CLIENT_VERSION":"1.0";var ytInitialData = {body};"#))
+            Ok(HttpResp::ok(format!(r#""INNERTUBE_CLIENT_VERSION":"1.0";var ytInitialData = {body};"#)))
         }else{
             assert_eq!(req.method,"POST");
             let data:serde_json::Value=serde_json::from_slice(req.body.as_ref().unwrap()).unwrap();
             assert_eq!(data["continuation"],"cursor");
             assert_eq!(data["context"]["client"]["hl"],"fr");
             assert_eq!(data["context"]["client"]["clientVersion"],"1.0");
-            HttpResp::ok(json!({"onResponseReceivedCommands":[{"appendContinuationItemsAction":{"continuationItems":[{"channelRenderer":{"channelId":"UCabc","title":{"simpleText":"Earth"}}}]}}]}).to_string())
+            Ok(HttpResp::ok(json!({"onResponseReceivedCommands":[{"appendContinuationItemsAction":{"continuationItems":[{"channelRenderer":{"channelId":"UCabc","title":{"simpleText":"Earth"}}}]}}]}).to_string()))
         }
     });
     let vm = runtime.context.vm();
@@ -396,10 +396,10 @@ fn stream_extractor_shares_metadata_and_track_ranges() {
     )
     .unwrap();
     runtime.set_http(|req|{
-        if req.url.contains("visitor_id"){return HttpResp::ok(json!({"responseContext":{"visitorData":"fixture"}}).to_string())}
-        HttpResp::ok(json!({"videoDetails":{"videoId":"fixture_123","lengthSeconds":"123","shortDescription":"Example","keywords":["orbit"]},
+        if req.url.contains("visitor_id"){return Ok(HttpResp::ok(json!({"responseContext":{"visitorData":"fixture"}}).to_string()))}
+        Ok(HttpResp::ok(json!({"videoDetails":{"videoId":"fixture_123","lengthSeconds":"123","shortDescription":"Example","keywords":["orbit"]},
             "playabilityStatus":{"status":"OK"},
-            "streamingData":{"adaptiveFormats":[{"url":"https://media.example/video.mp4","height":720,"mimeType":"video/mp4","initRange":{"start":"0","end":"254"}},{"url":"https://media.example/audio.m4a","mimeType":"audio/mp4","audioTrack":{"id":"fr.1"}}]}}).to_string())
+            "streamingData":{"adaptiveFormats":[{"url":"https://media.example/video.mp4","height":720,"mimeType":"video/mp4","initRange":{"start":"0","end":"254"}},{"url":"https://media.example/audio.m4a","mimeType":"audio/mp4","audioTrack":{"id":"fr.1"}}]}}).to_string()))
     });
     let vm = runtime.context.vm();
     install(vm).unwrap();

@@ -6,6 +6,8 @@ use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
+    Cancelled,
+    Host,
     Limit,
     Timeout,
     Network,

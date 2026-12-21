@@ -99,12 +99,16 @@ for case in cases:
         preferences={},
         useBundledSDK=True,
         page=1,
-        query=case.get("query", "fixture" if case["fixture"] == "concurrent-lookup" else None),
+        query=case.get(
+            "query", "fixture" if case["fixture"] == "concurrent-lookup" else None
+        ),
         pluginClass="L" + manifest["pluginClassName"].replace(".", "/") + ";",
         expectedFingerprint=hashlib.sha256((root / path).read_bytes()).hexdigest(),
     )
     if case["operation"] == "discover":
         request["discoveryManifest"] = manifest
+    if "providerIdentity" in case:
+        request["providerIdentity"] = case["providerIdentity"]
     case["request"] = request
 
 
@@ -112,6 +116,31 @@ captures = json.loads((root / "Tests/Conformance/Fixtures/media.json").read_text
 for capture in captures:
     want = capture.pop("expected")
     cases.append(dict(operation=capture["operation"], capture=capture, want=want))
+
+response_defs = next(
+    adapter["response"]["$defs"]
+    for adapter in document["adapters"]
+    if adapter["identifier"] == "cloudstream"
+)
+
+
+def check_details_shape(operation, value):
+    """Check declared object requirements separately from fixture parity."""
+    spec = response_defs[operation]
+    if "$ref" in spec:
+        spec = response_defs[spec["$ref"].removeprefix("#/$defs/")]
+    expected = (
+        "null" if value is None else "object" if isinstance(value, dict) else None
+    )
+    for shape in spec["anyOf"]:
+        if shape.get("type") == expected:
+            missing = set(shape.get("required", ())).difference(value or {})
+            if not missing:
+                return
+            raise SystemExit(
+                f"{operation} is missing declared fields: {sorted(missing)}"
+            )
+    raise SystemExit(f"{operation} has a result shape absent from its schema")
 
 
 def probe(command):
@@ -130,6 +159,15 @@ def probe(command):
             "value" in reply
         ) != ("error" not in case):
             raise SystemExit("Unexpected result: " + case["operation"])
+        if "failure" in case and (
+            reply.get("failure") != case["failure"]
+            or reply["issue"].get("retryable") is not False
+        ):
+            raise SystemExit(
+                "Missing non-retryable failure reason: " + case["operation"]
+            )
+        if case["operation"] in ("details", "seasonDetails") and "value" in reply:
+            check_details_shape(case["operation"], reply["value"])
     return observations
 
 
@@ -160,7 +198,11 @@ if sys.platform == "darwin":
         apple = root / "Hosts/Apple"
         sources = [
             str(file)
-            for folder in ("Contracts", "Cloudstream/Contracts", "Cloudstream/Execution")
+            for folder in (
+                "Contracts",
+                "Cloudstream/Contracts",
+                "Cloudstream/Execution",
+            )
             for file in sorted((apple / folder).glob("*.swift"))
         ]
         subprocess.run(

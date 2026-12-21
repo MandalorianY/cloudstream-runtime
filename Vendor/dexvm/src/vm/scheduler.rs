@@ -2,7 +2,7 @@
 //! At each switch the running stack transfers exclusive ownership of the VM back
 //! to the dispatcher. Native call frames never share a mutable VM reference.
 use super::error::JvmError;
-use super::native::http::{HttpData, HttpResp};
+use super::native::http::{HttpData, HttpResp, HttpResult};
 use super::native::kotlinx::coroutines::{
     context_job_or_null, invoke_job_completion, publish_job_completion,
 };
@@ -53,11 +53,11 @@ pub type Completion = Box<dyn FnOnce(Reply) + Send>;
 pub type Submit = Arc<dyn Fn(Submission<'_>, Completion) + Send + Sync>;
 
 pub enum Reply {
-    Http(HttpResp),
+    Http(HttpResult),
     Command(Result<serde_json::Value, String>),
 }
 type ResultValue = Result<JValue, JvmError>;
-pub type Transport = Arc<dyn Fn(&HttpData) -> HttpResp + Send + Sync>;
+pub type Transport = Arc<dyn Fn(&HttpData) -> HttpResult + Send + Sync>;
 type Task = Coroutine<Resume, Suspended, (Box<Vm>, ResultValue)>;
 type Pause = Yielder<Resume, Suspended>;
 pub(crate) const MAX_CONCURRENT_REQUESTS: usize = 8;
@@ -209,7 +209,7 @@ fn failure(reason: &str) -> NatErr {
 }
 pub(crate) fn http(vm: &mut Vm, request: HttpData) -> Result<HttpResp, NatErr> {
     match suspend(vm, Event::Request(Operation::Http(request)))? {
-        Some(Reply::Http(response)) => Ok(response),
+        Some(Reply::Http(response)) => response.map_err(|error| error.exception(vm)),
         _ => Err(failure("missing HTTP reply")),
     }
 }

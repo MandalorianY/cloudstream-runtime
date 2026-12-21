@@ -33,7 +33,7 @@ fn request_inherits_remaining_scope_budget_and_keeps_stricter_explicit_timeouts(
     let capture = requests.clone();
     vm.http = Some(Rc::new(move |request| {
         capture.borrow_mut().push(request.clone());
-        HttpResp::ok("video")
+        Ok(HttpResp::ok("video"))
     }));
     vm.execution.deadline = Some(Instant::now() + Duration::from_secs(5));
     vm.execution.coroutine_deadline = Some(Instant::now() + Duration::from_millis(500));
@@ -165,7 +165,7 @@ fn connection_output_is_isolated_and_sent_once_per_response() {
     let capture = requests.clone();
     vm.http = Some(Rc::new(move |request| {
         capture.borrow_mut().push(request.clone());
-        HttpResp::ok("done")
+        Ok(HttpResp::ok("done"))
     }));
     let output = |vm: &mut Vm, receiver| {
         vm.invoke_virtual_args(
@@ -228,9 +228,7 @@ fn failed_upload_is_not_implicitly_replayed() {
     let capture = calls.clone();
     vm.http = Some(Rc::new(move |_| {
         capture.set(capture.get() + 1);
-        let mut response = HttpResp::ok("");
-        response.code = 599;
-        response
+        Err(crate::TransportFailure::Network)
     }));
     vm.invoke_virtual_args(receiver, "setDoOutput", "(Z)V", vec![JValue::Int(1)])
         .unwrap();
@@ -247,4 +245,20 @@ fn failed_upload_is_not_implicitly_replayed() {
             .is_err());
     }
     assert_eq!(calls.get(), 1);
+}
+
+#[test]
+fn server_599_is_a_response_not_a_transport_failure() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let receiver = connection(&mut vm);
+    vm.http = Some(Rc::new(|_| {
+        let mut response = HttpResp::ok("server body");
+        response.code = 599;
+        Ok(response)
+    }));
+    assert_eq!(
+        vm.invoke_virtual_args(receiver, "getResponseCode", "()I", vec![])
+            .unwrap(),
+        JValue::Int(599)
+    );
 }

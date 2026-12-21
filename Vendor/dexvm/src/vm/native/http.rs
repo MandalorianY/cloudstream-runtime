@@ -25,6 +25,48 @@ pub struct HttpData {
     pub use_caches: Option<bool>,
 }
 
+/// A transport failure never occupies the HTTP status space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransportFailure {
+    Cancelled,
+    Deadline,
+    InvalidReply,
+    Dropped,
+    Unavailable,
+    Limit,
+    Network,
+}
+
+impl TransportFailure {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Cancelled => "runtime cancelled",
+            Self::Deadline => "transport deadline exceeded",
+            Self::InvalidReply => "unexpected host reply type",
+            Self::Dropped => "host dropped completion",
+            Self::Unavailable => "HTTP unavailable",
+            Self::Limit => "HTTP request limit",
+            Self::Network => "network failure",
+        }
+    }
+
+    pub(crate) fn exception(self, vm: &mut Vm) -> NatErr {
+        use crate::vm::execution::Fault;
+        let fault = match self {
+            Self::Cancelled => Fault::Cancelled,
+            Self::Deadline => Fault::Timeout,
+            Self::Unavailable => Fault::HttpUnavailable,
+            Self::Limit => Fault::Limit,
+            Self::Network => Fault::Network,
+            Self::InvalidReply | Self::Dropped => Fault::Host,
+        };
+        let error = NatErr::Throw(vm.err_ioe(self.message()));
+        vm.host_exception(error, fault)
+    }
+}
+
+pub type HttpResult = Result<HttpResp, TransportFailure>;
+
 /// The host HTTP callback output; becomes an `okhttp3.Response` object.
 #[derive(Debug, Clone)]
 pub struct HttpResp {
@@ -223,7 +265,7 @@ pub(crate) fn execute_http(vm: &mut Vm, mut request: HttpData) -> Result<HttpRes
     let response = if crate::vm::scheduler::active(vm) {
         crate::vm::scheduler::http(vm, request)?
     } else {
-        callback(&request)
+        callback(&request).map_err(|error| error.exception(vm))?
     };
     vm.execution.check().map_err(nat_fatal)?;
     check_coroutine_deadline(vm)?;
@@ -298,7 +340,7 @@ pub(crate) fn check_network_url(vm: &mut Vm, url: &str) -> Result<(), NatErr> {
     check_native_permission(vm, &Permission::Network(NetworkPermission::Connect(target)))
 }
 
-pub(crate) type HttpCall = Rc<dyn Fn(&HttpData) -> HttpResp>;
+pub(crate) type HttpCall = Rc<dyn Fn(&HttpData) -> HttpResult>;
 
 /// Per-host header resolver: given the lowercase request host, returns an
 /// optional User-Agent and Cookie header value (see
@@ -315,9 +357,9 @@ fn projected_http_memory_rejection_preserves_other_requests() {
     vm.execution.memory_pressure = Some(Rc::new(|reserved| reserved > 1024));
     vm.http = Some(Rc::new(|request| {
         if request.url.ends_with("/large") {
-            HttpResp::ok(&"a".repeat(1024))
+            Ok(HttpResp::ok(&"a".repeat(1024)))
         } else {
-            HttpResp::ok("small response")
+            Ok(HttpResp::ok("small response"))
         }
     }));
     let request = |path| HttpData {
@@ -350,7 +392,7 @@ fn binary_body_can_wait_for_a_sibling_to_free_memory() {
         observed.set(count + 1);
         count == 0
     }));
-    let transport = std::sync::Arc::new(|_: &HttpData| HttpResp::ok(""));
+    let transport = std::sync::Arc::new(|_: &HttpData| Ok(HttpResp::ok("")));
     crate::vm::scheduler::run(
         &mut vm,
         transport,

@@ -194,6 +194,10 @@ never retain the user pointer.
   even after cancellation. Completion may be inline or late. Buffers are
   borrowed only for the completion call. Pass null pointers and zero lengths
   and flags on failure.
+- Rust HTTP callbacks return `HttpResult`: return `Ok(HttpResp)` for a server
+  response, including 4xx and 5xx, or `Err(TransportFailure)` if no response
+  exists. C and Apple hosts signal network failure with empty metadata, no
+  body and `has_body = 0`. Never manufacture an HTTP status for a failure.
 - HTTP replies use at most 32 KiB of binary metadata plus a separate body
   (16 MiB combined). All numbers are big-endian uint16. Strings are a byte
   length followed by UTF-8. Send status, pair count, ordered header name/value

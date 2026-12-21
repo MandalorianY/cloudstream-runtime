@@ -24,9 +24,9 @@ impl Catalog {
         if let Some(http) = host.http.clone() {
             let catalog = self.clone();
             bound.http = Some(Arc::new(move |request| {
-                let reply = http(request);
+                let reply = http(request)?;
                 catalog.receive(&reply);
-                reply
+                Ok(reply)
             }));
         }
         if let Some(submit) = host.submit.clone() {
@@ -36,7 +36,7 @@ impl Catalog {
                 submit(
                     input,
                     Box::new(move |reply| {
-                        if let Reply::Http(http) = &reply {
+                        if let Reply::Http(Ok(http)) = &reply {
                             pending.receive(http);
                         }
                         finish(reply)
