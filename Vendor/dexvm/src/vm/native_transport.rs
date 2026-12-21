@@ -125,7 +125,7 @@ fn suspended_host_is_woken_by_completion() {
         let mut cx = Context::from_waker(&waker);
         assert!(ready.as_mut().poll(&mut cx).is_pending());
         let complete = pending.lock().unwrap().take().unwrap();
-        complete(Reply::Http(HttpResp::ok("done")));
+        complete(Reply::Http(Ok(HttpResp::ok("done"))));
         assert!(signal.0.load(Ordering::Acquire));
         assert!(ready.as_mut().poll(&mut cx).is_ready());
     }));

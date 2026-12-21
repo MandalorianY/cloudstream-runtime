@@ -3,6 +3,8 @@
 mod adapter;
 mod execution;
 mod program_cache;
+pub mod resumable;
+mod scheduled;
 pub mod status;
 pub mod transport_policy;
 
@@ -10,12 +12,24 @@ pub use adapter::{
     invoke, AdapterFailure, BrowserTransport, Cancellation, CommandTransport, ExtensionAdapter,
     HTTPControl, HTTPTransport, HostCapabilities, MemoryPressure,
 };
-pub use dexvm::vm::native::http::{HttpData, HttpResp};
+pub use dexvm::vm::native::http::{HttpData, HttpResp, HttpResult, TransportFailure};
 pub use dexvm::vm::object::HeapLimits;
-pub use dexvm::vm::DeviceProfile;
+pub use dexvm::vm::{execution::package_fingerprint, DeviceProfile, EventSink};
 pub use dexvm::{Context, PreparedProgram};
-pub use execution::{prepare, prepare_program, ExecutionPolicy};
+pub use execution::{
+    bind_host, grant_http, is_heap_limit, prepare, prepare_program, vm_failure, ExecutionPolicy,
+};
 pub use program_cache::ProgramCache;
+pub use scheduled::install_scheduled;
+
+/// None means the compiled backend cannot supply the system zone.
+pub fn system_timezone() -> Option<std::sync::Arc<dyn Fn(i64) -> i32 + Send + Sync>> {
+    if dexvm::vm::SYSTEM_TIMEZONE {
+        Some(std::sync::Arc::new(dexvm::vm::system_offset_millis))
+    } else {
+        None
+    }
+}
 
 #[cfg(test)]
 mod compatibility_tests;
@@ -23,6 +37,8 @@ mod compatibility_tests;
 mod heap_headroom_tests;
 #[cfg(test)]
 mod nullable_collection_tests;
+#[cfg(test)]
+mod scheduled_tests;
 #[cfg(test)]
 mod timeout_tests;
 

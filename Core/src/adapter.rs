@@ -1,6 +1,6 @@
 //! Adapter contract and the capabilities of one invocation.
 
-use crate::{status, DeviceProfile, HttpData, HttpResp, ProgramCache};
+use crate::{status, DeviceProfile, ProgramCache};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -32,7 +32,7 @@ impl AdapterFailure {
         }
     }
 }
-pub type HTTPTransport = Arc<dyn Fn(&HttpData) -> HttpResp + Send + Sync>;
+pub use dexvm::vm::scheduler::Transport as HTTPTransport;
 pub type CommandTransport = dexvm::vm::browser::SharedBrowserCall;
 pub type BrowserTransport = CommandTransport;
 pub type MemoryPressure = Arc<dyn Fn(usize) -> bool + Send + Sync>;
@@ -72,6 +72,14 @@ pub struct HostCapabilities {
     /// Optional admission check for allocations with a known upper bound on transient bytes.
     pub exact_memory_pressure: Option<MemoryPressure>,
     pub cancel_http: Option<HTTPControl>,
+}
+
+impl HostCapabilities {
+    pub fn cancel_transport(&self) {
+        if let Some(cancel) = &self.cancel_http {
+            cancel();
+        }
+    }
 }
 
 /// Ecosystem operations are implemented outside the interpreter and selected by the host.

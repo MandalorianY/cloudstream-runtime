@@ -371,7 +371,7 @@ mod tests {
             let mut response = dexvm::vm::native::http::HttpResp::ok("");
             response.code = 200 + index as i32;
             response.body = Some(vec![index + 1]);
-            response
+            Ok(response)
         });
         let synchronous = transport.clone();
         runtime.set_http(move |request| synchronous(request));

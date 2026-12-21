@@ -303,9 +303,9 @@ impl Captured<'_> {
                 // Verify before allocating the guest stack or installing callbacks.
                 let snapshot = verified_package(snapshot, deferred_expected.as_deref())?;
                 host.package_snapshot = Some(snapshot.clone());
-                crate::pending::Execution::build(host, move |mut host| {
+                crate::pending::build(host, move |mut host| {
                     if let Some(start) = submit {
-                        scheduled::install(&mut host, start, user_address, enabled);
+                        scheduled::install(&mut host, start, user_address, enabled)?;
                     }
                     let slices: Vec<_> = libraries.iter().map(Vec::as_slice).collect();
                     host::Invocation {
@@ -409,17 +409,6 @@ fn http_reply(mut data: &[u8], body: Option<&[u8]>) -> Option<HttpResp> {
         headers,
         body: body.map(<[u8]>::to_vec),
     })
-}
-
-pub(crate) fn unavailable() -> HttpResp {
-    HttpResp {
-        media_prefix: None,
-        redirect: None,
-        code: 599,
-        message: "Network unavailable".into(),
-        headers: vec![],
-        body: None,
-    }
 }
 
 #[test]

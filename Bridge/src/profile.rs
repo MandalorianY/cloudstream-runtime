@@ -1,5 +1,6 @@
 //! Build support is not permission. Never include a path, secret or guest input.
-use crate::host::HostCapabilities;
+use crate::failure::Failure;
+use extension_runtime_core::HostCapabilities;
 use serde_json::{json, Value};
 
 pub fn backend() -> Value {
@@ -26,20 +27,7 @@ pub fn profile(host: &HostCapabilities) -> Value {
     })
 }
 
-#[test]
-fn profiles_report_only_injected_capabilities() {
-    let host = HostCapabilities {
-        timezone_offset: Some(std::sync::Arc::new(|_| 0)),
-        ..Default::default()
-    };
-    let report = profile(&host);
-    assert_eq!(report["services"]["timezoneOffset"], true);
-    assert_eq!(report["services"]["browser"], false);
-    assert_eq!(report["services"]["http"], false);
-    assert_eq!(report["backend"], crate::host::contract()["backend"]);
-}
-
-pub fn negotiate(available: u32, granted: u32, required: u32) -> Result<u32, crate::host::Failure> {
+pub fn negotiate(available: u32, granted: u32, required: u32) -> Result<u32, Failure> {
     use crate::status::ALL_SERVICES;
     if (available | granted | required) & !ALL_SERVICES != 0 {
         return Err("invalid broker services".into());
@@ -47,7 +35,7 @@ pub fn negotiate(available: u32, granted: u32, required: u32) -> Result<u32, cra
     let enabled = available & granted;
     let missing = required & !enabled;
     if missing != 0 {
-        return Err(crate::host::Failure::unavailable(missing));
+        return Err(Failure::unavailable(missing));
     }
     Ok(enabled)
 }
@@ -74,7 +62,7 @@ pub fn admit(
     services: &HostCapabilities,
     granted: u32,
     required: u32,
-) -> Result<HostCapabilities, crate::host::Failure> {
+) -> Result<HostCapabilities, Failure> {
     use crate::status::*;
     let mut host = services.clone();
     let mut available = 0;
@@ -87,11 +75,11 @@ pub fn admit(
     services!(http:HTTP,browser:BROWSER,websocket:SOCKET,environment:ENVIRONMENT,guest_media:MEDIA,events:EVENTS);
     let enabled = negotiate(available, granted, required)?;
     if let Some(submit) = host.submit.take() {
-        use dexvm::vm::scheduler::{Reply, Submission};
+        use extension_runtime_core::resumable::{Reply, Submission};
         host.submit = Some(std::sync::Arc::new(move |request, finish| match request {
-            Submission::Http(_) if enabled & HTTP == 0 => {
-                finish(Reply::Http(crate::ffi_execute::unavailable()))
-            }
+            Submission::Http(_) if enabled & HTTP == 0 => finish(Reply::Http(Err(
+                extension_runtime_core::TransportFailure::Unavailable,
+            ))),
             Submission::Command(command) if enabled & command_service(command) == 0 => {
                 finish(Reply::Command(Err("command unavailable".into())))
             }

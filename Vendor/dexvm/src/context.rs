@@ -425,7 +425,7 @@ impl Context {
     /// requires a matching [`NetworkPermission::Connect`] grant.
     pub fn set_http<F>(&mut self, f: F)
     where
-        F: Fn(&crate::vm::native::http::HttpData) -> crate::vm::native::http::HttpResp + 'static,
+        F: Fn(&crate::vm::native::http::HttpData) -> crate::vm::native::http::HttpResult + 'static,
     {
         self.vm.http = Some(std::rc::Rc::new(f));
     }

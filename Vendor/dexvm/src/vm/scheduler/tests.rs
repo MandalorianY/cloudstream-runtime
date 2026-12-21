@@ -69,7 +69,7 @@ fn asynchronous_replies_resume_their_own_jobs_without_transport_threads() {
         queue.push((http.url.clone(), finish));
         if queue.len() == 2 {
             while let Some((url, reply)) = queue.pop() {
-                reply(Reply::Http(HttpResp::ok(&url)));
+                reply(Reply::Http(Ok(HttpResp::ok(&url))));
             }
         }
     }));
@@ -210,9 +210,9 @@ fn independent_entries_overlap_and_keep_parked_native_roots() {
             .wait_timeout_while(count, Duration::from_secs(3), |n| *n < 8)
             .unwrap();
         if timeout.timed_out() {
-            return HttpResp::ok("timeout");
+            return Ok(HttpResp::ok("timeout"));
         }
-        HttpResp::ok(request.url.rsplit('/').next().unwrap())
+        Ok(HttpResp::ok(request.url.rsplit('/').next().unwrap()))
     });
     run_all(&mut vm, transport, || {}, entries).unwrap();
     assert_eq!(*gate.0.lock().unwrap(), 8);
@@ -427,7 +427,7 @@ fn failed_entry_cancels_pending_siblings_and_restores_vm() {
             state = next;
         }
         drop(state);
-        HttpResp::ok("")
+        Ok(HttpResp::ok(""))
     });
     let entries = (0..10)
         .map(|index| EntryPoint {
@@ -525,7 +525,7 @@ fn a_waiting_browser_does_not_block_an_independent_http_job() {
     let transport = Arc::new(move |_: &HttpData| {
         *gate.0.lock().unwrap() = true;
         gate.1.notify_all();
-        HttpResp::ok("")
+        Ok(HttpResp::ok(""))
     });
     let result = run(
         &mut vm,
@@ -662,9 +662,9 @@ fn assert_parallel_guest_requests(count: usize, pressure: Option<fn(usize) -> bo
             .wait_timeout_while(arrived, Duration::from_secs(3), |n| *n < count)
             .unwrap();
         if timeout.timed_out() {
-            return HttpResp::ok("timeout");
+            return Ok(HttpResp::ok("timeout"));
         }
-        HttpResp::ok(request.url.rsplit('/').next().unwrap())
+        Ok(HttpResp::ok(request.url.rsplit('/').next().unwrap()))
     });
     let result = run(
         &mut vm,

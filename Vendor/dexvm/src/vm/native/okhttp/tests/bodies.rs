@@ -135,7 +135,7 @@ fn form_body_escapes_values_and_overrides_a_conflicting_content_type() {
                 .collect();
             assert_eq!(content_types.len(), 1);
             assert_eq!(content_types[0].1, "application/x-www-form-urlencoded");
-            crate::vm::native::http::HttpResp::ok("ok")
+            Ok(crate::vm::native::http::HttpResp::ok("ok"))
         }));
         host_execute(vm, request, true, JValue::Null).unwrap();
     });

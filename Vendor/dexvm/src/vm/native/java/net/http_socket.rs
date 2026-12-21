@@ -144,7 +144,7 @@ fn request(origin: &str, data: &[u8], timeout: u32) -> Option<HttpData> {
 }
 
 fn wire(vm: &mut Vm, response: HttpResp, head: bool) -> R {
-    if !(100..=598).contains(&response.code)
+    if !(100..=599).contains(&response.code)
         || response.message.len() > 512
         || response.message.contains(['\r', '\n'])
     {
@@ -288,7 +288,7 @@ mod tests {
             response.code = 302;
             response.message = "Found".into();
             response.headers = vec![("location".into(), "/audio".into())];
-            response
+            Ok(response)
         }));
         let output = vm
             .invoke_virtual_args(
@@ -379,7 +379,7 @@ mod tests {
         vm.http = Some(Rc::new(|r| {
             assert_eq!(r.url, "http://media.example/");
             assert_eq!(r.method, "HEAD");
-            HttpResp::ok("not returned")
+            Ok(HttpResp::ok("not returned"))
         }));
         let input = exchange(&mut vm, socket).unwrap();
         let Some(Native::ByteArrayInputStream { bytes, .. }) = payload(&vm, input) else {
