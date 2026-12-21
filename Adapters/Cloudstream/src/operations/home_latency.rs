@@ -24,7 +24,7 @@ fn cold_home() {
     let host = HostCapabilities {
         http: Some(Arc::new(move |_| {
             count.fetch_add(1, Ordering::Relaxed);
-            HttpResp::ok("{}")
+            Ok(HttpResp::ok("{}"))
         })),
         ..Default::default()
     };

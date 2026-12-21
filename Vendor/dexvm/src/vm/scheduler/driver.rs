@@ -81,24 +81,8 @@ fn run_jobs(
     let mut was_constrained = false;
     let result = with_transport(suspend, |dispatch| {
         let outcome = (|| loop {
-            // Timer callbacks are operation-scoped cooperative jobs, not host threads.
-            if !registration
-                && root_result.is_none()
-                && state.as_ref().is_some_and(|vm| !vm.alarms.is_empty())
-                && jobs.running_count() < RUNNING_TASK_LIMIT
-            {
-                if let Some(alarm) =
-                    crate::vm::native::timer::ready(state.as_mut().expect("dispatcher owns VM"))
-                {
-                    let mut child = job(None, None, None, move |vm| {
-                        crate::vm::native::timer::fire(vm, alarm)
-                    });
-                    child.is_java_thread = true;
-                    child
-                        .captures
-                        .extend([alarm.timer.as_obj(), alarm.task.as_obj()]);
-                    jobs.ready.push_back((child, None));
-                }
+            if !registration && root_result.is_none() {
+                jobs.enqueue_alarm(state.as_mut().expect("dispatcher owns VM"));
             }
             let current = state.as_ref().expect("dispatcher owns VM");
             current.execution.check_cancellation()?;
@@ -111,107 +95,31 @@ fn run_jobs(
             } else {
                 MAX_CONCURRENT_REQUESTS
             };
-            for (id, response) in dispatch.poll() {
-                if let Some(task) = jobs.in_flight.remove(&id) {
-                    jobs.ready.push_front((task, Some(response)));
-                }
-            }
-            // Defer detached initializer I/O until load actually suspends. Otherwise
-            // cancelling it at registration exit can close the next operation's broker.
-            let load_ready = registration
-                && jobs.ready.iter().any(|(job, _)| {
-                    job.deferred.is_none() && !job.is_java_thread && !job.is_completion_handler
-                });
-            while !load_ready && jobs.in_flight.len() < available_requests {
-                let Some((task, request)) = jobs.pending_requests.pop_front() else {
-                    break;
-                };
-                ticket += 1;
-                let id = ticket;
-                jobs.in_flight.insert(id, task);
-                dispatch.start(id, request, transport.clone(), submit.as_ref());
-            }
-            let now = Instant::now();
-            let mut i = 0;
-            while i < jobs.sleeping.len() {
-                if jobs.sleeping[i].0 <= now {
-                    let (_, mut task) = jobs.sleeping.swap_remove(i);
-                    task.waiting_on = None;
-                    jobs.ready.push_back((task, None));
-                } else {
-                    i += 1;
-                }
-            }
+            jobs.service_requests(
+                dispatch,
+                &transport,
+                submit.as_ref(),
+                &mut ticket,
+                registration,
+                available_requests,
+            );
+            jobs.wake_sleepers(Instant::now());
             jobs.wake_joined_scopes();
-            let idle_transport = jobs.in_flight.is_empty() && jobs.pending_requests.is_empty();
-            let mut stack_limited = false;
-            if jobs.ready.is_empty()
-                && jobs.in_flight.len() + jobs.pending_requests.len() < available_requests
-            {
-                let running = jobs.running_count();
-                let next = if running < RUNNING_TASK_LIMIT {
-                    jobs.take_awaited_job()
-                        .or_else(|| jobs.cold.pop_front())
-                        .or_else(|| jobs.entries.pop_front())
-                } else if current.execution.has_allocation_headroom(STACK_HEADROOM) {
-                    // Awaited children can release wave after wave of parked parents.
-                    // If the broker has no work, allow a queued producer to wake them too.
-                    jobs.take_awaited_job()
-                        .or_else(|| idle_transport.then(|| jobs.cold.pop_front()).flatten())
-                } else {
-                    stack_limited = !jobs.cold.is_empty();
-                    None
-                };
-                if let Some(task) = next {
-                    jobs.ready.push_back((task, None));
-                }
-            }
+            let stack_limited = jobs.admit_job(current, available_requests);
             let Some((mut task, response)) = jobs.ready.pop_front() else {
                 if jobs.count() == 0 {
-                    return root_result.take().unwrap_or(Ok(JValue::Null));
+                    return Ok(root_result.unwrap_or(JValue::Null));
                 }
                 if jobs.in_flight.is_empty()
                     && jobs.sleeping.is_empty()
                     && jobs.pending_requests.is_empty()
                 {
-                    // Once all entry points have returned, passive hot-flow
-                    // observers cannot receive further emissions on this VM.
-                    // Unwind them through the ordinary cancellation path below.
-                    if root_result.is_some()
-                        && jobs.iter().all(|job| {
-                            job.is_java_thread
-                                || (job.deferred.is_some()
-                                    && job
-                                        .waiting_on
-                                        .and_then(|id| current.arena.get(id))
-                                        .is_some_and(|o| {
-                                            matches!(o.native, Some(Native::SharedFlow(_)))
-                                        }))
-                        })
-                    {
-                        return root_result.take().expect("root has returned");
-                    }
-                    if stack_limited {
-                        return Err(current.execution.allocation_denied(STACK_HEADROOM));
-                    }
-                    return Err(JvmError::Fatal(format!(
-                        "guest coroutines cannot make progress ({} waiting, {} queued)",
-                        jobs.waiting.len(),
-                        jobs.queued_count(),
-                    )));
+                    return jobs.stalled(current, root_result, stack_limited);
                 }
                 if constrained && (!was_constrained || completed_task || delivered_http_bytes > 0) {
                     // This VM may sit on its caches throughout slow HTTP while a sibling needs the pages.
                     let owned = state.as_mut().expect("dispatcher owns VM");
-                    jobs.publish_roots(
-                        owned,
-                        host_floor,
-                        None,
-                        root_result
-                            .as_ref()
-                            .and_then(|result| result.as_ref().ok())
-                            .copied(),
-                    );
+                    jobs.publish_roots(owned, host_floor, None, root_result);
                     owned.decoded_cache.trim(192 * 1024);
                     #[cfg(feature = "jsoup")]
                     owned.document_cache.evict();
@@ -221,42 +129,11 @@ fn run_jobs(
                     delivered_http_bytes = 0;
                 }
                 let vm = state.as_ref().expect("dispatcher owns VM");
-                let now = Instant::now();
-                let deadline = jobs
-                    .sleeping
-                    .iter()
-                    .map(|(at, _)| *at)
-                    .chain(vm.execution.deadline)
-                    .min()
-                    .map(|at| at.saturating_duration_since(now));
-                let alarm = if !registration
-                    && root_result.is_none()
-                    && jobs.running_count() < RUNNING_TASK_LIMIT
-                {
-                    crate::vm::native::timer::next_delay(vm)
-                } else {
-                    None
-                };
-                // Completion (including transport cancellation) wakes recv immediately.
-                // A poll-only host can cancel an idle guest without sending a reply.
-                let poll = vm
-                    .execution
-                    .cancelled
-                    .as_ref()
-                    .map(|_| std::time::Duration::from_millis(50));
-                dispatch.wait(deadline.into_iter().chain(alarm).chain(poll).min());
+                dispatch.wait(jobs.wait_duration(vm, !registration && root_result.is_none()));
                 continue;
             };
             let owned = state.as_mut().expect("dispatcher owns VM");
-            jobs.publish_roots(
-                owned,
-                host_floor,
-                Some(&task),
-                root_result
-                    .as_ref()
-                    .and_then(|result| result.as_ref().ok())
-                    .copied(),
-            );
+            jobs.publish_roots(owned, host_floor, Some(&task), root_result);
             if !task.started() {
                 // Guest jobs expose captures. Host entries also retain the
                 // handles that existed when this batch began.
@@ -267,7 +144,7 @@ fn run_jobs(
                 });
             }
             let incoming_bytes = match &response {
-                Some(Reply::Http(reply)) => reply.body.as_ref().map_or(0, Vec::len),
+                Some(Reply::Http(Ok(reply))) => reply.body.as_ref().map_or(0, Vec::len),
                 _ => 0,
             };
             // Reclaim at a safepoint before materializing a
@@ -315,191 +192,25 @@ fn run_jobs(
                 CoroutineResult::Return((vm, result)) => {
                     state = Some(vm);
                     completed_task = true;
-                    if let Some(id) = task.deferred {
-                        let vm = state.as_mut().unwrap();
-                        if !stopping {
-                            if let Err(error) = &result {
-                                record_child_failure(vm, error);
-                            }
-                        }
-                        let (value, error) = if stopping {
-                            (JValue::Null, cancellation_cause(vm))
-                        } else {
-                            match result {
-                                Ok(value) => (value, JValue::Null),
-                                Err(JvmError::Uncaught(id)) => (JValue::Null, JValue::Obj(id)),
-                                Err(JvmError::MissingMethod(name)) => (
-                                    JValue::Null,
-                                    JValue::Obj(
-                                        vm.throwable_of("Ljava/lang/NoSuchMethodError;", &name),
-                                    ),
-                                ),
-                                Err(JvmError::MissingClass(name)) => (
-                                    JValue::Null,
-                                    JValue::Obj(
-                                        vm.throwable_of("Ljava/lang/NoClassDefFoundError;", &name),
-                                    ),
-                                ),
-                                Err(e) => return Err(e),
-                            }
-                        };
-                        jobs.finish_job(vm, id, value, error, stopping);
-                        if !stopping {
-                            if let Some(owner) = task.owner {
-                                jobs.fail_scope(vm, owner, error)?;
-                            }
-                        }
-                    } else if task.is_java_thread {
-                        if let Err(error) = &result {
-                            match error {
-                                JvmError::Uncaught(_) => {
-                                    record_child_failure(state.as_mut().unwrap(), error)
-                                }
-                                _ if !stopping => return result,
-                                _ => {}
-                            }
-                        }
-                        jobs.wake_waiters(None, false);
-                    } else {
-                        let value = result?;
-                        if !task.is_completion_handler {
-                            if registration {
-                                // The plug-in has returned from load. Only work
-                                // it awaited belongs to this registration.
-                                return Ok(value);
-                            }
-                            root_result = Some(Ok(value));
-                        }
-                        jobs.wake_waiters(None, false);
+                    if let Some(value) = jobs.complete_task(
+                        state.as_mut().unwrap(),
+                        task,
+                        result,
+                        registration,
+                        &mut root_result,
+                    )? {
+                        return Ok(value);
                     }
                 }
                 CoroutineResult::Yield(suspended) => {
                     task.protected = suspended.protected;
                     task.saved_roots = suspended.roots;
                     state = Some(suspended.vm);
-                    match suspended.event {
-                        Event::Quantum => unreachable!("handled by job"),
-                        Event::Cancel(id, cause) | Event::CancelChildren(id, cause) => {
-                            let targets = match suspended.event {
-                                Event::CancelChildren(..) => jobs.children(id),
-                                _ => vec![id],
-                            };
-                            let vm = state.as_mut().unwrap();
-                            for target in targets {
-                                task.cancel_if_descendant(target);
-                                jobs.cancel(vm, target, cause);
-                            }
-                            jobs.ready.push_back((task, None));
-                        }
-                        Event::Request(request) => {
-                            #[cfg(feature = "jsoup")]
-                            if state.as_ref().unwrap().execution.memory_pressure.is_some()
-                                && matches!(request, Operation::Command(..))
-                            {
-                                // The browser can stay active for seconds. A read-only
-                                // guest HTML tree can be rebuilt if extraction resumes.
-                                state.as_ref().unwrap().document_cache.evict();
-                            }
-                            jobs.pending_requests.push_back((task, request));
-                        }
-                        Event::Sleep(until) => jobs.sleeping.push((until, task)),
-                        Event::Wait(key) => {
-                            task.waiting_on = key;
-                            jobs.waiting.push(task);
-                        }
-                        Event::JoinScope(scope) => {
-                            task.joining_scope = Some(scope);
-                            jobs.waiting.push(task);
-                        }
-                        Event::WaitUntil(key, until) => {
-                            task.waiting_on = Some(key);
-                            jobs.sleeping.push((until, task));
-                        }
-                        Event::Notify(key) => {
-                            jobs.wake_waiters(key, false);
-                            jobs.ready.push_back((task, None));
-                        }
-                        Event::Finish => {
-                            jobs.waiting.push(task);
-                            return Ok(JValue::Null);
-                        }
-                        Event::RunJavaThread(thread) => {
-                            if jobs.running_count() + 2 > RUNNING_TASK_LIMIT {
-                                jobs.waiting.push(task);
-                                return Err(JvmError::Fatal("guest task limit".into()));
-                            }
-                            let mut child = job(None, None, None, move |vm| {
-                                crate::vm::native::run_started_thread(vm, thread).map_err(|error| {
-                                    match error {
-                                        NatErr::Throw(id) => JvmError::Uncaught(id),
-                                        NatErr::Fatal(error) => error,
-                                    }
-                                })
-                            });
-                            child.is_java_thread = true;
-                            child.captures.push(thread.as_obj());
-                            jobs.ready.push_back((task, None));
-                            jobs.ready.push_back((child, None));
-                        }
-                        Event::Spawn {
-                            job: id,
-                            block,
-                            scope: receiver,
-                            owner,
-                            context,
-                            deadline,
-                        } => {
-                            // Cold jobs only retain their captures. Allocate a coroutine stack
-                            // when a job is dispatched, independently of the HTTP limit.
-                            if jobs.count() + 2 > TASK_LIMIT {
-                                jobs.waiting.push(task);
-                                return Err(JvmError::Fatal("guest task limit".into()));
-                            }
-                            let mut child = job(Some(id), context, deadline, move |vm| {
-                                vm.invoke_virtual_args(
-                                    block,
-                                    "invoke",
-                                    "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
-                                    vec![receiver, JValue::Null],
-                                )
-                            });
-                            child.ancestors = task.ancestors.clone();
-                            child.ancestors.extend(task.deferred);
-                            if owner != task.deferred {
-                                child.ancestors.extend(owner);
-                            }
-                            child.owner = owner;
-                            child.captures = [Some(block), Some(receiver), context]
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|v| {
-                                    if let JValue::Obj(id) = v {
-                                        Some(id)
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .collect();
-                            // Let running guest tasks start their dependencies
-                            // before opening another independent task. HTTP
-                            // still uses the shared concurrent request limit.
-                            // Registration ends when load returns. Give each direct initializer
-                            // a turn before the parent resumes, but never drain detached
-                            // jobs or wait for their HTTP, timers or descendants.
-                            if registration
-                                && task.deferred.is_none()
-                                && !task.is_java_thread
-                                && !task.is_completion_handler
-                                && jobs.running_count() + 2 <= RUNNING_TASK_LIMIT
-                            {
-                                jobs.ready.push_back((child, None));
-                            } else if task.deferred.is_some() {
-                                jobs.cold.push_front(child);
-                            } else {
-                                jobs.cold.push_back(child);
-                            }
-                            jobs.ready.push_back((task, None));
-                        }
+                    if jobs
+                        .handle_event(state.as_mut().unwrap(), task, suspended.event, registration)?
+                        .is_break()
+                    {
+                        return Ok(JValue::Null);
                     }
                 }
             }
@@ -539,4 +250,342 @@ fn run_jobs(
     vm.parked_generation = 0;
     vm.job_roots.clear();
     result
+}
+
+impl Jobs {
+    fn enqueue_alarm(&mut self, vm: &mut Vm) {
+        // Timer callbacks are operation-scoped cooperative jobs, not host threads.
+        if !vm.alarms.is_empty() && self.running_count() < RUNNING_TASK_LIMIT {
+            if let Some(alarm) = crate::vm::native::timer::ready(vm) {
+                let mut child = job(None, None, None, move |vm| {
+                    crate::vm::native::timer::fire(vm, alarm)
+                });
+                child.is_java_thread = true;
+                child
+                    .captures
+                    .extend([alarm.timer.as_obj(), alarm.task.as_obj()]);
+                self.ready.push_back((child, None));
+            }
+        }
+    }
+
+    fn service_requests(
+        &mut self,
+        dispatch: &mut native_transport::Dispatcher<'_, '_>,
+        transport: &Transport,
+        submit: Option<&Submit>,
+        ticket: &mut usize,
+        registration: bool,
+        available_requests: usize,
+    ) {
+        for (id, response) in dispatch.poll() {
+            if let Some(task) = self.in_flight.remove(&id) {
+                self.ready.push_front((task, Some(response)));
+            }
+        }
+        // Defer detached initializer I/O until load actually suspends. Otherwise
+        // cancelling it at registration exit can close the next operation's broker.
+        let load_ready = registration
+            && self.ready.iter().any(|(job, _)| {
+                job.deferred.is_none() && !job.is_java_thread && !job.is_completion_handler
+            });
+        while !load_ready && self.in_flight.len() < available_requests {
+            let Some((task, request)) = self.pending_requests.pop_front() else {
+                break;
+            };
+            *ticket += 1;
+            let id = *ticket;
+            self.in_flight.insert(id, task);
+            dispatch.start(id, request, transport.clone(), submit);
+        }
+    }
+
+    fn wake_sleepers(&mut self, now: Instant) {
+        let mut i = 0;
+        while i < self.sleeping.len() {
+            if self.sleeping[i].0 <= now {
+                let (_, mut task) = self.sleeping.swap_remove(i);
+                task.waiting_on = None;
+                self.ready.push_back((task, None));
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Returns true only if stack pressure prevented dispatch.
+    fn admit_job(&mut self, current: &Vm, available_requests: usize) -> bool {
+        let idle_transport = self.in_flight.is_empty() && self.pending_requests.is_empty();
+        if !self.ready.is_empty()
+            || self.in_flight.len() + self.pending_requests.len() >= available_requests
+        {
+            return false;
+        }
+        let running = self.running_count();
+        let next = if running < RUNNING_TASK_LIMIT {
+            self.take_awaited_job()
+                .or_else(|| self.cold.pop_front())
+                .or_else(|| self.entries.pop_front())
+        } else if current.execution.has_allocation_headroom(STACK_HEADROOM) {
+            // Awaited children can release wave after wave of parked parents.
+            // If the broker has no work, allow a queued producer to wake them too.
+            self.take_awaited_job()
+                .or_else(|| idle_transport.then(|| self.cold.pop_front()).flatten())
+        } else {
+            return !self.cold.is_empty();
+        };
+        if let Some(task) = next {
+            self.ready.push_back((task, None));
+        }
+        false
+    }
+
+    fn stalled(
+        &self,
+        current: &Vm,
+        root_result: Option<JValue>,
+        stack_limited: bool,
+    ) -> ResultValue {
+        // Once all entry points have returned, passive hot-flow
+        // observers cannot receive further emissions on this VM.
+        // Unwind them through the ordinary cancellation path below.
+        if let Some(value) = root_result.filter(|_| {
+            self.iter().all(|job| {
+                job.is_java_thread
+                    || (job.deferred.is_some()
+                        && job
+                            .waiting_on
+                            .and_then(|id| current.arena.get(id))
+                            .is_some_and(|o| matches!(o.native, Some(Native::SharedFlow(_)))))
+            })
+        }) {
+            return Ok(value);
+        }
+        if stack_limited {
+            return Err(current.execution.allocation_denied(STACK_HEADROOM));
+        }
+        Err(JvmError::Fatal(format!(
+            "guest coroutines cannot make progress ({} waiting, {} queued)",
+            self.waiting.len(),
+            self.queued_count(),
+        )))
+    }
+
+    fn wait_duration(&self, vm: &Vm, allow_alarms: bool) -> Option<std::time::Duration> {
+        let now = Instant::now();
+        let deadline = self
+            .sleeping
+            .iter()
+            .map(|(at, _)| *at)
+            .chain(vm.execution.deadline)
+            .min()
+            .map(|at| at.saturating_duration_since(now));
+        let alarm = if allow_alarms && self.running_count() < RUNNING_TASK_LIMIT {
+            crate::vm::native::timer::next_delay(vm)
+        } else {
+            None
+        };
+        // Completion (including transport cancellation) wakes recv immediately.
+        // A poll-only host can cancel an idle guest without sending a reply.
+        let poll = vm
+            .execution
+            .cancelled
+            .as_ref()
+            .map(|_| std::time::Duration::from_millis(50));
+        deadline.into_iter().chain(alarm).chain(poll).min()
+    }
+
+    fn complete_task(
+        &mut self,
+        vm: &mut Vm,
+        task: Job,
+        result: ResultValue,
+        registration: bool,
+        root_result: &mut Option<JValue>,
+    ) -> Result<Option<JValue>, JvmError> {
+        let stopping = task.stopping;
+        if let Some(id) = task.deferred {
+            if !stopping {
+                if let Err(error) = &result {
+                    record_child_failure(vm, error);
+                }
+            }
+            let (value, error) = if stopping {
+                (JValue::Null, cancellation_cause(vm))
+            } else {
+                match result {
+                    Ok(value) => (value, JValue::Null),
+                    Err(JvmError::Uncaught(id)) => (JValue::Null, JValue::Obj(id)),
+                    Err(JvmError::MissingMethod(name)) => (
+                        JValue::Null,
+                        JValue::Obj(vm.throwable_of("Ljava/lang/NoSuchMethodError;", &name)),
+                    ),
+                    Err(JvmError::MissingClass(name)) => (
+                        JValue::Null,
+                        JValue::Obj(vm.throwable_of("Ljava/lang/NoClassDefFoundError;", &name)),
+                    ),
+                    Err(e) => return Err(e),
+                }
+            };
+            self.finish_job(vm, id, value, error, stopping);
+            if !stopping {
+                if let Some(owner) = task.owner {
+                    self.fail_scope(vm, owner, error)?;
+                }
+            }
+        } else if task.is_java_thread {
+            if let Err(error) = &result {
+                match error {
+                    JvmError::Uncaught(_) => record_child_failure(vm, error),
+                    _ if !stopping => return result.map(Some),
+                    _ => {}
+                }
+            }
+            self.wake_waiters(None, false);
+        } else {
+            let value = result?;
+            if !task.is_completion_handler {
+                if registration {
+                    // The plug-in has returned from load. Only work
+                    // it awaited belongs to this registration.
+                    return Ok(Some(value));
+                }
+                *root_result = Some(value);
+            }
+            self.wake_waiters(None, false);
+        }
+        Ok(None)
+    }
+
+    fn handle_event(
+        &mut self,
+        vm: &mut Vm,
+        mut task: Job,
+        event: Event,
+        registration: bool,
+    ) -> Result<std::ops::ControlFlow<()>, JvmError> {
+        match event {
+            Event::Quantum => unreachable!("handled by job"),
+            Event::Cancel(id, cause) | Event::CancelChildren(id, cause) => {
+                let targets = match event {
+                    Event::CancelChildren(..) => self.children(id),
+                    _ => vec![id],
+                };
+
+                for target in targets {
+                    task.cancel_if_descendant(target);
+                    self.cancel(vm, target, cause);
+                }
+                self.ready.push_back((task, None));
+            }
+            Event::Request(request) => {
+                #[cfg(feature = "jsoup")]
+                if vm.execution.memory_pressure.is_some()
+                    && matches!(request, Operation::Command(..))
+                {
+                    // The browser can stay active for seconds. A read-only
+                    // guest HTML tree can be rebuilt if extraction resumes.
+                    vm.document_cache.evict();
+                }
+                self.pending_requests.push_back((task, request));
+            }
+            Event::Sleep(until) => self.sleeping.push((until, task)),
+            Event::Wait(key) => {
+                task.waiting_on = key;
+                self.waiting.push(task);
+            }
+            Event::JoinScope(scope) => {
+                task.joining_scope = Some(scope);
+                self.waiting.push(task);
+            }
+            Event::WaitUntil(key, until) => {
+                task.waiting_on = Some(key);
+                self.sleeping.push((until, task));
+            }
+            Event::Notify(key) => {
+                self.wake_waiters(key, false);
+                self.ready.push_back((task, None));
+            }
+            Event::Finish => {
+                self.waiting.push(task);
+                return Ok(std::ops::ControlFlow::Break(()));
+            }
+            Event::RunJavaThread(thread) => {
+                if self.running_count() + 2 > RUNNING_TASK_LIMIT {
+                    self.waiting.push(task);
+                    return Err(JvmError::Fatal("guest task limit".into()));
+                }
+                let mut child = job(None, None, None, move |vm| {
+                    crate::vm::native::run_started_thread(vm, thread).map_err(|error| match error {
+                        NatErr::Throw(id) => JvmError::Uncaught(id),
+                        NatErr::Fatal(error) => error,
+                    })
+                });
+                child.is_java_thread = true;
+                child.captures.push(thread.as_obj());
+                self.ready.push_back((task, None));
+                self.ready.push_back((child, None));
+            }
+            Event::Spawn {
+                job: id,
+                block,
+                scope: receiver,
+                owner,
+                context,
+                deadline,
+            } => {
+                // Cold jobs only retain their captures. Allocate a coroutine stack
+                // when a job is dispatched, independently of the HTTP limit.
+                if self.count() + 2 > TASK_LIMIT {
+                    self.waiting.push(task);
+                    return Err(JvmError::Fatal("guest task limit".into()));
+                }
+                let mut child = job(Some(id), context, deadline, move |vm| {
+                    vm.invoke_virtual_args(
+                        block,
+                        "invoke",
+                        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                        vec![receiver, JValue::Null],
+                    )
+                });
+                child.ancestors = task.ancestors.clone();
+                child.ancestors.extend(task.deferred);
+                if owner != task.deferred {
+                    child.ancestors.extend(owner);
+                }
+                child.owner = owner;
+                child.captures = [Some(block), Some(receiver), context]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| {
+                        if let JValue::Obj(id) = v {
+                            Some(id)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                // Let running guest tasks start their dependencies
+                // before opening another independent task. HTTP
+                // still uses the shared concurrent request limit.
+                // Registration ends when load returns. Give each direct initializer
+                // a turn before the parent resumes, but never drain detached
+                // jobs or wait for their HTTP, timers or descendants.
+                if registration
+                    && task.deferred.is_none()
+                    && !task.is_java_thread
+                    && !task.is_completion_handler
+                    && self.running_count() + 2 <= RUNNING_TASK_LIMIT
+                {
+                    self.ready.push_back((child, None));
+                } else if task.deferred.is_some() {
+                    self.cold.push_front(child);
+                } else {
+                    self.cold.push_back(child);
+                }
+                self.ready.push_back((task, None));
+            }
+        }
+        Ok(std::ops::ControlFlow::Continue(()))
+    }
 }

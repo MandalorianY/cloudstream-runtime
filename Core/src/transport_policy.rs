@@ -1,6 +1,7 @@
 //! Portable request policy. A host may impose tighter resource or destination limits.
 
 include!("../../Contracts/v1/transport.rs");
+
 pub fn admits(concurrent: bool, total: usize, origin: usize) -> bool {
     let maximum = if concurrent {
         CONCURRENT_REQUESTS

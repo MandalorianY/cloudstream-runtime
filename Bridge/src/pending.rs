@@ -1,5 +1,5 @@
 //! Owned inputs and same-thread execution.
-use crate::host::{Failure, HostCapabilities, Invocation, Status};
+use crate::host::{Failure, HostCapabilities, Invocation};
 use std::sync::Arc;
 type Output = Result<String, Failure>;
 
@@ -11,6 +11,7 @@ pub struct OwnedInvocation {
 }
 
 mod resumable;
+pub(crate) use resumable::build;
 pub use resumable::{Completion, Execution, OperationKind, Reply, Step, Submission, STACK_BYTES};
 
 impl OwnedInvocation {

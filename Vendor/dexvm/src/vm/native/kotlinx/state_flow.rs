@@ -235,7 +235,7 @@ mod tests {
         ];
         scheduler::run_all(
             &mut vm,
-            std::sync::Arc::new(|_| crate::vm::native::http::HttpResp::ok("")),
+            std::sync::Arc::new(|_| Ok(crate::vm::native::http::HttpResp::ok(""))),
             || {},
             entries,
         )

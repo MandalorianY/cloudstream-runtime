@@ -27,7 +27,7 @@ fn home_preview_excludes_private_row_data_and_preserves_the_final_projection() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
     let host = HostCapabilities {
-        http: Some(Arc::new(|_| dexvm::vm::native::http::HttpResp::ok(""))),
+        http: Some(Arc::new(|_| Ok(dexvm::vm::native::http::HttpResp::ok("")))),
         events: Some(Arc::new(move |event| {
             sink.lock().unwrap().push(event.clone())
         })),

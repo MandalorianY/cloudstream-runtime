@@ -50,7 +50,7 @@ mod chain_tests {
             }
             vm.http = Some(Rc::new(|request: &HttpData| {
                 assert_eq!(request.follow_redirects, Some(false));
-                HttpResp::ok_bytes(vec![9, 8, 7])
+                Ok(HttpResp::ok_bytes(vec![9, 8, 7]))
             }));
             let b = alloc(
                 vm,
@@ -94,7 +94,7 @@ mod chain_tests {
     #[test]
     fn empty_chain_skips_interceptors() {
         with_vm(|vm| {
-            vm.http = Some(Rc::new(|_r: &HttpData| HttpResp::ok_bytes(vec![1])));
+            vm.http = Some(Rc::new(|_r: &HttpData| Ok(HttpResp::ok_bytes(vec![1]))));
             let b = alloc(
                 vm,
                 "Lokhttp3/OkHttpClient$Builder;",
@@ -136,7 +136,7 @@ fn redirect_policy_survives_client_copy_and_does_not_mutate_original() {
         let captured = Rc::clone(&observed);
         vm.http = Some(Rc::new(move |request: &HttpData| {
             captured.borrow_mut().push(request.follow_redirects);
-            HttpResp::ok("ok")
+            Ok(HttpResp::ok("ok"))
         }));
         let builder = okhttp_client_new_builder(vm, &[]).unwrap();
         let builder = okhttp_builder_follow_redirects(vm, &[builder, JValue::Int(0)]).unwrap();
@@ -173,7 +173,7 @@ fn a_redirect_exposes_the_final_request_without_reintroducing_stripped_headers()
                 method: "GET".into(),
                 header_names: vec!["accept".into()],
             });
-            reply
+            Ok(reply)
         }));
         let request = request_of(
             vm,
@@ -237,7 +237,7 @@ fn proxy_routes_survive_client_copy_and_url_connection() {
         vm.http = Some(Rc::new(move |request: &HttpData| {
             assert_eq!(request.url, "https://example.com/player");
             observations.borrow_mut().push(request.proxy.clone());
-            HttpResp::ok("ok")
+            Ok(HttpResp::ok("ok"))
         }));
         let address = alloc(vm, "Ljava/net/InetSocketAddress;", Native::Opaque).unwrap();
         let host = vm.alloc_string("proxy.example");

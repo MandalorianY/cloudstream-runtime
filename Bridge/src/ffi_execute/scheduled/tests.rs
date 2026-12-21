@@ -1,10 +1,12 @@
 use super::*;
+use crate::status::{BROWSER, SOCKET};
 use dexvm::vm::native::http::HttpData;
 use std::sync::mpsc;
+use std::task::Waker;
 
 #[test]
 fn direct_command_yields_to_its_driver() {
-    use crate::pending::{Execution, Step};
+    use crate::pending::{build, Step};
     unsafe extern "C" fn submit(
         _: *const HttpRequest,
         _: *const RuntimeBuffer,
@@ -17,8 +19,8 @@ fn direct_command_yields_to_its_driver() {
     let user = std::ptr::addr_of_mut!(ticket) as usize;
     let mut host = crate::host::HostCapabilities::default();
     host.submit = Some(transport(Some(submit), user, BROWSER));
-    let mut run = Execution::build(host, move |mut host| {
-        install(&mut host, submit, user, BROWSER);
+    let mut run = build(host, move |mut host| {
+        install(&mut host, submit, user, BROWSER).unwrap();
         let value = host.browser.unwrap()(
             &serde_json::json!({"capability":"browser","command":{"op":"poll"}}),
         )?;
@@ -104,7 +106,7 @@ fn typed_http_keeps_nuls_duplicates_and_late_completion_ownership() {
     let Reply::Http(reply) = receive.recv().unwrap() else {
         panic!("wrong reply")
     };
-    assert_eq!(reply.body.unwrap(), [0, 255, 0]);
+    assert_eq!(reply.unwrap().body.unwrap(), [0, 255, 0]);
     drop(transport);
 }
 
@@ -155,8 +157,7 @@ fn retired_transport_settles_http_ticket_without_materializing_the_body() {
     let Reply::Http(reply) = receive.recv().unwrap() else {
         panic!("wrong reply")
     };
-    assert_eq!(reply.code, 599);
-    assert!(reply.body.is_none());
+    assert_eq!(reply.unwrap_err(), TransportFailure::Cancelled);
     assert!(matches!(
         receive.try_recv(),
         Err(mpsc::TryRecvError::Disconnected)
@@ -190,13 +191,13 @@ fn native_frames_and_scheduled_commands_use_the_same_submitter() {
     let mut host = super::super::host::HostCapabilities::default();
     host.submit = Some(transport(Some(submit), 0, SOCKET));
     host.suspend = Some(Arc::new(|_, _| panic!()));
-    install(&mut host, submit, 0, SOCKET);
+    install(&mut host, submit, 0, SOCKET).unwrap();
     assert!(host.browser.is_none() && host.environment.is_none() && host.http.is_none());
     assert!(host.events.is_none() && host.guest_media.is_none());
     let mut host = super::super::host::HostCapabilities::default();
     host.submit = Some(transport(Some(submit), 0, crate::status::ALL_SERVICES));
     host.suspend = Some(Arc::new(|_, _| panic!()));
-    install(&mut host, submit, 0, crate::status::ALL_SERVICES);
+    install(&mut host, submit, 0, crate::status::ALL_SERVICES).unwrap();
     let message = serde_json::json!({"capability":"websocket","command":{"op":"poll"}});
     assert_eq!(host.websocket.unwrap()(&message).unwrap(), message);
     let (tx, rx) = mpsc::channel();
@@ -208,4 +209,36 @@ fn native_frames_and_scheduled_commands_use_the_same_submitter() {
         panic!("wrong reply")
     };
     assert_eq!(message, value);
+}
+
+#[test]
+fn http_completion_distinguishes_empty_malformed_and_server_replies() {
+    fn complete(header: &[u8]) -> crate::host::HttpResult {
+        let owner = Arc::new(());
+        let (tx, rx) = mpsc::channel();
+        let ticket = Ticket::Http(
+            Box::new(move |reply| tx.send(reply).unwrap()),
+            Arc::downgrade(&owner),
+        );
+        // SAFETY: the ticket is consumed exactly once, with a live header and no body.
+        unsafe {
+            er_runtime_complete_v1(
+                Box::into_raw(Box::new(ticket)).cast(),
+                header.as_ptr(),
+                header.len(),
+                ptr::null(),
+                0,
+                0,
+            )
+        };
+        let Reply::Http(result) = rx.try_recv().unwrap() else {
+            panic!("expected HTTP completion")
+        };
+        result
+    }
+    assert_eq!(complete(&[]).unwrap_err(), TransportFailure::Network);
+    assert_eq!(complete(&[2]).unwrap_err(), TransportFailure::InvalidReply);
+    let mut header = [0; 8];
+    header[..2].copy_from_slice(&599u16.to_be_bytes());
+    assert_eq!(complete(&header).unwrap().code, 599);
 }

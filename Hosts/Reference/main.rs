@@ -81,15 +81,16 @@ fn main() -> Result<(), String> {
                 .url
                 .strip_prefix("https://fixture.example/source/0/")
                 .and_then(|n| n.parse::<u8>().ok())
-                .filter(|n| *n < 8);
-            HttpResp {
-                code: index.map_or(599, |i| 200 + i32::from(i)),
-                body: index.map(|i| vec![i + 1]),
+                .filter(|n| *n < 8)
+                .ok_or(cloudstream_runtime::host::TransportFailure::Network)?;
+            Ok(HttpResp {
+                code: 200 + i32::from(index),
+                body: Some(vec![index + 1]),
                 media_prefix: None,
                 redirect: None,
                 headers: vec![],
                 message: String::new(),
-            }
+            })
         })),
         ..Default::default()
     };

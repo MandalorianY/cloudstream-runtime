@@ -110,18 +110,11 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         std::fs::create_dir_all(directory)?;
     }
     let request_index = std::sync::atomic::AtomicUsize::new(0);
-    let transport: dexvm::vm::scheduler::Transport = std::sync::Arc::new(move |request| {
+    let transport: extension_runtime_core::HTTPTransport = std::sync::Arc::new(move |request| {
         use dexvm::vm::native::http::HttpResp;
         use std::process::Command;
         if request.proxy.is_some() {
-            return HttpResp {
-                code: 599,
-                message: "proxy route requires platform broker".into(),
-                headers: vec![],
-                body: None,
-                media_prefix: None,
-                redirect: None,
-            };
+            return Err(extension_runtime_core::TransportFailure::Unavailable);
         }
         let index = request_index.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let base =
@@ -214,7 +207,12 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             .ok()
             .filter(|o| o.status.success())
             .and_then(|o| String::from_utf8_lossy(&o.stdout).parse().ok())
-            .unwrap_or(599);
+            .filter(|code| (100..=599).contains(code));
+        let Some(code) = code else {
+            let _ = std::fs::remove_file(body);
+            let _ = std::fs::remove_file(headers);
+            return Err(extension_runtime_core::TransportFailure::Network);
+        };
         let response_headers = std::fs::read_to_string(&headers)
             .unwrap_or_default()
             .lines()
@@ -262,14 +260,14 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         );
         let _ = std::fs::remove_file(body);
         let _ = std::fs::remove_file(headers);
-        HttpResp {
+        Ok(HttpResp {
             media_prefix: None,
             redirect: None,
             code,
             message: "Host response".into(),
             headers: response_headers,
             body: response_body,
-        }
+        })
     });
     let immediate_http = transport.clone();
     runtime.set_http(move |request| immediate_http(request));

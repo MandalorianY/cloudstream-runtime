@@ -124,7 +124,7 @@
       "anyOf": [
         {
           "type": "object",
-          "required": ["name", "format", "deliveryID"],
+          "required": ["name"],
           "properties": {
             "name": {"type": "string"},
             "url": {"anyOf": [{"type": "string"}, {"type": "null"}]},

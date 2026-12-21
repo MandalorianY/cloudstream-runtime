@@ -113,7 +113,7 @@ fn combined_discovery_preserves_scheduled_source_metadata() {
         operations::execute(package, &[], &request, &HostCapabilities::default()).unwrap();
     let host = HostCapabilities {
         http: Some(std::sync::Arc::new(|_| {
-            dexvm::vm::native::http::HttpResp::ok("{}")
+            Ok(dexvm::vm::native::http::HttpResp::ok("{}"))
         })),
         browser: Some(std::sync::Arc::new(|_| Ok(json!({"available": false})))),
         ..Default::default()

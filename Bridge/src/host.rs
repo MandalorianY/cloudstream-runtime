@@ -9,21 +9,12 @@ pub use crate::{
     profile::{admit, negotiate, profile},
     status::Status,
 };
-pub use dexvm::vm::{execution::package_fingerprint, EventSink};
 pub use extension_runtime_core::{
-    BrowserTransport, Cancellation, CommandTransport, DeviceProfile, HTTPControl, HTTPTransport,
-    HostCapabilities, HttpData, HttpResp, MemoryPressure,
+    package_fingerprint, system_timezone, BrowserTransport, Cancellation, CommandTransport,
+    DeviceProfile, EventSink, HTTPControl, HTTPTransport, HostCapabilities, HttpData, HttpResp,
+    HttpResult, MemoryPressure, TransportFailure,
 };
 use serde_json::value::RawValue;
-
-/// None means the compiled backend cannot supply the system zone.
-pub fn system_timezone() -> Option<std::sync::Arc<dyn Fn(i64) -> i32 + Send + Sync>> {
-    if dexvm::vm::SYSTEM_TIMEZONE {
-        Some(std::sync::Arc::new(dexvm::vm::system_offset_millis))
-    } else {
-        None
-    }
-}
 
 fn check_size(size: usize, maximum: usize, message: &'static str) -> Result<(), Failure> {
     if size > maximum {
@@ -113,7 +104,7 @@ impl Invocation<'_> {
             )
         }))
         .map_err(|payload| {
-            if payload.is::<dexvm::vm::object::HeapLimit>() {
+            if extension_runtime_core::is_heap_limit(payload.as_ref()) {
                 Failure::new(Status::ResourceLimit, "guest heap limit")
             } else {
                 Failure::new(Status::InternalFailure, "adapter failure")
@@ -142,6 +133,19 @@ impl Invocation<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profiles_report_only_injected_capabilities() {
+        let host = HostCapabilities {
+            timezone_offset: Some(std::sync::Arc::new(|_| 0)),
+            ..Default::default()
+        };
+        let report = profile(&host);
+        assert_eq!(report["services"]["timezoneOffset"], true);
+        assert_eq!(report["services"]["browser"], false);
+        assert_eq!(report["services"]["http"], false);
+        assert_eq!(report["backend"], contract()["backend"]);
+    }
 
     #[test]
     fn reject_oversized_inputs_before_dispatch() {
