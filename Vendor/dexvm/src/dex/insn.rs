@@ -180,8 +180,8 @@ pub struct SparseSwitchTable {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Insn {
     Nop,
-    Move(u8, u16),
-    MoveWide(u8, u16),
+    Move(u16, u16),
+    MoveWide(u16, u16),
     MoveResult(u8),
     MoveResultWide(u8),
     MoveException(u8),

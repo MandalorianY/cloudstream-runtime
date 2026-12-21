@@ -27,15 +27,12 @@ pub fn decode(insns: &[u16], pc: usize) -> Result<(Insn, usize), DexError> {
 
     match op {
         0x00 => Ok((Insn::Nop, pc + 1)),
-        0x01 => Ok((Insn::Move(a4, u16::from(b4)), pc + 1)),
-        0x02 => Ok((Insn::Move(a8, w1()?), pc + 2)),
-        0x03 => Ok((Insn::Move(w2()? as u8, w1()?), pc + 3)), // 32x: dst=AAAA, src=BBBB
-        0x04 => Ok((Insn::MoveWide(a4, u16::from(b4)), pc + 1)),
-        0x05 => Ok((Insn::MoveWide(a8, w1()?), pc + 2)),
-        0x06 => Ok((Insn::MoveWide(w2()? as u8, w1()?), pc + 3)),
-        0x07 => Ok((Insn::Move(a4, u16::from(b4)), pc + 1)),
-        0x08 => Ok((Insn::Move(a8, w1()?), pc + 2)),
-        0x09 => Ok((Insn::Move(w2()? as u8, w1()?), pc + 3)),
+        0x01 | 0x07 => Ok((Insn::Move(u16::from(a4), u16::from(b4)), pc + 1)),
+        0x02 | 0x08 => Ok((Insn::Move(u16::from(a8), w1()?), pc + 2)),
+        0x03 | 0x09 => Ok((Insn::Move(w1()?, w2()?), pc + 3)), // 32x: dst=AAAA, src=BBBB
+        0x04 => Ok((Insn::MoveWide(u16::from(a4), u16::from(b4)), pc + 1)),
+        0x05 => Ok((Insn::MoveWide(u16::from(a8), w1()?), pc + 2)),
+        0x06 => Ok((Insn::MoveWide(w1()?, w2()?), pc + 3)),
         0x0a => Ok((Insn::MoveResult(a8), pc + 1)),
         0x0b => Ok((Insn::MoveResultWide(a8), pc + 1)),
         0x0c => Ok((Insn::MoveResult(a8), pc + 1)),
@@ -54,7 +51,7 @@ pub fn decode(insns: &[u16], pc: usize) -> Result<(Insn, usize), DexError> {
         0x15 => Ok((Insn::ConstHigh16(a8, i32::from(w1()? as i16) << 16), pc + 2)),
         0x16 => Ok((Insn::ConstWide16(a8, i64::from(w1()? as i16)), pc + 2)),
         0x17 => Ok((
-            Insn::ConstWide32(a8, i64::from(w1()?) | (i64::from(w2()?) << 16)),
+            Insn::ConstWide32(a8, i64::from(w1()?) | (i64::from(w2()? as i16) << 16)),
             pc + 3,
         )),
         0x18 => {
@@ -415,9 +412,10 @@ pub fn decode(insns: &[u16], pc: usize) -> Result<(Insn, usize), DexError> {
             };
             Ok((Insn::BinopLit(operation, dst, src, literal), pc + 2))
         }
-        0xfb | 0xfc => Err(DexError::new(pc * 2, "invoke-polymorphic not supported")),
-        0xfd | 0xfe => Err(DexError::new(pc * 2, "invoke-custom not supported")),
-        0xff => Ok((Insn::ConstMethodHandle(a8, u32::from(w1()?)), pc + 2)),
+        0xfa | 0xfb => Err(DexError::new(pc * 2, "invoke-polymorphic not supported")),
+        0xfc | 0xfd => Err(DexError::new(pc * 2, "invoke-custom not supported")),
+        0xfe => Ok((Insn::ConstMethodHandle(a8, u32::from(w1()?)), pc + 2)),
+        0xff => Ok((Insn::ConstMethodType(a8, u32::from(w1()?)), pc + 2)),
         other => Err(DexError::new(
             pc * 2,
             format!("unknown opcode {other:#04x}"),
@@ -477,78 +475,54 @@ fn args_35c(word: u16, w1: u16, w2: u16) -> Result<(Args, u32), DexError> {
     ))
 }
 
+// The stream walker also needs the size when a payload precedes its user.
+pub(super) fn array_layout(
+    insns: &[u16],
+    payload: usize,
+) -> Result<(usize, usize, usize), DexError> {
+    let bad = || DexError::new(payload * 2, "invalid fill-array-data payload");
+    let Some(&[0x0300, width @ (1 | 2 | 4 | 8), low, high]) = insns.get(payload..payload + 4)
+    else {
+        return Err(bad());
+    };
+    let width = usize::from(width);
+    let count = (u32::from(low) | (u32::from(high) << 16)) as usize;
+    let words = count.checked_mul(width).ok_or_else(bad)?.div_ceil(2);
+    if words > insns.len() - payload - 4 {
+        return Err(bad());
+    }
+    Ok((width, count, payload + 4 + words))
+}
+
 fn decode_fill_array_data(insns: &[u16], payload: usize) -> Result<FillArray, DexError> {
-    if insns.get(payload).copied() != Some(0x0300) {
-        return Err(DexError::new(payload * 2, "bad fill-array-data payload"));
-    }
-    let width = *insns
-        .get(payload + 1)
-        .ok_or_else(|| DexError::new(payload * 2, "fill-array oob"))? as usize;
-    let size = (u32::from(
-        *insns
-            .get(payload + 2)
-            .ok_or_else(|| DexError::new(payload * 2, "fill-array oob"))?,
-    ) | (u32::from(
-        *insns
-            .get(payload + 3)
-            .ok_or_else(|| DexError::new(payload * 2, "fill-array oob"))?,
-    ) << 16)) as usize;
-    let bytes = size * width;
-    let start = payload + 4;
-    let mut raw = Vec::with_capacity(bytes);
-    for i in 0..bytes {
-        let w = insns
-            .get(start + i / 2)
-            .ok_or_else(|| DexError::new((start + i / 2) * 2, "fill-array oob"))?;
-        let b = if i % 2 == 0 {
-            (w & 0xff) as u8
-        } else {
-            (w >> 8) as u8
-        };
-        raw.push(b);
-    }
+    let (width, count, end) = array_layout(insns, payload)?;
+    let words = &insns[payload + 4..end];
     Ok(match width {
-        1 => FillArray::Byte(raw),
-        2 => {
-            let mut v = Vec::with_capacity(size);
-            for i in 0..size {
-                v.push(u16::from_le_bytes([raw[i * 2], raw[i * 2 + 1]]));
-            }
-            FillArray::Short(v)
-        }
-        4 => {
-            let mut v = Vec::with_capacity(size);
-            for i in 0..size {
-                v.push(u32::from_le_bytes([
-                    raw[i * 4],
-                    raw[i * 4 + 1],
-                    raw[i * 4 + 2],
-                    raw[i * 4 + 3],
-                ]));
-            }
-            FillArray::Int(v)
-        }
-        8 => {
-            let mut v = Vec::with_capacity(size);
-            for i in 0..size {
-                v.push(u64::from_le_bytes([
-                    raw[i * 8],
-                    raw[i * 8 + 1],
-                    raw[i * 8 + 2],
-                    raw[i * 8 + 3],
-                    raw[i * 8 + 4],
-                    raw[i * 8 + 5],
-                    raw[i * 8 + 6],
-                    raw[i * 8 + 7],
-                ]));
-            }
-            FillArray::Wide(v)
-        }
-        other => {
-            return Err(DexError::new(
-                payload * 2,
-                format!("bad fill-array-data width {other}"),
-            ))
-        }
+        1 => FillArray::Byte(
+            words
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .take(count)
+                .collect(),
+        ),
+        2 => FillArray::Short(words.to_vec()),
+        4 => FillArray::Int(
+            words
+                .chunks_exact(2)
+                .map(|w| u32::from(w[0]) | (u32::from(w[1]) << 16))
+                .collect(),
+        ),
+        8 => FillArray::Wide(
+            words
+                .chunks_exact(4)
+                .map(|w| {
+                    u64::from(w[0])
+                        | (u64::from(w[1]) << 16)
+                        | (u64::from(w[2]) << 32)
+                        | (u64::from(w[3]) << 48)
+                })
+                .collect(),
+        ),
+        _ => unreachable!("validated element width"),
     })
 }
