@@ -1,15 +1,12 @@
 //! Android URI query enumeration, independent of any provider or UI renderer.
 use super::*;
 
-fn checked_query(vm: &mut Vm, uri: JValue) -> Result<Option<String>, NatErr> {
-    let value = uri_string_of(vm, uri)?;
-    if value
-        .split_once(':')
-        .is_some_and(|(_, rest)| !rest.starts_with('/'))
-    {
+pub(super) fn checked_query(vm: &mut Vm, uri: JValue) -> Result<Option<String>, NatErr> {
+    let parts = uri_parts_of(vm, uri)?;
+    if parts.path.is_none() {
         return Err(uoe(vm, "query parameters require a hierarchical URI"));
     }
-    Ok(uri_parts_of(vm, uri)?.query)
+    Ok(parts.query)
 }
 
 pub(super) fn parameter_names(vm: &mut Vm, args: &[JValue]) -> R {
@@ -52,6 +49,10 @@ pub(super) fn parameter_values(vm: &mut Vm, args: &[JValue]) -> R {
             }
         }
     }
+    immutable_strings(vm, values)
+}
+
+pub(super) fn immutable_strings(vm: &mut Vm, values: Vec<JValue>) -> R {
     let list = alloc(vm, "Ljava/util/ArrayList;", Native::List(values))?;
     vm.invoke_static(
         "Ljava/util/Collections;",

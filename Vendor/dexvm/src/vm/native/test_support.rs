@@ -83,10 +83,10 @@ fn apple_registry_contract() {
         )
         .unwrap();
     }
-    assert_eq!(keys.lines().count(), 4410);
+    assert_eq!(keys.lines().count(), 4424);
     assert_eq!(
         fingerprint(keys),
-        "6f89846cc268f51e97b5cba0f1f652c4fd4c25832f4778cdee94d0eba59073b0"
+        "d06a1d231091c740447af6ff1f0413dfd17fe730630cb33458b7a831977fa8f7"
     );
 
     let mut classes = String::new();
@@ -110,7 +110,7 @@ fn apple_registry_contract() {
     assert_eq!(SHIM_CLASSES.len(), 975);
     assert_eq!(
         fingerprint(classes),
-        "323d03d975a643cd7afedc62cf0b3a0e03234ecba6cf0e59fdf8dc2ffca9430b"
+        "bf195a01dcb0c528e30d55e7993ecfd4ea31063b1ac063793a014c4293b7560e"
     );
 }
 

@@ -309,7 +309,8 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
     ["Landroid/text/util/Linkify;"] static "addLinks" "(Landroid/text/Spannable;I)Z" => return_int::<0>;
     // ---- android.net.Uri ----
     ["Landroid/net/Uri;"]
-        static "encode" "(Ljava/lang/String;)Ljava/lang/String;" => typed!(|s: str| uri_encode_impl(s));
+        static "encode" "(Ljava/lang/String;)Ljava/lang/String;" => uri_encode;
+        static "encode" "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;" => uri_encode;
         static "decode" "(Ljava/lang/String;)Ljava/lang/String;" => uri_decode;
         static "fromFile" "(Ljava/io/File;)Landroid/net/Uri;" => uri_from_file;
         static "parse" "(Ljava/lang/String;)Landroid/net/Uri;" => uri_parse;
@@ -317,21 +318,22 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
             let s = uri_string_of(vm, args[0])?;
             alloc(vm, "Landroid/net/Uri$Builder;", Native::URI(s))
         };
-        instance "getHost" "()Ljava/lang/String;" => uri_get_host;
+
         instance "getScheme" "()Ljava/lang/String;" => uri_get_scheme;
         instance "toString" "()Ljava/lang/String;" => |vm, args| {
             let value = uri_string_of(vm, args[0])?;
             Ok(new_str(vm, &value))
         };
-        instance "getPath" "()Ljava/lang/String;" => |vm, args| {
-            let path = uri_parts_of(vm, args[0])?.path;
-            Ok(new_str(vm, &percent_decode(&path)))
-        };
-        instance "getEncodedPath" "()Ljava/lang/String;" => |vm, args| {
-            let path = uri_parts_of(vm, args[0])?.path;
-            Ok(new_str(vm, &path))
-        };
-        instance "getEncodedQuery" "()Ljava/lang/String;" => uri_get_encoded_query;
+        instance "getHost" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.host_port().0,false);
+        instance "getAuthority" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.authority.as_deref(),false);
+        instance "getPath" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.path.as_deref(),false);
+        instance "getEncodedPath" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.path.as_deref(),true);
+        instance "getLastPathSegment" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.segments().next_back(),false);
+        instance "getQuery" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.query.as_deref(),false);
+        instance "getEncodedQuery" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.query.as_deref(),true);
+        instance "getFragment" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.fragment.as_deref(),false);
+        instance "getPort" "()I" => uri_port;
+        instance "getPathSegments" "()Ljava/util/List;" => uri_path_segments;
         instance "getQueryParameter" "(Ljava/lang/String;)Ljava/lang/String;" => uri_get_query_parameter;
         instance "getQueryParameterNames" "()Ljava/util/Set;" => uri_query::parameter_names;
         instance "getQueryParameters" "(Ljava/lang/String;)Ljava/util/List;" => uri_query::parameter_values;
@@ -417,6 +419,9 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         static "wtf" "(Ljava/lang/String;Ljava/lang/String;)I" => log_error;
         static "println" "(ILjava/lang/String;Ljava/lang/String;)I" => log_error;
     ["Landroid/util/Base64;"]
+        static "decode" "([BIII)[B" => base64_decode_bytes;
+        static "encode" "([BIII)[B" => base64_encode_bytes;
+        static "encodeToString" "([BIII)Ljava/lang/String;" => base64_encode_to_string;
         static "decode" "([BI)[B" => base64_decode_bytes;
         static "encode" "([BI)[B" => base64_encode_bytes;
     ["Landroid/util/Base64InputStream;"] instance "<init>" "(Ljava/io/InputStream;I)V" => base64_input_stream_init;
@@ -444,6 +449,10 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         instance "put" "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;" => cache::put;
         instance "remove" "(Ljava/lang/Object;)Ljava/lang/Object;" => cache::remove;
         instance "size" "()I" => cache::size;
+        instance "maxSize" "()I" => cache::max_size;
+        instance "resize" "(I)V" => cache::resize;
+        instance "trimToSize" "(I)V" => cache::trim;
+        instance "snapshot" "()Ljava/util/Map;" => cache::snapshot;
         instance "evictAll" "()V" => cache::clear;
     // ---- android.content.res / android.app ----
     ["Landroid/content/res/Resources;"]
