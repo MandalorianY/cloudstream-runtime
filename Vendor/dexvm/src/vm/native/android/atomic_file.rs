@@ -13,6 +13,21 @@ pub(super) fn init(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Null)
 }
 
+pub(super) fn read_fully(vm: &mut Vm, args: &[JValue]) -> R {
+    require_payload!(vm, args[0] => Native::AtomicFile { path, .. });
+    let path = path.clone();
+    let data = private_files::read(vm, &path, MAX_GUEST_BYTE_BUFFER)?;
+    byte_array(vm, data)
+}
+
+pub(super) fn delete(vm: &mut Vm, args: &[JValue]) -> R {
+    require_payload!(vm, args[0] => Native::AtomicFile { path, .. });
+    let path = path.clone();
+    let file = alloc(vm, "Ljava/io/File;", Native::File { path })?;
+    file_delete(vm, &[file])?;
+    Ok(JValue::Null)
+}
+
 pub(super) fn start(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::AtomicFile { path, pending });
     if pending.is_some() {
@@ -109,6 +124,11 @@ mod tests {
 
         let output = start(vm, &[atomic]).unwrap();
         append_bytes_bounded(vm, output, b"discarded").unwrap();
+        let current = vm.invoke_virtual(atomic, "readFully", "()[B").unwrap();
+        assert_eq!(
+            bytes_of(vm, current).as_deref(),
+            Some(b"accepted".as_slice())
+        );
         abort(vm, &[atomic, output]).unwrap();
         let text = vm
             .invoke_static(
@@ -120,6 +140,9 @@ mod tests {
             .unwrap();
         assert_eq!(jstr(vm, text).unwrap(), "accepted");
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        vm.invoke_virtual(atomic, "delete", "()V").unwrap();
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        assert!(matches!(read_fully(vm, &[atomic]), Err(NatErr::Throw(_))));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

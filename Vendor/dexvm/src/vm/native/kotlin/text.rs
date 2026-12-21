@@ -99,6 +99,7 @@ pub(crate) const KOTLIN_TABLE: &[NativeEntry] = binding_table! {
             alloc(vm, "Lkotlin/ranges/IntRange;", Native::IntRange(0, count as i32 - 1))
         };
         static "toList" "(Ljava/lang/CharSequence;)Ljava/util/List;" => stringskt_char_list;
+        static "toMutableList" "(Ljava/lang/CharSequence;)Ljava/util/List;" => stringskt_char_list;
         static "toLongOrNull" "(Ljava/lang/String;)Ljava/lang/Long;" => |vm, a| parse_or_null::<i64>(vm, a[0], peek_str);
         static "trim" "(Ljava/lang/String;[C)Ljava/lang/String;" => |vm, args| {
             let value = jstr(vm, args[0])?;

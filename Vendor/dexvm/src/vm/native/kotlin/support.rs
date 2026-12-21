@@ -44,10 +44,8 @@ fn kotlin_random_long(vm: &mut Vm, args: &[JValue]) -> R {
     }
 }
 
-fn kotlin_random_unbounded(vm: &mut Vm, _: &[JValue]) -> R {
-    let mut bytes = [0; 4];
-    getrandom::fill(&mut bytes).map_err(|_| iae(vm, "random source unavailable"))?;
-    Ok(JValue::Int(i32::from_ne_bytes(bytes)))
+fn kotlin_random_unbounded(vm: &mut Vm, args: &[JValue]) -> R {
+    Ok(JValue::Int(super::random::word(vm, args[0])? as i32))
 }
 
 pub(super) fn kotlin_random_default_next_int(vm: &mut Vm, args: &[JValue]) -> R {
@@ -70,10 +68,7 @@ pub(super) fn kotlin_random_default_next_int(vm: &mut Vm, args: &[JValue]) -> R 
             "empty random range",
         ));
     }
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    Ok(JValue::Int(from + (seed % (until - from) as u32) as i32))
+    super::random::bounded(vm, args[0], from, until)
 }
 pub(super) fn kotlin_random_next_double(_vm: &mut Vm, _args: &[JValue]) -> R {
     let seed = std::time::SystemTime::now()
@@ -380,7 +375,8 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     ["Lkotlin/random/Random$Default;"]
         instance "nextDouble" "(DD)D" => random_double_between;
         instance "nextDouble" "()D" => kotlin_random_next_double;
-    ["Lkotlin/random/RandomKt;"] static "Random" "(J)Lkotlin/random/Random;" => |vm, _| Ok(opaque_inst(vm, "Lkotlin/random/Random;"));
+    ["Lkotlin/random/RandomKt;"] static "Random" ["(I)Lkotlin/random/Random;", "(J)Lkotlin/random/Random;"] => super::random::seeded;
+    ["Lkotlin/random/Random;"] instance "nextFloat" "()F" => super::random::float;
     ["Lkotlin/jvm/JvmClassMappingKt;"]
         static "getKotlinClass" "(Ljava/lang/Class;)Lkotlin/reflect/KClass;" => kotlin_class_reference;
         static "getAnnotationClass" "(Ljava/lang/annotation/Annotation;)Lkotlin/reflect/KClass;" => rooted_native!(kotlin_annotation_class);

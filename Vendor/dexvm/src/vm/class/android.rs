@@ -6,6 +6,29 @@ pub(super) const PLATFORM: &[ShimDef] = shim_classes! {
     feature = "android" => {
         // android framework shims
         shim!(interface "Landroidx/media3/common/DataReader;"),
+        shim!(class "Landroidx/media3/common/Format;" fields { width: int; height: int; }),
+        shim!(interface "Landroidx/media3/extractor/ExtractorInput;" extends ["Landroidx/media3/common/DataReader;"]),
+        shim!(interface "Landroidx/media3/extractor/ExtractorOutput;"),
+        shim!(interface "Landroidx/media3/extractor/Extractor;"),
+        shim!(interface "Landroidx/media3/extractor/TrackOutput;"),
+        shim!(interface "Landroidx/media3/extractor/SeekMap;"),
+        shim!(interface "Landroidx/media3/extractor/ts/TsPayloadReader$Factory;"),
+        shim!(class "Landroidx/media3/extractor/text/SubtitleParser$Factory;" flags (ACC_INTERFACE | ACC_ABSTRACT) statics {
+            "UNSUPPORTED" => Opaque();
+        }),
+        shim!(class "Landroidx/media3/extractor/ts/DefaultTsPayloadReaderFactory;" implements ["Landroidx/media3/extractor/ts/TsPayloadReader$Factory;"]),
+        shim!(class "Landroidx/media3/extractor/DiscardingTrackOutput;" implements ["Landroidx/media3/extractor/TrackOutput;"]),
+        shim!(class "Landroidx/media3/extractor/DefaultExtractorInput;" implements ["Landroidx/media3/extractor/ExtractorInput;"] fields {
+            reader: "Landroidx/media3/common/DataReader;";
+            peek: "[B";
+            length: long;
+            position: long;
+        }),
+        shim!(class "Landroidx/media3/extractor/ts/TsExtractor;" implements ["Landroidx/media3/extractor/Extractor;"] fields {
+            output: "Landroidx/media3/extractor/ExtractorOutput;";
+            done: boolean;
+        }),
+        shim!(class "Landroidx/media3/extractor/PositionHolder;" fields { position: long; }),
         shim!(interface "Landroid/content/Context;"),
         shim!(class "Landroid/content/ContextWrapper;" extends "Landroid/content/Context;" fields {
             mBase: "Landroid/content/Context;";

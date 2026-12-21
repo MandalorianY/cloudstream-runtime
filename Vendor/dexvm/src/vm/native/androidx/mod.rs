@@ -1,11 +1,8 @@
 pub(crate) mod preference;
 
 use crate::vm::native::*;
-pub(crate) const MEDIA3_TABLE: &[NativeEntry] = binding_table! {
-    ["Landroidx/media3/extractor/DefaultExtractorInput;"]
-        instance "<init>" "(Landroidx/media3/common/DataReader;JJ)V" =>
-            |vm, _args| Err(uoe(vm, "AndroidX Media3 extractors are unavailable in this runtime"));
-};
+mod media3;
+pub(crate) use media3::MEDIA3_TABLE;
 
 fn feature_supported(vm: &mut Vm, args: &[JValue]) -> R {
     let name = jstr(vm, args[0])?;

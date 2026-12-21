@@ -7,9 +7,13 @@ use super::collections::{
     CollectionOutput,
 };
 
-fn sequence_plus(vm: &mut Vm, args: &[JValue]) -> R {
+fn sequence_plus<const SINGLE: bool>(vm: &mut Vm, args: &[JValue]) -> R {
     let mut values = coll_elems(vm, args[0])?;
-    values.extend(coll_elems(vm, args[1])?);
+    if SINGLE {
+        values.push(args[1]);
+    } else {
+        values.extend(coll_elems(vm, args[1])?);
+    }
     if values.len() > 20000 {
         return Err(iae(vm, "sequence limit"));
     }
@@ -391,7 +395,9 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     ["Lkotlin/sequences/SequencesKt;"]
         static "flatMap" "(Lkotlin/sequences/Sequence;Lkotlin/jvm/functions/Function1;)Lkotlin/sequences/Sequence;" =>
             |vm, a| SequenceOutput::expand(vm, a, |vm, v| invoke_one(vm, a[1], v), Some(20_000));
-        static "plus" "(Lkotlin/sequences/Sequence;Lkotlin/sequences/Sequence;)Lkotlin/sequences/Sequence;" => sequence_plus;
+        static "plus" "(Lkotlin/sequences/Sequence;Lkotlin/sequences/Sequence;)Lkotlin/sequences/Sequence;" => sequence_plus::<false>;
+        static "plus" "(Lkotlin/sequences/Sequence;Ljava/lang/Object;)Lkotlin/sequences/Sequence;" => sequence_plus::<true>;
+        static "zipWithNext" "(Lkotlin/sequences/Sequence;)Lkotlin/sequences/Sequence;" => SequenceOutput::adjacent_pairs;
         static "sequenceOf" "(Ljava/lang/Object;)Lkotlin/sequences/Sequence;" =>
             |vm, args| SequenceOutput::finish(vm, vec![args[0]]);
         static "toMutableList" "(Lkotlin/sequences/Sequence;)Ljava/util/List;" => rooted_native!(sequence_to_list);

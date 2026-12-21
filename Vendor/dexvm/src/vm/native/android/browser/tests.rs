@@ -237,7 +237,7 @@ fn clearing_a_handler_preserves_other_handlers_and_respects_tokens() {
 fn delayed_calls_are_queued_rooted_and_removed_per_handler() {
     let mut vm = vm();
     let handler = alloc(&mut vm, "Landroid/os/Handler;", Native::Opaque).unwrap();
-    let other = alloc(&mut vm, "Landroid/os/Handler;", Native::Opaque).unwrap();
+    let other = alloc(&mut vm, "Landroid/view/View;", Native::Opaque).unwrap();
     let runnable = alloc(&mut vm, "Ljava/lang/Runnable;", Native::Opaque).unwrap();
     runnable_post(&mut vm, &[handler, runnable, JValue::Long(1000)]).unwrap();
     runnable_post(&mut vm, &[other, runnable, JValue::Long(1000)]).unwrap();
@@ -246,7 +246,12 @@ fn delayed_calls_are_queued_rooted_and_removed_per_handler() {
     assert!(vm.arena.is_allocated(runnable.as_obj()));
     runnable_remove(&mut vm, &[handler, runnable]).unwrap();
     assert_eq!(vm.deferred.len(), 1);
-    runnable_remove(&mut vm, &[other, runnable]).unwrap();
+    assert_eq!(
+        vm.invoke_virtual_args(other, "removeCallbacks", "(Ljava/lang/Runnable;)Z", vec![runnable])
+            .unwrap(),
+        JValue::Int(1)
+    );
+    assert!(vm.deferred.is_empty());
     vm.gc(&[]);
     assert!(!vm.arena.is_allocated(runnable.as_obj()));
 }

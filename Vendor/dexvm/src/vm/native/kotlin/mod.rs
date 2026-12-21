@@ -9,6 +9,7 @@ mod io;
 mod jvm;
 mod lazy;
 mod monotonic;
+mod random;
 mod ranges;
 mod result;
 mod sequences;

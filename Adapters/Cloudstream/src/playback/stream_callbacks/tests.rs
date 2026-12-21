@@ -71,6 +71,33 @@ fn protected_links_do_not_end_first_link_search() {
 }
 
 #[test]
+fn ogg_video_does_not_end_first_link_search() {
+    for (url, kind, expected) in [
+        ("https://media.example/film.ogv?download=1", "VIDEO", false),
+        (
+            "https://media.example/full%20hd%2EoGv?x=.mp4",
+            "VIDEO",
+            false,
+        ),
+        ("https://media.example/film.%6F%47%56", "VIDEO", false),
+        (
+            "https://media.example/film.mp4?hint=film.ogv",
+            "VIDEO",
+            true,
+        ),
+        ("https://media.ogv?hint=film.ogv", "VIDEO", true),
+        ("https://media.example/recording.ogg", "VIDEO", true),
+        ("https://media.example/playlist.ogv", "M3U8", true),
+    ] {
+        assert_eq!(
+            early_candidate(&json!({"url":url,"type":kind})),
+            expected,
+            "{url}"
+        );
+    }
+}
+
+#[test]
 fn guest_callback_reports_each_link_before_final_results() {
     use std::sync::{Arc, Mutex};
 
