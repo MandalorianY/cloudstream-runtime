@@ -1,4 +1,5 @@
 //! Optional Cloudstream provider callback for an initial, complete season.
+use crate::provider_discovery::supports;
 use dexvm::vm::value::JValue;
 use dexvm::vm::{FieldRef, NatErr, NativeEntry, Vm};
 use serde_json::{json, Value};
@@ -46,20 +47,6 @@ pub fn invocation(
         _ => vec![url, callback, JValue::Null],
     };
     Ok(Some((signature, args)))
-}
-
-pub fn supports(vm: &mut Vm, provider: u32, name: &str, signature: &str) -> bool {
-    let name = vm.intern(name);
-    let signature = vm.intern(signature);
-    let mut class = Some(vm.arena.objects[provider as usize].class);
-    while let Some(id) = class {
-        let resolved = &vm.classes[id as usize];
-        if resolved.dispatch.contains_key(&(name, signature)) {
-            return true;
-        }
-        class = resolved.superclass;
-    }
-    false
 }
 
 fn capture(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {

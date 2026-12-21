@@ -1,5 +1,5 @@
 //! Guest callbacks retain extension values and inherit the SDK's playback transport defaults.
-use crate::guest_playlists::Mode;
+use super::guest_playlists::Mode;
 use dexvm::vm::object::Native;
 use dexvm::vm::value::JValue;
 use dexvm::vm::{NatErr, NativeEntry, Vm};
@@ -22,7 +22,7 @@ pub(super) struct LinkOptions {
 // The SDK applies the entire audio list to every video in a StreamInfo.
 // Remember only complete presentations, scoped to this collector's lifetime.
 // Reuse the guest strings and keep snapshot entries independent.
-pub(super) fn mark_muxed(vm: &mut Vm, url: JValue) -> Result<(), NatErr> {
+pub(crate) fn mark_muxed(vm: &mut Vm, url: JValue) -> Result<(), NatErr> {
     let cid = vm.ensure_class_by_desc(LINKS).map_err(NatErr::Fatal)?;
     if let Some(JValue::Obj(id)) = vm.classes[cid as usize].statics.first() {
         let urls = &mut vm.arena.objects[*id as usize].fields;
@@ -207,7 +207,7 @@ fn capture_guest(vm: &mut Vm, cid: u32, value: JValue, mut link: Value, mode: Mo
         return link;
     }
     items.push((value, JValue::Null));
-    let captured = crate::guest_playlists::snapshot(vm, url, mode, &link);
+    let captured = super::guest_playlists::snapshot(vm, url, mode, &link);
     let stored = captured.as_ref().and_then(|value| {
         let text = value.to_string();
         if text.len() > remaining_snapshot_bytes(vm, map)? {

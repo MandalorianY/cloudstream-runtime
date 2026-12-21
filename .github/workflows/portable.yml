@@ -96,7 +96,7 @@ jobs:
         with:
           name: runtime-fixtures
           path: Tests/Fixtures
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install stable --profile minimal --component clippy
       - name: Require reviewed redistribution records
         if: github.event_name == 'workflow_dispatch' && inputs.distribution
         run: make distribution-check
@@ -125,6 +125,8 @@ jobs:
           cache-bin: "false"
       - name: Check standalone runtime without an Apple SDK
         run: make verify
+      - name: Report architecture and cognitive complexity changes
+        run: make architecture-report
       - name: Diagnose and replay an original offline extension fixture
         run: |
           make diagnose PACKAGE=Tests/Fixtures/concurrent-lookup.cs3 OUT=build/audit-smoke

@@ -1,19 +1,16 @@
 mod annotations;
 mod bitset;
+mod bundled_sdk;
 pub mod canonical;
 mod continuations;
 // Physical ownership folders preserve the Rust paths used by consumers and test selectors.
 #[path = "settings/custom_settings/mod.rs"]
 mod custom_settings;
-#[path = "playback/delivery.rs"]
-mod delivery;
 pub mod dependency_preflight;
 #[path = "catalog/detail_callbacks.rs"]
 mod detail_callbacks;
 mod discovery_metadata;
 mod edit_distance;
-#[path = "playback/guest_playlists/mod.rs"]
-mod guest_playlists;
 #[path = "catalog/home_pages.rs"]
 mod home_pages;
 mod jsoncodec;
@@ -26,29 +23,27 @@ mod operation {
 }
 pub mod operations;
 pub mod package;
-#[path = "playback/parallel_sources.rs"]
-mod parallel_sources;
+mod playback;
 #[path = "settings/plugin_settings.rs"]
 mod plugin_settings;
 mod presentations;
 mod provider_discovery;
+mod registration;
 mod services;
 #[path = "settings/source_settings/mod.rs"]
 pub mod source_settings;
-#[path = "playback/stream_callbacks.rs"]
-mod stream_callbacks;
 mod web_resolver;
 
 mod assets;
 mod ktor_urls;
 mod runtime_diagnostics;
 mod runtime_providers;
-use runtime_diagnostics::initialization_error;
 use dexvm::vm::error::JvmError;
 use dexvm::vm::native::{NatErr, NativeEntry};
 use dexvm::vm::value::JValue;
 use dexvm::vm::Vm;
 use extension_runtime_core::{Context, ExecutionPolicy};
+use runtime_diagnostics::initialization_error;
 use serde_json::{json, Value};
 #[cfg(test)]
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -108,17 +103,34 @@ static NATIVES: &[NativeEntry] = &[
     NativeEntry { class: "Lcom/lagradost/cloudstream3/plugins/BasePlugin;", name: "registerExtractorAPI", sig: "(Lcom/lagradost/cloudstream3/utils/ExtractorApi;)V", instance: true, f: capture_extractor },
 ];
 
-pub struct Runtime {
-    context: Context,
-    providers: Vec<u32>,
-    extractors_registered: bool,
-    disabled_providers: std::collections::HashSet<usize>,
+/// Borrowed guest execution. Calls can mutate the VM but cannot replace registrations,
+/// alter provider enablement, initialize extractors or change preference replay state.
+struct Guest<'a> {
+    context: &'a mut Context,
+    providers: &'a [u32],
     plugin: Option<u32>,
     android_context: Option<u32>,
     diagnostics_enabled: bool,
-    settings_replay_preferences: Option<Value>,
 }
-impl Runtime {
+impl Guest<'_> {
+    fn provider(&self, index: usize) -> Result<u32, String> {
+        self.providers
+            .get(index)
+            .copied()
+            .ok_or_else(|| "provider unavailable".into())
+    }
+    fn begin_provider_operation(&mut self) {
+        // Nested interpreters can spend many DEX instructions on ordinary work.
+        // The VM checks the host deadline, cancellation, and memory throughout execution.
+        let vm = self.context.vm();
+        vm.budget = if vm.execution.deadline.is_some() {
+            i64::MAX
+        } else {
+            120_000_000
+        };
+        vm.execution.denied_http_bodies = 0;
+        self.collect_idle();
+    }
     /// Begin a top-level provider operation with only host-owned handles and VM
     /// roots retained. In particular, scheduler generations must not protect
     /// temporary objects left by plugin initialization or source discovery.
@@ -126,7 +138,7 @@ impl Runtime {
         self.collect_retaining(None);
     }
     fn collect_retaining(&mut self, value: Option<JValue>) {
-        let mut roots = self.providers.clone();
+        let mut roots = self.providers.to_vec();
         roots.extend(self.plugin);
         roots.extend(self.android_context);
         roots.extend(self.context.last_instance());
@@ -144,6 +156,29 @@ impl Runtime {
         self.collect_idle();
         serde_json::from_slice(&bytes).map_err(|error| error.to_string())
     }
+}
+
+pub struct Runtime {
+    context: Context,
+    providers: Vec<u32>,
+    extractors_registered: bool,
+    disabled_providers: std::collections::HashSet<usize>,
+    plugin: Option<u32>,
+    android_context: Option<u32>,
+    diagnostics_enabled: bool,
+    settings_replay_preferences: Option<Value>,
+}
+impl Runtime {
+    fn guest(&mut self) -> Guest<'_> {
+        Guest {
+            context: &mut self.context,
+            providers: &self.providers,
+            plugin: self.plugin,
+            android_context: self.android_context,
+            diagnostics_enabled: self.diagnostics_enabled,
+        }
+    }
+
     pub fn open(package: &[u8], sdk: &[u8], plugin_class: &str) -> Result<Self, String> {
         Self::open_with_libraries(package, &[sdk], plugin_class)
     }
@@ -189,7 +224,7 @@ impl Runtime {
                 jsoncodec::TABLE,
                 kotlin_types::TABLE,
                 continuations::TABLE,
-                stream_callbacks::TABLE,
+                playback::TABLE,
                 detail_callbacks::TABLE,
                 services::TABLE,
                 assets::TABLE,

@@ -39,7 +39,7 @@ fn valid_headers(value: &Value) -> bool {
             .is_some_and(|fields| fields.values().all(Value::is_string))
 }
 
-pub(super) fn subtitle_identity(track: &Value) -> Option<String> {
+pub(crate) fn subtitle_identity(track: &Value) -> Option<String> {
     // Malformed callbacks must not erase a valid sibling with the same locator.
     if !valid_headers(&track["headers"])
         || !matches!(&track["langTag"], Value::Null | Value::String(_))

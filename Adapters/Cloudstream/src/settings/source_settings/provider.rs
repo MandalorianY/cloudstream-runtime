@@ -6,14 +6,18 @@ struct RegisteredProviderAdapter {
     registration: ProviderRegistration,
 }
 pub(super) fn registered_provider(
-    runtime: &mut Runtime,
+    runtime: &mut SourceGuest<'_>,
     index: usize,
     registration: Option<&ProviderRegistration>,
 ) -> Result<Box<dyn SourceSettingsAdapter>, String> {
     let object = *runtime.providers.get(index).ok_or("provider unavailable")?;
     let registration = match registration {
         Some(registration) => registration.clone(),
-        None => runtime.read_provider_registration(index)?,
+        None => crate::registration::read_provider_registration(
+            runtime.context,
+            runtime.providers,
+            index,
+        )?,
     };
     Ok(Box::new(RegisteredProviderAdapter {
         index,
@@ -22,7 +26,7 @@ pub(super) fn registered_provider(
     }))
 }
 impl SourceSettingsAdapter for RegisteredProviderAdapter {
-    fn read(&self, runtime: &mut Runtime) -> Result<Value, String> {
+    fn read(&self, runtime: &mut SourceGuest<'_>) -> Result<Value, String> {
         let url = runtime
             .context
             .invoke_on(self.object, "getMainUrl", "()Ljava/lang/String;", &[])
@@ -38,7 +42,7 @@ impl SourceSettingsAdapter for RegisteredProviderAdapter {
             true,
         )]))
     }
-    fn apply(&self, runtime: &mut Runtime, edit: &SourceEdit<'_>) -> Result<(), String> {
+    fn apply(&self, runtime: &mut SourceGuest<'_>, edit: &SourceEdit<'_>) -> Result<(), String> {
         if edit
             .backup_urls
             .as_ref()

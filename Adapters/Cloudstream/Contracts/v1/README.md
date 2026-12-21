@@ -29,10 +29,18 @@ an original test package installed by `make fixtures-build`.
 | `streams`       | Provider index, opaque playback data in query                                      | Links and subtitles; firstLink requests early resolution |
 | `preferences`   | Saved preferences, optional serialized interaction in query                        | Settings interface and action result                     |
 
-Provider indices are zero-based, defaulting to zero when omitted. The adapter
-checks the provider index, required query and page, and execution timeout before
-loading the guest. Invalid fields return `invalidRequest`. Unknown fields remain
-allowed. Android provider payloads are not interpreted as invocation controls:
+Provider indices are zero-based, defaulting to zero when omitted. On a
+provider operation, a host can also send the opaque `providerIdentity` returned
+by discovery. The adapter checks it at that index after registering providers
+in the fresh VM and before applying source overrides or invoking the provider.
+A missing or changed registration fails with a non-retryable `providerFailure`
+and the reason `failure: "providerRegistrationChanged"`. Discover again before
+selecting a registration; retrying the stale index/identity cannot fix it.
+The adapter never silently selects another registration. Package-wide discovery,
+description and preferences do not accept this field. The adapter checks the
+types of invocation controls before loading the guest; invalid fields return
+`invalidRequest`. Unknown fields remain allowed. Android provider payloads
+are not interpreted as invocation controls:
 pass playback data as a string without trimming, URL validation or re-encoding
 its contents. Do not send `initialStreams` as an operation. Set `firstLink` on
 `streams` instead. Without `firstLink`, the runtime collects all links and

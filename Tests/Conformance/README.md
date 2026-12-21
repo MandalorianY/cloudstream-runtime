@@ -40,6 +40,8 @@ Both use the exact same fixture bytes, requests and offline transport rules.
 The driver checks expected success/error codes and compares every returned JSON
 field, preserving array order. The batch covers registration, catalog calls,
 stream resolution, settings, cancellation, rejection and subsequent recovery.
+It also checks that Details and Season Details satisfy their published required
+fields; equal golden output across hosts is not sufficient.
 These fixtures do not exercise a live WebView, protected playback or an
 isolated helper. The 11 category checks and the binding batch are separate gates.
 

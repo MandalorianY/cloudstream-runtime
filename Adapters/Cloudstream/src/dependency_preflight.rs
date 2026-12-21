@@ -1,6 +1,6 @@
 //! Offline symbolic linkage through the production VM and adapter registrations.
 #[cfg(test)]
-use super::operations::BUNDLED_SDK;
+use super::bundled_sdk::BUNDLED_SDK;
 use super::{operations::sdk_libraries, Runtime};
 use dexvm::vm::{error::JvmError, Vm};
 use serde_json::{json, Value};

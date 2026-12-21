@@ -5,6 +5,72 @@ use dexvm::context::SettingDefinition;
 use dexvm::vm::object::PreferenceValue;
 use std::collections::HashMap;
 
+pub(crate) struct Preferences<'a> {
+    current: &'a Value,
+    editing: bool,
+    overlays: Option<(Value, Value)>,
+}
+
+impl<'a> Preferences<'a> {
+    pub(crate) fn seed(
+        runtime: &mut Runtime,
+        editing: bool,
+        settings: &Value,
+        current: &'a Value,
+    ) -> Result<Self, String> {
+        if editing {
+            custom_settings::install(runtime.context.vm())?;
+        } else {
+            custom_settings::install_prompt_styles(runtime.context.vm())?;
+        }
+        let replay = settings.get("interaction");
+        runtime.seed_plugin_preferences(
+            replay
+                .map(|interaction| &interaction["preferences"])
+                .unwrap_or(current),
+        )?;
+
+        Ok(Self {
+            current,
+            editing,
+            overlays: None,
+        })
+    }
+    pub(crate) fn apply(
+        mut self,
+        runtime: &mut Runtime,
+        provider: usize,
+        registration: Option<&crate::registration::ProviderRegistration>,
+        overrides: Option<&Value>,
+    ) -> Result<Self, String> {
+        self.overlays = if let Some(settings) =
+            overrides.filter(|s| s.as_array().is_none_or(|a| !a.is_empty()))
+        {
+            let before = runtime.plugin_preferences();
+            runtime.configure_extension_sources_with_registration(
+                provider,
+                settings,
+                registration,
+            )?;
+            Some((before, runtime.plugin_preferences()))
+        } else {
+            None
+        };
+
+        Ok(self)
+    }
+    pub(crate) fn finish(self, runtime: &mut Runtime) -> Option<Value> {
+        if !self.editing && !runtime.context.vm().preferences_dirty {
+            return None;
+        }
+        let preferences = runtime.settings_result_preferences(self.current);
+        Some(match self.overlays {
+            Some((before, after)) => without_source_overrides(before, after, preferences),
+            None => preferences,
+        })
+    }
+}
+
 /// Native source overrides are per-call overlays, not generic plugin preference edits.
 pub fn without_source_overrides(before: Value, overlay: Value, mut result: Value) -> Value {
     let mut files = std::collections::HashSet::new();
@@ -147,7 +213,7 @@ impl Runtime {
                 "()Lkotlin/jvm/functions/Function1;",
                 &[],
             )
-            .map_err(|error| self.execution_error(error))?;
+            .map_err(|error| self.guest().execution_error(error))?;
         let JValue::Obj(callback) = callback else {
             return Ok(None);
         };
@@ -176,7 +242,7 @@ impl Runtime {
         } else {
             open(self.context.vm())
         };
-        execution.map_err(|error| self.execution_error(error))?;
+        execution.map_err(|error| self.guest().execution_error(error))?;
         Ok(true)
     }
     pub fn plugin_settings(
@@ -219,7 +285,7 @@ impl Runtime {
                             .map(|_| JValue::Null)
                             .map_err(dexvm::vm::error::JvmError::Resolution)
                     })
-                    .map_err(|error| self.execution_error(error))?;
+                    .map_err(|error| self.guest().execution_error(error))?;
                 } else {
                     custom_settings::act(vm, action)?;
                 }
@@ -291,9 +357,12 @@ impl Runtime {
         let interface = root
             .is_object()
             .then(|| json!({"root":root,"preferences":initial_preferences}));
-        let restart = interface.is_some() && replay.is_some_and(|(actions, _)| {
-            actions.last().is_some_and(|action| action["kind"] == "browser")
-        });
+        let restart = interface.is_some()
+            && replay.is_some_and(|(actions, _)| {
+                actions
+                    .last()
+                    .is_some_and(|action| action["kind"] == "browser")
+            });
         Ok(json!({
             "settings": settings, "interface": interface, "restartRequired": restart,
             "requiresAndroidInterface": interface.is_none() && (unsupported || (has_interface && settings.is_empty()))
@@ -403,7 +472,9 @@ mod tests {
 
 /// Validate the complete action list before opening the guest screen.
 fn settings_actions(interaction: &Value) -> Result<(&[Value], usize), String> {
-    let actions = interaction["actions"].as_array().ok_or("invalid settings actions")?;
+    let actions = interaction["actions"]
+        .as_array()
+        .ok_or("invalid settings actions")?;
     if actions.len() > 128 {
         return Err("settings action limit".into());
     }
@@ -425,7 +496,10 @@ fn rejects_browser_replay_before_opening_the_guest_screen() {
         json!({"actions":[{"kind":"browser"},{"kind":"click"}],"previousActionCount":1}),
         json!({"actions":[{"kind":"browser"},{"kind":"click"}],"previousActionCount":0}),
     ] {
-        assert_eq!(settings_actions(&replay).unwrap_err(), "browser actions cannot be replayed");
+        assert_eq!(
+            settings_actions(&replay).unwrap_err(),
+            "browser actions cannot be replayed"
+        );
     }
     let fresh = json!({"actions":[{"kind":"click"},{"kind":"browser"}],"previousActionCount":1});
     assert_eq!(settings_actions(&fresh).unwrap().1, 1);

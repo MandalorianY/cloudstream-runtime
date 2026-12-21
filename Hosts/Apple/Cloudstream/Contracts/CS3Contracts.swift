@@ -98,6 +98,18 @@ nonisolated struct CS3SourceOverride: Encodable {
 	let backupURLs: [String]?
 }
 
+nonisolated struct CS3ProviderSelection: Equatable {
+	let index: Int
+	let identity: String?
+
+	static let package = Self(index: 0)
+
+	init(index: Int, identity: String? = nil) {
+		self.index = index
+		self.identity = identity
+	}
+}
+
 struct CS3Request<Preferences: Encodable, Manifest: Encodable>: Encodable {
 	let adapter = CS3AdapterContract.identifier
 	let schemaVersion = CS3AdapterContract.schemaVersion
@@ -111,6 +123,7 @@ struct CS3Request<Preferences: Encodable, Manifest: Encodable>: Encodable {
 	let reportDetails: Bool
 	let preferredSeason: Int?
 	let provider: Int
+	let providerIdentity: String?
 	let query: String?
 	let page: Int
 	let sourceOverrides: [CS3SourceOverride]?
@@ -134,7 +147,7 @@ extension CS3Request {
 		supportsGuestMedia: Bool,
 		guestPlan: RuntimeGuestPlan?,
 		preferredSeason: Int?,
-		provider: Int,
+		provider: CS3ProviderSelection,
 		query: String?,
 		page: Int,
 		sourceOverrides: [CS3SourceOverride]?,
@@ -156,7 +169,8 @@ extension CS3Request {
 			reportHome: operation == .home && reportEvents,
 			reportDetails: operation == .details && reportEvents,
 			preferredSeason: preferredSeason,
-			provider: provider,
+			provider: provider.index,
+			providerIdentity: provider.identity,
 			query: query,
 			page: page,
 			sourceOverrides: sourceOverrides,

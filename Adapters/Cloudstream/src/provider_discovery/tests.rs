@@ -94,6 +94,7 @@ fn discovery_reads_each_name_once_and_preserves_wire_identity_and_source_keys() 
         let provider = &providers[index];
         let mut sources = request("IdentityPlugin", "sources");
         sources["provider"] = json!(index);
+        sources["providerIdentity"] = json!(identity);
         let reply = operations::execute(FIXTURE, &[], &sources, &host).unwrap();
         assert_eq!(provider["identity"], identity);
         assert_eq!(
@@ -103,6 +104,60 @@ fn discovery_reads_each_name_once_and_preserves_wire_identity_and_source_keys() 
         assert_eq!(provider["sources"][0]["name"], provider["name"]);
         assert_eq!(reply["value"], provider["sources"]);
     }
+}
+
+#[test]
+fn selected_identity_is_checked_against_fresh_registration_before_overrides() {
+    use extension_runtime_core::status::Status;
+
+    let host = HostCapabilities::default();
+    let mut discovery = request("PreferencesPlugin", "discover");
+    let initial = operations::execute(FIXTURE, &[], &discovery, &host).unwrap();
+    let stale = initial["value"][0]["identity"].clone();
+    discovery["preferences"] = json!({
+        "custom.preferences": {"label":{"kind":"string","text":"Configured Source"}}
+    });
+    let fresh = operations::execute(FIXTURE, &[], &discovery, &host).unwrap();
+    let provider = &fresh["value"][0];
+    assert_ne!(provider["identity"], stale);
+    let mut lookup = discovery;
+    lookup["operation"] = json!("sources");
+    lookup["providerIdentity"] = stale;
+    lookup["sourceOverrides"] = json!({});
+    let failure = operations::execute(FIXTURE, &[], &lookup, &host).unwrap_err();
+    assert_eq!(failure.code, Status::ProviderFailure);
+    assert_eq!(failure.message, "provider registration changed");
+    let response: Value = serde_json::from_str(failure.diagnostics.as_deref().unwrap()).unwrap();
+    assert_eq!(response["failure"], "providerRegistrationChanged");
+
+    lookup.as_object_mut().unwrap().remove("sourceOverrides");
+    lookup["providerIdentity"] = provider["identity"].clone();
+    let reply = operations::execute(FIXTURE, &[], &lookup, &host).unwrap();
+    assert_eq!(reply["value"], provider["sources"]);
+}
+
+#[test]
+fn selected_identity_cannot_silently_follow_a_different_index() {
+    let host = HostCapabilities::default();
+    let initial = operations::execute(
+        FIXTURE,
+        &[],
+        &request("RegisteredPlugin", "discover"),
+        &host,
+    )
+    .unwrap();
+    let first = &initial["value"][0];
+    let mut lookup = request("ReorderedPlugin", "sources");
+    lookup["providerIdentity"] = first["identity"].clone();
+    let failure = operations::execute(FIXTURE, &[], &lookup, &host).unwrap_err();
+    assert_eq!(failure.message, "provider registration changed");
+    lookup["provider"] = json!(1);
+    let reply = operations::execute(FIXTURE, &[], &lookup, &host).unwrap();
+    assert_eq!(reply["value"], first["sources"]);
+    lookup["provider"] = json!(2);
+    let failure = operations::execute(FIXTURE, &[], &lookup, &host).unwrap_err();
+    let response: Value = serde_json::from_str(failure.diagnostics.as_deref().unwrap()).unwrap();
+    assert_eq!(response["failure"], "providerRegistrationChanged");
 }
 
 #[test]

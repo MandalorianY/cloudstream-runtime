@@ -21,6 +21,11 @@
       ]
     },
     "provider": { "type": "integer", "minimum": 0 },
+    "providerIdentity": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional opaque discovery identity at the requested provider index."
+    },
     "query": { "type": ["string", "null"] },
     "page": {
       "type": "integer",
@@ -61,6 +66,16 @@
     }
   },
   "allOf": [
+    {
+      "if": { "required": ["providerIdentity"] },
+      "then": {
+        "properties": {
+          "operation": {
+            "enum": ["sources", "home", "search", "details", "seasonDetails", "streams"]
+          }
+        }
+      }
+    },
     {
       "if": {
         "required": ["guestMedia"],

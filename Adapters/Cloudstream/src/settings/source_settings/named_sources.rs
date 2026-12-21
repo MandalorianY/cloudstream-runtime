@@ -14,7 +14,7 @@ impl SourceCollectionAdapter {
             .unwrap_or_else(|| name.into())
     }
     fn call(
-        runtime: &mut Runtime,
+        runtime: &mut SourceGuest<'_>,
         object: u32,
         method: &str,
         signature: &str,
@@ -27,7 +27,7 @@ impl SourceCollectionAdapter {
     }
 }
 impl SourceSettingsAdapter for SourceCollectionAdapter {
-    fn read(&self, runtime: &mut Runtime) -> Result<Value, String> {
+    fn read(&self, runtime: &mut SourceGuest<'_>) -> Result<Value, String> {
         let names = Self::call(
             runtime,
             self.state,
@@ -85,7 +85,7 @@ impl SourceSettingsAdapter for SourceCollectionAdapter {
         }
         Ok(Value::Array(result))
     }
-    fn apply(&self, runtime: &mut Runtime, edit: &SourceEdit<'_>) -> Result<(), String> {
+    fn apply(&self, runtime: &mut SourceGuest<'_>, edit: &SourceEdit<'_>) -> Result<(), String> {
         let name = edit.name.ok_or("missing source name")?;
         if self.key(name) != edit.key {
             return Err("source identity mismatch".into());
@@ -134,7 +134,7 @@ impl SourceSettingsAdapter for SourceCollectionAdapter {
 }
 
 pub(super) fn discover(
-    runtime: &mut Runtime,
+    runtime: &mut SourceGuest<'_>,
 ) -> Result<Vec<Box<dyn SourceSettingsAdapter>>, String> {
     let state_classes = candidates(
         runtime,
@@ -179,7 +179,7 @@ pub(super) fn discover(
 // Restored preferences can skip first-run initialization. Inspect only the
 // state owner's DEX, without running initializers until ownership is unique.
 fn lazy_backup_owners(
-    runtime: &mut Runtime,
+    runtime: &mut SourceGuest<'_>,
     state: &str,
     contract: &[(&str, &str)],
 ) -> Vec<String> {

@@ -10,7 +10,7 @@ use std::sync::{
 use extension_runtime_core::{status::Status, AdapterFailure};
 const SOURCE_WORKERS: usize = 4;
 fn panic_error(error: Box<dyn std::any::Any + Send>) -> AdapterFailure {
-    if error.is::<dexvm::vm::object::HeapLimit>() {
+    if extension_runtime_core::is_heap_limit(error.as_ref()) {
         AdapterFailure::new(
             Status::ResourceLimit,
             "parallel source allocation budget exhausted",
@@ -20,8 +20,10 @@ fn panic_error(error: Box<dyn std::any::Any + Send>) -> AdapterFailure {
     }
 }
 
-pub(crate) fn independent_sources(value: &Value) -> Option<&[Value]> {
-    let sources = value.as_array()?;
+pub(super) fn independent_sources(value: Value) -> Option<Vec<Value>> {
+    let Value::Array(sources) = value else {
+        return None;
+    };
     if sources.is_empty()
         || sources.len() > 64
         || sources
@@ -35,7 +37,7 @@ pub(crate) fn independent_sources(value: &Value) -> Option<&[Value]> {
         .filter(|source| source["isEnabled"] == true)
         .count()
         > 1)
-    .then_some(sources.as_slice())
+    .then_some(sources)
 }
 
 fn worker_request(
@@ -64,7 +66,7 @@ fn worker_request(
     Value::Object(job)
 }
 
-pub(crate) fn resolve(
+fn resolve(
     request: &Value,
     sources: &[Value],
     run: impl Fn(Value, Arc<AtomicBool>) -> Result<Value, AdapterFailure> + Sync,
@@ -147,7 +149,7 @@ pub(crate) fn resolve(
 }
 
 /// A source too large for concurrent execution gets one serial attempt after all workers drop.
-pub(crate) fn resolve_with_headroom(
+pub(super) fn resolve_with_headroom(
     request: &Value,
     sources: &[Value],
     run: impl Fn(Value, Arc<AtomicBool>) -> Result<Value, AdapterFailure> + Sync,
@@ -184,7 +186,7 @@ fn deferred_rank(value: &Value) -> usize {
 fn has_video(value: &Value) -> bool {
     value["value"]["links"]
         .as_array()
-        .is_some_and(|links| links.iter().any(crate::stream_callbacks::early_candidate))
+        .is_some_and(|links| links.iter().any(super::stream_callbacks::early_candidate))
 }
 
 #[cfg(test)]
@@ -229,16 +231,17 @@ mod tests {
             "query": "episode3", "preferences": {"subtitle": true},
             "parallelSources": true, "sourceOverrides": [{"name": "user override"}]
         });
-        let selected = independent_sources(&sources).unwrap();
-        assert_eq!(selected.as_ptr(), sources.as_array().unwrap().as_ptr());
-        let candidate = worker_request(request.as_object().unwrap(), selected, 1);
+        let original = sources.as_array().unwrap().as_ptr();
+        let selected = independent_sources(sources).unwrap();
+        assert_eq!(selected.as_ptr(), original);
+        let candidate = worker_request(request.as_object().unwrap(), &selected, 1);
         let mut expected = request.clone();
         expected["parallelSources"] = Value::Bool(false);
-        expected["sourceOverrides"] = sources.clone();
+        expected["sourceOverrides"] = Value::Array(selected.clone());
         expected["sourceOverrides"][0]["isEnabled"] = Value::Bool(false);
         assert_eq!(candidate, expected);
         assert_eq!(request["sourceOverrides"][0]["name"], "user override");
-        assert_eq!(sources[0]["isEnabled"], true);
+        assert_eq!(selected[0]["isEnabled"], true);
     }
 
     #[test]
@@ -357,13 +360,12 @@ mod tests {
 
     #[test]
     fn ordinary_registered_providers_and_single_sources_keep_the_native_path() {
-        assert!(independent_sources(&json!(sources())).is_some());
+        assert!(independent_sources(json!(sources())).is_some());
         assert!(
-            independent_sources(&json!([{"isEnabled":true,"isRegisteredProvider":true}])).is_none()
+            independent_sources(json!([{"isEnabled":true,"isRegisteredProvider":true}])).is_none()
         );
         assert!(
-            independent_sources(&json!([{"isEnabled":true,"isRegisteredProvider":false}]))
-                .is_none()
+            independent_sources(json!([{"isEnabled":true,"isRegisteredProvider":false}])).is_none()
         );
     }
 

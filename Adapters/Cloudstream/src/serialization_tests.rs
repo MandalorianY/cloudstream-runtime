@@ -16,13 +16,16 @@ fn host_json_survives_reclamation_of_the_returned_guest_graph() {
             .alloc(class, vec![], Some(Native::List(vec![text, text]))),
     );
     let temporary = vm.alloc_owned_string("temporary parser buffer".repeat(4096));
-    let response = runtime.take_guest_json(result).unwrap();
+    let response = runtime.guest().take_guest_json(result).unwrap();
     assert_eq!(response, serde_json::json!(["Épisode 🎬", "Épisode 🎬"]));
     for value in [text, result, temporary] {
         assert!(runtime.context.vm().arena.get(value.as_obj()).is_none());
     }
     let value = runtime.context.vm().alloc_string("next operation");
-    assert_eq!(runtime.take_guest_json(value).unwrap(), "next operation");
+    assert_eq!(
+        runtime.guest().take_guest_json(value).unwrap(),
+        "next operation"
+    );
 }
 fn call(vm: &mut Vm, object: JValue, name: &str, signature: &str, args: Vec<JValue>) -> JValue {
     vm.invoke_virtual_args(object, name, signature, args)
@@ -33,7 +36,7 @@ fn call(vm: &mut Vm, object: JValue, name: &str, signature: &str, args: Vec<JVal
 fn bundled_gson_round_trips_json_through_its_upstream_adapter() {
     let mut runtime = super::Runtime::prepare(
         include_bytes!("../../../Tests/Fixtures/runtime-fixture.dex"),
-        super::operations::BUNDLED_SDK,
+        super::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let vm = runtime.context.vm();
@@ -59,7 +62,7 @@ fn bundled_gson_round_trips_json_through_its_upstream_adapter() {
         "(Ljava/lang/Object;)Ljava/lang/String;",
         vec![result],
     );
-    let serialized = runtime.take_guest_json(output).unwrap();
+    let serialized = runtime.guest().take_guest_json(output).unwrap();
     let round_trip: serde_json::Value = serde_json::from_str(serialized.as_str().unwrap()).unwrap();
     assert_eq!(
         round_trip,
@@ -71,7 +74,7 @@ fn bundled_gson_round_trips_json_through_its_upstream_adapter() {
 fn jackson_binds_json_property_on_a_backing_field_getter() {
     let mut runtime = super::Runtime::prepare(
         include_bytes!("../../../Tests/Fixtures/runtime-fixture.dex"),
-        super::operations::BUNDLED_SDK,
+        super::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let vm = runtime.context.vm();
@@ -120,14 +123,14 @@ fn jackson_binds_json_property_on_a_backing_field_getter() {
         vm.class_desc_str(exception_class),
         "com.fasterxml.jackson.databind.exc.MismatchedInputException",
     );
-    assert_eq!(runtime.take_guest_json(title).unwrap(), "Inception");
+    assert_eq!(runtime.guest().take_guest_json(title).unwrap(), "Inception");
 }
 
 #[test]
 fn jackson_preserves_the_concrete_type_of_a_list_subclass() {
     let mut runtime = super::Runtime::prepare(
         include_bytes!("../../../Tests/Fixtures/runtime-fixture.dex"),
-        super::operations::BUNDLED_SDK,
+        super::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let vm = runtime.context.vm();
@@ -150,7 +153,7 @@ fn jackson_preserves_the_concrete_type_of_a_list_subclass() {
     );
     assert_eq!(vm.object_class(result), Some(target_class));
     assert_eq!(
-        runtime.take_guest_json(result).unwrap(),
+        runtime.guest().take_guest_json(result).unwrap(),
         serde_json::json!(["one", "2"])
     );
 }
@@ -244,7 +247,7 @@ fn jackson_float_to_integer_respects_mapper_configuration() {
 fn jackson_tree_targets_support_path_iteration_and_defaults() {
     let mut runtime = super::Runtime::prepare(
         include_bytes!("../../../Tests/Fixtures/runtime-fixture.dex"),
-        super::operations::BUNDLED_SDK,
+        super::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let vm = runtime.context.vm();
@@ -288,7 +291,7 @@ fn jackson_tree_targets_support_path_iteration_and_defaults() {
 fn jackson_scalar_mismatch_keeps_the_field_path_and_can_be_caught() {
     let mut runtime = super::Runtime::prepare(
         include_bytes!("../../../Tests/Fixtures/runtime-fixture.dex"),
-        super::operations::BUNDLED_SDK,
+        super::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let vm = runtime.context.vm();
@@ -358,7 +361,7 @@ fn jackson_scalar_mismatch_keeps_the_field_path_and_can_be_caught() {
 fn jackson_tree_to_value_uses_the_same_guest_mapping_as_string_input() {
     let mut runtime = super::Runtime::prepare(
         include_bytes!("../../../Tests/Fixtures/runtime-fixture.dex"),
-        super::operations::BUNDLED_SDK,
+        super::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let vm = runtime.context.vm();
@@ -469,5 +472,5 @@ fn jackson_tree_to_value_uses_the_same_guest_mapping_as_string_input() {
         call(vm, mapper, "treeToValue", signature, vec![pojo, target]),
         bound
     );
-    assert_eq!(runtime.take_guest_json(title).unwrap(), "Épisode");
+    assert_eq!(runtime.guest().take_guest_json(title).unwrap(), "Épisode");
 }

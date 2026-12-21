@@ -5,14 +5,15 @@ pub use crate::operation::Operation;
 mod invocation;
 mod lookup_audit;
 mod sdk;
+#[cfg(test)]
+use crate::bundled_sdk::BUNDLED_SDK;
+pub use crate::bundled_sdk::SDK_HASHES;
 use extension_runtime_core::{HostCapabilities, PreparedProgram};
 use invocation::{execute_operation, Invocation};
 use sdk::bundled_program;
 #[cfg(test)]
 use sdk::prepared_sdk_libraries;
-#[cfg(test)]
-pub use sdk::BUNDLED_SDK;
-pub use sdk::{install_sdk, matching_bundled_main_sdk, sdk_libraries, SDK_HASHES};
+pub use sdk::{install_sdk, matching_bundled_main_sdk, sdk_libraries};
 use std::sync::Arc;
 
 fn package_failure(error: dexvm::ContextError) -> AdapterFailure {
@@ -204,38 +205,6 @@ fn rejected(response: Value, code: Status) -> AdapterFailure {
     failure
 }
 
-fn vm_failure(vm: &mut Vm, message: String) -> AdapterFailure {
-    use dexvm::vm::execution::Fault;
-    use extension_runtime_core::status::*;
-    let (code, missing) = match vm.execution.failure.take() {
-        Some(Fault::HttpUnavailable) => (Status::UnsupportedCapability, HTTP),
-        Some(Fault::BrowserUnavailable) => (Status::UnsupportedCapability, BROWSER),
-        Some(Fault::EnvironmentUnavailable) => (Status::UnsupportedCapability, ENVIRONMENT),
-        Some(Fault::SocketUnavailable) => (Status::UnsupportedCapability, SOCKET),
-        Some(Fault::Cancelled) => (Status::Cancelled, 0),
-        Some(Fault::Host) => (Status::InternalFailure, 0),
-        Some(Fault::Network) => (Status::NetworkFailure, 0),
-        Some(Fault::Browser) => (Status::BrowserFailure, 0),
-        Some(Fault::Limit) => (Status::ResourceLimit, 0),
-        Some(Fault::Timeout) => (Status::Timeout, 0),
-        None if vm.execution.cancelled.as_ref().is_some_and(|check| check()) => {
-            (Status::Cancelled, 0)
-        }
-        None if vm
-            .execution
-            .deadline
-            .is_some_and(|d| std::time::Instant::now() >= d) =>
-        {
-            (Status::Timeout, 0)
-        }
-        None if vm.budget <= 0 || vm.execution.denied_http_bodies > 0 => (Status::ResourceLimit, 0),
-        None => (Status::ProviderFailure, 0),
-    };
-    let mut failure = AdapterFailure::new(code, message);
-    failure.missing = missing;
-    failure
-}
-
 pub struct CloudstreamAdapter;
 impl extension_runtime_core::ExtensionAdapter for CloudstreamAdapter {
     fn identifier(&self) -> &str {
@@ -387,7 +356,8 @@ fn dispatch(
     if let Some(value) = output.get_mut("value") {
         match operation {
             // Catalog operations shape the result together with guest observations.
-            Operation::Home | Operation::Search | Operation::Details | Operation::SeasonDetails => {}
+            Operation::Home | Operation::Search | Operation::Details | Operation::SeasonDetails => {
+            }
             Operation::Streams => {
                 canonical::normalize(operation, value);
                 catalog.enrich(value);

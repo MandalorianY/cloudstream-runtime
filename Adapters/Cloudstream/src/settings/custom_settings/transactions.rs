@@ -394,7 +394,7 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
 fn nested_fragment_callbacks_follow_registration_and_removal() {
     let mut runtime = crate::Runtime::prepare(
         include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3"),
-        crate::operations::BUNDLED_SDK,
+        crate::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let vm = runtime.context.vm();

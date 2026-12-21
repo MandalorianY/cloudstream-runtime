@@ -109,6 +109,21 @@ fn rejects_malformed_controls_before_package_preparation() {
             json!({"query":"id","provider":null}),
             "invalid provider",
         ),
+        (
+            "sources",
+            json!({"providerIdentity":""}),
+            "invalid provider identity",
+        ),
+        (
+            "details",
+            json!({"query":"id","providerIdentity":1}),
+            "invalid provider identity",
+        ),
+        (
+            "discover",
+            json!({"providerIdentity":"stale"}),
+            "unexpected provider identity",
+        ),
         ("details", json!({"query":null}), "missing content URL"),
         (
             "streams",

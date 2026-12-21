@@ -288,7 +288,7 @@ fn cloudstream_ui_handles_share_stored_values_without_sharing_vms() {
     };
     let mut previous = None;
     for setup in [super::install_prompt_styles, super::install] {
-        let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+        let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
         let vm = runtime.context.vm();
         setup(vm).unwrap();
         let ui = open(vm);

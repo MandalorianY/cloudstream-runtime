@@ -4,7 +4,7 @@ use super::decoding::{decode_value, integer, DecodeSchemas};
 fn repeated_models_reuse_metadata_but_keep_independent_values() {
     let mut runtime = crate::Runtime::prepare(
         include_bytes!("../../../../Tests/Fixtures/runtime-fixture.dex"),
-        crate::operations::BUNDLED_SDK,
+        crate::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let vm = runtime.context.vm();

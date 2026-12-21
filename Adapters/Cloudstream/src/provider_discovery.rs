@@ -1,28 +1,28 @@
 //! Registration identity and capabilities from one initialized plugin, without retaining its VM.
 use super::*;
-use std::collections::HashMap;
+use crate::registration::ProviderRegistration;
 
-#[derive(Clone)]
-pub(crate) struct ProviderRegistration {
-    pub name: Value,
-    pub identity: String,
+pub(crate) fn supports(vm: &mut Vm, provider: u32, name: &str, signature: &str) -> bool {
+    let name = vm.intern(name);
+    let signature = vm.intern(signature);
+    let mut class = Some(vm.arena.objects[provider as usize].class);
+    while let Some(id) = class {
+        let resolved = &vm.classes[id as usize];
+        if resolved.dispatch.contains_key(&(name, signature)) {
+            return true;
+        }
+        class = resolved.superclass;
+    }
+    false
 }
 
 impl Runtime {
-    pub fn discover_providers(&mut self) -> Result<Value, String> {
-        let rows = self.provider_descriptors()?;
-        let mut providers = Vec::with_capacity(rows.len());
-        for (index, (registration, mut provider)) in rows.into_iter().enumerate() {
-            // Keep registration order: the host uses this index for later operations.
-            // Any source-discovery failure rejects the entire activation.
-            provider["sources"] =
-                self.extension_sources_with_registration(index, Some(&registration))?;
-            providers.push(provider);
-        }
-        Ok(Value::Array(providers))
-    }
-
     pub fn descriptors(&mut self) -> Result<Value, String> {
+        self.guest().descriptors()
+    }
+}
+impl Guest<'_> {
+    pub(crate) fn descriptors(&mut self) -> Result<Value, String> {
         Ok(Value::Array(
             self.provider_descriptors()?
                 .into_iter()
@@ -30,44 +30,6 @@ impl Runtime {
                 .collect(),
         ))
     }
-
-    fn provider_class(&mut self, object: u32) -> u32 {
-        self.context.vm().arena.objects[object as usize].class
-    }
-
-    fn provider_name(&mut self, object: u32) -> Result<Value, String> {
-        let value = self
-            .context
-            .invoke_on(object, "getName", "()Ljava/lang/String;", &[])
-            .map_err(|error| error.to_string())?;
-        jsoncodec::encode(self.context.vm(), value, 0).map_err(|error| format!("{error:?}"))
-    }
-
-    fn registration(&mut self, class: u32, name: Value, occurrence: usize) -> ProviderRegistration {
-        let vm = self.context.vm();
-        let descriptor = vm.str_of(vm.classes[class as usize].descriptor);
-        let identity = json!([descriptor, name, occurrence]).to_string();
-        ProviderRegistration { name, identity }
-    }
-
-    pub(crate) fn read_provider_registration(
-        &mut self,
-        index: usize,
-    ) -> Result<ProviderRegistration, String> {
-        // A standalone sources operation does not read other provider classes.
-        let object = *self.providers.get(index).ok_or("provider unavailable")?;
-        let class = self.provider_class(object);
-        let name = self.provider_name(object)?;
-        let mut occurrence = 0;
-        for previous in 0..index {
-            let object = self.providers[previous];
-            if self.provider_class(object) == class && self.provider_name(object)? == name {
-                occurrence += 1;
-            }
-        }
-        Ok(self.registration(class, name, occurrence))
-    }
-
     fn supports_search(&mut self, object: u32) -> bool {
         let vm = self.context.vm();
         let mut current = Some(vm.arena.objects[object as usize].class);
@@ -91,15 +53,13 @@ impl Runtime {
         false
     }
 
-    fn provider_descriptors(&mut self) -> Result<Vec<(ProviderRegistration, Value)>, String> {
-        let mut seen = HashMap::new();
+    pub(crate) fn provider_descriptors(
+        &mut self,
+    ) -> Result<Vec<(ProviderRegistration, Value)>, String> {
         let mut results = Vec::new();
-        for object in self.providers.clone() {
-            let class = self.provider_class(object);
-            let name = self.provider_name(object)?;
-            let occurrence = seen.entry((class, name.clone())).or_insert(0);
-            let registration = self.registration(class, name, *occurrence);
-            *occurrence += 1;
+        let mut seen = crate::registration::Occurrences::default();
+        for &object in self.providers {
+            let registration = seen.next(self.context, object)?;
             let search = self.supports_search(object);
             let language = self
                 .context

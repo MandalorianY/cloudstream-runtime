@@ -365,7 +365,7 @@ fn streams(value: &mut Value) {
                 }
             }
         }
-        crate::delivery::normalize_links(links);
+        crate::playback::delivery::normalize_links(links);
     }
     if let Some(tracks) = value.get_mut("subtitles").and_then(Value::as_array_mut) {
         sources.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
@@ -396,7 +396,8 @@ fn streams(value: &mut Value) {
                 }
             }
             item["resolvedSource"] = json!(source);
-            crate::delivery::subtitle_identity(item).is_none_or(|identity| seen.insert(identity))
+            crate::playback::delivery::subtitle_identity(item)
+                .is_none_or(|identity| seen.insert(identity))
         });
     }
 }

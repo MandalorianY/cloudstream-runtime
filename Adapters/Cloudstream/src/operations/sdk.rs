@@ -3,8 +3,6 @@ use super::*;
 use dexvm::dex::DexFile;
 use std::sync::{Arc, OnceLock};
 
-include!("../bundled_sdk.rs");
-
 static HOST_SDK: OnceLock<Vec<&'static [u8]>> = OnceLock::new();
 static SDK_MAIN: OnceLock<Result<Arc<DexFile>, String>> = OnceLock::new();
 

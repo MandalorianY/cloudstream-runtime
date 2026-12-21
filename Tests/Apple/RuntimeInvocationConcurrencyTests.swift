@@ -213,10 +213,10 @@ private final class InvocationBroker: RuntimeHTTPBroker, @unchecked Sendable {
 				break
 			}
 		}
-		return RuntimeTransportReply(
-			header: Data(#"{"code":\#(cancelled ? 599 : code),"headers":[]}"#.utf8),
-			body: Data()
-		)
+		guard !cancelled else {
+			return .unavailable
+		}
+		return (try? RuntimeHTTPResponse(code: code, headers: [], body: Data()).parts()) ?? .unavailable
 	}
 	func release() {
 		condition.lock()

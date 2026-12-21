@@ -5,6 +5,13 @@
   { "fixture": "catalog", "operation": "search", "query": "page" },
   { "fixture": "concurrent-lookup", "operation": "details" },
   { "fixture": "concurrent-lookup", "operation": "streams" },
+  {
+    "fixture": "concurrent-lookup",
+    "operation": "sources",
+    "providerIdentity": "stale-first-party-fixture-selection",
+    "error": "providerFailure",
+    "failure": "providerRegistrationChanged"
+  },
   { "fixture": "custom-settings", "operation": "preferences" },
   {
     "fixture": "concurrent-lookup",
