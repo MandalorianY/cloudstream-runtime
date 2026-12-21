@@ -90,6 +90,8 @@ fn text(vm: &Vm, v: JValue) -> Result<&str, NatErr> {
 struct Field {
     name: String,
     json_name: String,
+    input_aliases: Vec<String>,
+    required: bool,
     ty: Ty,
     offset: usize,
     flags: u32,
@@ -97,6 +99,8 @@ struct Field {
 fn fields(vm: &Vm, cid: u32) -> Result<Vec<Field>, NatErr> {
     let cls = &vm.classes[cid as usize];
     let desc = vm.str_of(cls.descriptor);
+    let mut required = std::collections::HashSet::new();
+    let mut input_aliases = HashMap::<String, Vec<String>>::new();
     let mut by_name: HashMap<String, (String, Option<String>)> = HashMap::new();
     if let Some((di, index)) = vm.class_location(desc) {
         let dex = vm.dex_at(di);
@@ -105,8 +109,8 @@ fn fields(vm: &Vm, cid: u32) -> Result<Vec<Field>, NatErr> {
             .loaded_class_data(index)
             .map_err(|e| error(e.to_string()))?
         {
-            let mut getter_properties = annotations::getter_properties(dex, &data, &meta)
-                .map_err(|e| error(e.to_string()))?;
+            let getter_properties =
+                annotations::getter_properties(&data, &meta).map_err(|e| error(e.to_string()))?;
             for f in &data.instance_fields {
                 let fid = dex.fields.at(f.field_idx as usize);
                 let name = dex.strings[fid.name as usize].to_string();
@@ -115,15 +119,54 @@ fn fields(vm: &Vm, cid: u32) -> Result<Vec<Field>, NatErr> {
                     .get(&f.field_idx)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
+                let getter = getter_properties
+                    .get(&f.field_idx)
+                    .and_then(|id| meta.methods.get(id))
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let mut names = annotations::input_aliases(dex, a);
+                names.extend(annotations::input_aliases(dex, getter));
+                if !names.is_empty() {
+                    input_aliases.insert(name.clone(), names);
+                }
                 by_name.insert(
                     name.clone(),
                     (
                         annotations::property(dex, a)
-                            .or_else(|| getter_properties.remove(&f.field_idx))
+                            .or_else(|| annotations::property(dex, getter))
                             .unwrap_or(name),
                         annotations::signature(dex, a),
                     ),
                 );
+            }
+            // Only infer required inputs for a single, direct field constructor.
+            // Overloads (including Kotlin default masks) may supply absent values.
+            let mut constructors = data.direct_methods.iter().filter(|m| {
+                let id = dex.methods.at(m.method_idx as usize);
+                &dex.strings[id.name as usize] == "<init>"
+            });
+            if let (Some(m), None) = (constructors.next(), constructors.next()) {
+                if let (Some(code), Some(params)) = (&m.code, meta.parameters.get(&m.method_idx)) {
+                    let id = dex.methods.at(m.method_idx as usize);
+                    let types: Vec<_> = dex
+                        .protos
+                        .at(id.proto as usize)
+                        .params
+                        .iter()
+                        .map(|&t| dex.type_descriptor(t))
+                        .collect();
+                    if let Some(names) = constructor::parameter_fields(dex, id.class, code, &types)
+                    {
+                        for (name, annotations) in names.into_iter().zip(params) {
+                            if annotations.iter().any(|a| {
+                                dex.type_descriptor(a.type_idx)
+                                    == "Lorg/jetbrains/annotations/NotNull;"
+                            }) {
+                                required.insert(name);
+                            }
+                        }
+                    }
+                }
             }
             // Constructor parameter annotations map to fields through actual iput bytecode.
             for m in &data.direct_methods {
@@ -173,10 +216,17 @@ fn fields(vm: &Vm, cid: u32) -> Result<Vec<Field>, NatErr> {
                             if let Some(a) =
                                 aliases.get(&(*src as u16)).and_then(|i| params.get(*i))
                             {
+                                let field_name = dex.strings
+                                    [dex.fields.at(*field as usize).name as usize]
+                                    .to_string();
+                                let names = annotations::input_aliases(dex, a);
+                                if !names.is_empty() {
+                                    input_aliases
+                                        .entry(field_name.clone())
+                                        .or_default()
+                                        .extend(names);
+                                }
                                 if let Some(name) = annotations::property(dex, a) {
-                                    let field_name = dex.strings
-                                        [dex.fields.at(*field as usize).name as usize]
-                                        .to_string();
                                     by_name
                                         .entry(field_name.clone())
                                         .and_modify(|v| v.0 = name.clone())
@@ -197,6 +247,8 @@ fn fields(vm: &Vm, cid: u32) -> Result<Vec<Field>, NatErr> {
             let name = vm.str_of(*n).to_string();
             let (json_name, sig) = by_name.get(&name).cloned().unwrap_or((name.clone(), None));
             Ok(Field {
+                required: required.contains(&name),
+                input_aliases: input_aliases.remove(&name).unwrap_or_default(),
                 name,
                 json_name,
                 ty: parse_ty(sig.as_deref().unwrap_or(vm.str_of(*t))).map_err(error)?,

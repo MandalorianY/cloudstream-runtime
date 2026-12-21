@@ -87,6 +87,8 @@ def run(action, env, probe=None):
     ]
     if len(failed) == len(results):
         raise ValueError("no verified downloads; see snapshot/download-index.json")
+    android = env.get("ANDROID_API_JAR")
+    index = env.get("ANDROID_API_INDEX")
     with open(os.devnull, "w") as quiet, redirect_stdout(quiet):
         report = scan_packages(
             argv=[
@@ -98,6 +100,8 @@ def run(action, env, probe=None):
                 str(jobs),
                 "--output",
                 str(folder / "scan.json"),
+                *(["--android-api-jar", android] if android else []),
+                *(["--android-api-index", index] if index else []),
             ],
             api_report=folder / "api.md",
             live_report=folder / "live.json",

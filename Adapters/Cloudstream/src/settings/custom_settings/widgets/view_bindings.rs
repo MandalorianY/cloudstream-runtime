@@ -4,6 +4,7 @@ use super::*;
 pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
     let view = "Landroid/view/View;";
     super::accessibility::install(vm)?;
+    super::observer::install(vm)?;
     const CONFIG: &str = "Landroid/view/ViewConfiguration;";
     register(vm, CONFIG, "get", "(Landroid/content/Context;)Landroid/view/ViewConfiguration;", false, |vm, _| {
         allocate(vm, CONFIG)
@@ -254,6 +255,11 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
             noop,
         ),
         ("invalidate", "()V", noop),
+        ("requestLayout", "()V", noop),
+        ("setLayerType", "(ILandroid/graphics/Paint;)V", noop),
+        // The semantic tree has no Android Choreographer frame. Do not feed
+        // self-reposting decorations into the ordinary guest task queue.
+        ("postOnAnimation", "(Ljava/lang/Runnable;)V", noop),
         ("setFocusableInTouchMode", "(Z)V", noop),
         ("setBackgroundColor", "(I)V", |vm, a| {
             let drawable = allocate(vm, "Landroid/graphics/drawable/ColorDrawable;")?;

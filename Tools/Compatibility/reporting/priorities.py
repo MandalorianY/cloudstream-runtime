@@ -1,7 +1,5 @@
 """Aggregate package and preflight evidence into actionable priorities."""
 
-import re
-import subprocess
 from collections import Counter, defaultdict
 
 from evidence.observations import (
@@ -135,59 +133,6 @@ def summarize_preflight(results, references):
             )
         ),
     }
-
-
-class AndroidApi:
-    """Find the highest public Android declaration of a referenced method."""
-
-    def __init__(self, jar):
-        self.jar = jar
-        self.classes = {}
-
-    def methods(self, name):
-        if name not in self.classes:
-            try:
-                output = subprocess.run(
-                    ["javap", "-classpath", self.jar, "-public", "-s", name],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    check=True,
-                ).stdout
-            except (OSError, subprocess.SubprocessError):
-                self.classes[name] = (None, set())
-                return self.classes[name]
-            parent = None
-            methods = set()
-            previous = ""
-            for line in output.splitlines():
-                line = line.strip()
-                declaration = re.match(r".*\bclass [\w.$]+ extends ([\w.$]+)", line)
-                if declaration:
-                    parent = declaration.group(1)
-                if line.startswith("descriptor: (") and "(" in previous:
-                    member = previous.split("(", 1)[0].split()[-1]
-                    methods.add(member + line.removeprefix("descriptor: "))
-                previous = line
-            self.classes[name] = (parent, methods)
-        return self.classes[name]
-
-    def canonical(self, symbol):
-        if not symbol.startswith("Landroid/") or "->" not in symbol:
-            return symbol
-        owner, method = symbol.split("->", 1)
-        if method.startswith("<"):
-            return symbol
-        parent = owner[1:-1].replace("/", ".")
-        highest = parent
-        seen = set()
-        while parent and parent.startswith("android.") and parent not in seen:
-            seen.add(parent)
-            ancestor, methods = self.methods(parent)
-            if method in methods:
-                highest = parent
-            parent = ancestor
-        return "L" + highest.replace(".", "/") + ";->" + method
 
 
 # Each hint identifies the next observable transition. Capability failures and

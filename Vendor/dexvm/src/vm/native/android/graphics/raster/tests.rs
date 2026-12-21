@@ -349,3 +349,57 @@ fn png_decode_normalizes_to_rgba8() {
         );
     }
 }
+
+#[test]
+fn path_measure_tracks_cubic_distance_tangent_reset_and_closure() {
+    let (mut vm, _, _, _) = setup(2, 2);
+    let path = new(&mut vm, PATH, "()V", vec![]);
+    let m = new(&mut vm, "Landroid/graphics/PathMeasure;", "()V", vec![]);
+    let length = |vm: &mut Vm| vm.invoke_virtual(m, "getLength", "()F").unwrap();
+    assert_eq!(length(&mut vm), F(0.));
+    vm.invoke_virtual_args(path, "moveTo", "(FF)V", vec![F(0.), F(0.)])
+        .unwrap();
+    vm.invoke_virtual_args(
+        path,
+        "cubicTo",
+        "(FFFFFF)V",
+        vec![F(0.), F(100.), F(100.), F(100.), F(100.), F(0.)],
+    )
+    .unwrap();
+    let bind = |vm: &mut Vm, closed| {
+        vm.invoke_virtual_args(
+            m,
+            "setPath",
+            "(Landroid/graphics/Path;Z)V",
+            vec![path, I(closed)],
+        )
+        .unwrap()
+    };
+    bind(&mut vm, 0);
+    let F(distance) = length(&mut vm) else {
+        panic!("missing length")
+    };
+    assert!((distance - 200.).abs() < 0.5);
+    let p = alloc_arr(&mut vm, "F", 2, || ArrayData::Float(vec![0.; 2])).unwrap();
+    let t = alloc_arr(&mut vm, "F", 2, || ArrayData::Float(vec![0.; 2])).unwrap();
+    assert_eq!(
+        vm.invoke_virtual_args(m, "getPosTan", "(F[F[F)Z", vec![F(distance / 2.), p, t])
+            .unwrap(),
+        I(1)
+    );
+    for (out, x, y) in [(p, 50., 75.), (t, 1., 0.)] {
+        let Some(Native::Array(ArrayData::Float(v))) = payload(&vm, out) else {
+            panic!("missing values")
+        };
+        assert!((v[0] - x).abs() < 0.1 && (v[1] - y).abs() < 0.1);
+    }
+    bind(&mut vm, 1);
+    assert_eq!(length(&mut vm), F(distance + 100.));
+    vm.invoke_virtual(path, "reset", "()V").unwrap();
+    bind(&mut vm, 0);
+    assert_eq!(
+        vm.invoke_virtual_args(m, "getPosTan", "(F[F[F)Z", vec![F(0.), p, t])
+            .unwrap(),
+        I(0)
+    );
+}

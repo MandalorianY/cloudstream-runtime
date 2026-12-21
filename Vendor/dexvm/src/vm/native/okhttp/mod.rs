@@ -14,6 +14,23 @@ use super::java::{form_decode, form_encode};
 use super::*;
 use crate::vm::object::{OkHttpConfig, ResponseContent};
 
+// The host transport does not perform guest proxy authentication. Opting
+// out is supported, but never silently accept a custom challenge callback.
+fn proxy_authenticator(vm: &mut Vm, a: &[JValue]) -> R {
+    let owner = vm.intern("Lokhttp3/Authenticator;");
+    let name = vm.intern("NONE");
+    let none = vm.static_field_get(crate::vm::FieldRef {
+        class_desc: owner, name, ty: owner,
+    }).map_err(nat_fatal)?;
+    if a[1].is_null_ref() {
+        return Err(npe(vm));
+    }
+    if a[1] != none {
+        return Err(uoe(vm, "custom proxy authentication is not supported"));
+    }
+    Ok(a[0])
+}
+
 mod multipart;
 mod websocket;
 pub(crate) use multipart::multipart_form_type;
@@ -375,6 +392,7 @@ pub(crate) const OKHTTP_TABLE: &[NativeEntry] = binding_table! {
     ["Lokhttp3/OkHttpClient;"] instance "dispatcher" "()Lokhttp3/Dispatcher;" => okhttp_client_dispatcher;
     ["Lokhttp3/OkHttpClient$Builder;"]
         instance "dispatcher" "(Lokhttp3/Dispatcher;)Lokhttp3/OkHttpClient$Builder;" => okhttp_builder_dispatcher;
+        instance "proxyAuthenticator" "(Lokhttp3/Authenticator;)Lokhttp3/OkHttpClient$Builder;" => proxy_authenticator;
         instance "authenticator" "(Lokhttp3/Authenticator;)Lokhttp3/OkHttpClient$Builder;" => return_first;
         instance "protocols" "(Ljava/util/List;)Lokhttp3/OkHttpClient$Builder;" => return_first;
     ["Lokhttp3/Response$Builder;"]

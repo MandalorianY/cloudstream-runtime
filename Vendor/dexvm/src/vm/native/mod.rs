@@ -29,6 +29,15 @@ pub(crate) type R = Result<JValue, NatErr>;
 #[cfg(test)]
 use test_support::with_vm;
 
+impl Vm {
+    /// Diagnostic hint only. Check the effective dispatch, including host
+    /// overrides. Never gate linkage or invocation on function addresses.
+    pub fn is_noop_native(&mut self, key: (u32, u32, u32)) -> bool {
+        self.native_function(key)
+            .is_some_and(|handler| std::ptr::fn_addr_eq(handler, return_void as NativeFn))
+    }
+}
+
 fn return_void(_: &mut Vm, _: &[JValue]) -> R {
     Ok(JValue::Null)
 }

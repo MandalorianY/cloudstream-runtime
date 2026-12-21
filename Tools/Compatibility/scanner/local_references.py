@@ -11,6 +11,7 @@ from pathlib import Path
 from struct import error as StructError
 from zipfile import BadZipFile, ZipFile
 
+from scanner.android_framework import read_index
 from scanner.dependency_references import class_info
 
 
@@ -75,8 +76,18 @@ def entry(owner):
 class LocalDeclarations:
     """Index only relevant entries. Preserve conflicting versions as separate candidates."""
 
-    def __init__(self, rows, coordinates, android=None, cache=None, workers=4):
+    def __init__(
+        self,
+        rows,
+        coordinates,
+        android=None,
+        cache=None,
+        workers=4,
+        *,
+        android_index=None,
+    ):
         self.owners = defaultdict(list)
+        self.android = android
         self.skipped = set()
         self.used = {}
         wanted = set()
@@ -97,9 +108,12 @@ class LocalDeclarations:
 
         archives = list(coordinates)
         if android:
-            archives.append(
-                ("android:sdk:" + android.parent.name.removeprefix("android-"), android)
-            )
+            sdk = "android:sdk:" + android.parent.name.removeprefix("android-")
+            if android_index:
+                for name, info in read_index(android, android_index).items():
+                    self.owners[name].append((sdk, android, info))
+            else:
+                archives.append((sdk, android))
         if cache:
             explicit = {path.resolve() for _, path in archives}
             archives.extend(
@@ -120,14 +134,15 @@ class LocalDeclarations:
                         name = pending.pop()
                         if jar.getinfo(name).file_size > 4 * 1024 * 1024:
                             raise ValueError("oversized class")
-                        parent, declared, inherited = class_info(jar.read(name))
-                        found[name] = (parent, declared, inherited)
-                        if (
-                            parent
-                            and entry(parent) not in found
-                            and entry(parent) in jar.NameToInfo
-                        ):
-                            pending.add(entry(parent))
+                        info = class_info(jar.read(name))
+                        found[name] = info
+                        for base in (info.parent, *info.interfaces):
+                            if (
+                                base
+                                and entry(base) not in found
+                                and entry(base) in jar.NameToInfo
+                            ):
+                                pending.add(entry(base))
                     return found.items()
             except INVALID:
                 return None
@@ -147,33 +162,60 @@ class LocalDeclarations:
         self.used.setdefault(key, set()).add(digest)
         return key
 
-    @lru_cache(maxsize=None)
-    def lookup(self, symbol, ancestors):
+    def canonical(self, symbol):
+        """Group Android overrides under the highest SDK declaration, never a cache library."""
         owner, _, member = symbol.partition("->")
-        # A package-defined subclass cannot be supplied by a different archive.
-        # Follow the DEX chain up to its first external parent.
+        if (
+            not self.android
+            or not owner.startswith("Landroid/")
+            or not member
+            or member.startswith("<")
+        ):
+            return symbol
+        matches = self.lookup(symbol, (), android_only=True)
+        if len(matches) != 1:
+            return symbol
+        return matches[0][0] + "->" + member
+
+    @lru_cache(maxsize=None)
+    def lookup(self, symbol, ancestors, *, android_only=False):
+        owner, _, member = symbol.partition("->")
         inherited = bool(ancestors)
         if inherited and member.startswith("<"):
             return ()
         if inherited:
             owner = ancestors[-1]
+        # Methods resolve along the class chain before inherited interfaces.
+        # Keep distinct interface declarations ambiguous instead of picking one.
         pending = {owner}
+        interfaces = set()
         seen = set()
-        while pending and len(seen) < 128:
+        highest = ()
+        while pending:
             matches = set()
             parents = set()
             for current in sorted(pending):
                 seen.add(current)
-                name = entry(current)
-                for key, path, (parent, declared, inheritable) in self.owners.get(
-                    name, ()
-                ):
-                    if not member or member in (inheritable if inherited else declared):
+                for key, path, info in self.owners.get(entry(current), ()):
+                    if android_only and (
+                        path != self.android or not current.startswith("Landroid/")
+                    ):
+                        continue
+                    if not member or member in (
+                        info.inheritable if inherited or android_only else info.declared
+                    ):
                         matches.add((current, self.identify(key, path)))
-                    if parent and member and not member.startswith("<"):
-                        parents.add(parent)
+                    if member and not member.startswith("<"):
+                        if info.parent:
+                            parents.add(info.parent)
+                        interfaces.update(info.interfaces)
             if matches:
-                return tuple(sorted(matches))
+                highest = tuple(sorted(matches))
+                if not android_only:
+                    return highest
             pending = parents - seen
+            if not pending and not highest:
+                pending = interfaces - seen
+                interfaces.clear()
             inherited = True
-        return ()
+        return highest

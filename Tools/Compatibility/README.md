@@ -13,6 +13,39 @@ make diagnose PACKAGE=Tests/Fixtures/concurrent-lookup.cs3 OUT=build/single
 make regression-check CASES=build/single/cases.json
 ```
 
+To group inherited Android APIs with a pinned SDK, prefix the command with
+`ANDROID_API_JAR=/path/to/android.jar`. The JAR is read only for declarations;
+its digest is recorded in `scan.json`. Without it these Make commands remain SDK-independent.
+
+For repeated scans, generate a declaration index for that exact jar (Python 3.14).
+The scanner rejects an index from a different jar. Neither file runs in the guest.
+
+```sh
+export ANDROID_API_JAR="$ANDROID_HOME/platforms/android-36/android.jar"
+export ANDROID_API_INDEX="$PWD/build/android-36.json"
+mkdir -p build
+(cd Tools/Compatibility && python3.14 -m scanner.android_framework "$ANDROID_API_JAR" "$ANDROID_API_INDEX")
+make diagnose PACKAGE=Tests/Fixtures/custom-settings.cs3 OUT=build/framework-check
+```
+
+See each package's `dependency_preflight.platform_advisories` in `scan.json`.
+`empty_class` means no declared methods or fields (inherited behavior may exist).
+`noop_native` is a best-effort match against the VM's shared empty handler, after
+host overrides. Other handlers are not proof of working behavior. These are
+static references, not executed failures or missing symbols.
+
+To compare framework behavior on a selected **test** device or emulator (API 26+),
+install JDK 21, SDK platform 36, build-tools 36.0.0 and platform-tools, then run:
+
+```sh
+python3.14 Tools/Compatibility/android_parity.py --sdk "$ANDROID_HOME" --serial "$SERIAL"
+```
+
+The runner compiles only FrameworkProbe.java, runs the same DEX on dexvm and
+Android ART, removes the temporary device file and prints both results with the
+DEX digest and API level. A difference or incomplete execution exits nonzero.
+This is not a Cloudstream app or playback verdict; use `--android-playback` for that.
+
 Omit `OUT` to create a fresh directory under `build/compatibility/`. An explicit
 directory must not exist. Keep snapshots private: catalog URLs can contain
 sensitive parameters. Do not commit downloaded packages or raw reports.
@@ -61,6 +94,7 @@ advanced guide. Do not mount credentials or a Docker socket.
   direct observations, then candidate count. Static references and placeholder
   probes are leads, not proof that implementing a method will fix playback.
 - `live.json`: suggested cases for a consuming app, not measured playback.
+  See `api.md` for providers needing a query or an unambiguous identity.
 - `cases.json`: generated data-only regression tests keyed by package digest,
   provider index and phase. Keep the adjacent `snapshot/`. No guest code or
   network responses are copied into the cases. Repair checks require the

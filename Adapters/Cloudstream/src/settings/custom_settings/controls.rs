@@ -174,6 +174,10 @@ fn set_size(vm: &mut Vm, args: &[JValue]) -> R {
         dimension(2, args[1])
     };
     set(vm, args[0], "textSize", size);
+    let paint = get(vm, args[0], "textPaint");
+    if !paint.is_null_ref() {
+        invoke(vm, paint, "setTextSize", "(F)V", vec![size])?;
+    }
     Ok(JValue::Null)
 }
 
@@ -304,6 +308,39 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
     for sig in ["(F)V", "(IF)V"] {
         register(vm, TEXT, "setTextSize", sig, true, set_size)?;
     }
+    register(
+        vm,
+        TEXT,
+        "getPaint",
+        "()Landroid/text/TextPaint;",
+        true,
+        |vm, a| {
+            let paint = get(vm, a[0], "textPaint");
+            if !paint.is_null_ref() {
+                return Ok(paint);
+            }
+            let paint = allocate(vm, "Landroid/text/TextPaint;")?;
+            invoke(vm, paint, "<init>", "()V", vec![])?;
+            set(vm, a[0], "textPaint", paint);
+            let size = vm
+                .invoke_virtual(a[0], "getTextSize", "()F")
+                .map_err(NatErr::Fatal)?;
+            invoke(vm, paint, "setTextSize", "(F)V", vec![size])?;
+            Ok(paint)
+        },
+    )?;
+    // Text shadows are visual only in the semantic settings tree.
+    register(vm, TEXT, "setShadowLayer", "(FFFI)V", true, |_, _| {
+        Ok(JValue::Null)
+    })?;
+    register(
+        vm,
+        "Landroid/text/TextPaint;",
+        "clearShadowLayer",
+        "()V",
+        true,
+        |_, _| Ok(JValue::Null),
+    )?;
     register(vm, TEXT, "getTextSize", "()F", true, |vm, a| {
         Ok(match get(vm, a[0], "textSize") {
             f @ JValue::Float(_) => f,

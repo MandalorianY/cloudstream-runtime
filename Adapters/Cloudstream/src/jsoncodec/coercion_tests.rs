@@ -1,5 +1,5 @@
-use super::*;
 use super::decoding::{decode_value, integer, DecodeSchemas};
+use super::*;
 #[test]
 fn repeated_models_reuse_metadata_but_keep_independent_values() {
     let mut runtime = crate::Runtime::prepare(
@@ -8,8 +8,8 @@ fn repeated_models_reuse_metadata_but_keep_independent_values() {
     )
     .unwrap();
     let vm = runtime.context.vm();
-    let ty = parse_ty("Ljava/util/List<Lapp/cloudstream/RuntimeFixture$AnnotatedMetadata;>;")
-        .unwrap();
+    let ty =
+        parse_ty("Ljava/util/List<Lapp/cloudstream/RuntimeFixture$AnnotatedMetadata;>;").unwrap();
     let input = json!([{"original_title":"First"}, {"original_title":"Second"}]);
     let mut schemas = DecodeSchemas::new();
     let result = decode_value(
@@ -139,4 +139,31 @@ fn jackson_integral_coercion_truncates_only_when_enabled_and_checks_bounds() {
     ] {
         assert!(integer(&invalid, true).is_err());
     }
+}
+
+#[test]
+fn enum_json_round_trips_the_guest_constant_and_rejects_unknown_names() {
+    let mut runtime = crate::Runtime::prepare(
+        include_bytes!("../../../../Tests/Fixtures/runtime-fixture.dex"),
+        crate::bundled_sdk::BUNDLED_SDK,
+    )
+    .unwrap();
+    let vm = runtime.context.vm();
+    let ty = parse_ty("Lcom/lagradost/cloudstream3/TvType;").unwrap();
+    let movie = decode(vm, json!("Movie"), &ty, 0, DecodeFeatures::default()).unwrap();
+    assert_eq!(encode(vm, movie, 0).unwrap(), json!("Movie"));
+    assert_eq!(
+        movie,
+        decode(vm, json!("Movie"), &ty, 0, DecodeFeatures::default()).unwrap()
+    );
+    assert!(matches!(
+        decode(
+            vm,
+            json!("notAnEnumConstant"),
+            &ty,
+            0,
+            DecodeFeatures::default()
+        ),
+        Err(NatErr::Throw(_))
+    ));
 }

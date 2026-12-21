@@ -31,7 +31,7 @@ pub(super) fn delegated_constructor(vm: &Vm, class: u32) -> Option<(String, Vec<
     candidates.next().is_none().then_some(candidate)
 }
 
-fn parameter_fields(
+pub(super) fn parameter_fields(
     dex: &DexFile,
     class: u32,
     code: &CodeItem,

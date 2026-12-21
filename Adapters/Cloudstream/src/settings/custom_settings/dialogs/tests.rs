@@ -42,8 +42,7 @@ fn settings_dialog_can_retain_and_clear_a_key_listener() {
             "setOnKeyListener",
             "(Landroid/content/DialogInterface$OnKeyListener;)V",
             vec![value],
-        )
-        .unwrap();
+        ).unwrap();
         assert_eq!(get(&vm, dialog, "onKey"), value);
     }
 }
@@ -106,6 +105,7 @@ fn plain_alert_items_call_the_guest_and_dismiss_the_dialog() {
     let root = roots(&mut vm).unwrap();
     assert_eq!(vm.classes[root as usize].statics[1], owner);
 }
+
 
 #[test]
 fn closing_the_dialog_below_the_active_one_does_not_restore_it_later() {

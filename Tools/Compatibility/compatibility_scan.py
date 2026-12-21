@@ -48,7 +48,6 @@ from evidence.parity import catalog_parity as catalog_parity
 from evidence.parity import matching_protected_render as matching_protected_render
 from evidence.parity import playback_parity as playback_parity
 from reporting.priorities import TRIAGE_HINTS as TRIAGE_HINTS
-from reporting.priorities import AndroidApi as AndroidApi
 from reporting.priorities import native_triage as native_triage
 from reporting.priorities import playback_triage as playback_triage
 from reporting.priorities import summarize as summarize
@@ -157,10 +156,14 @@ def main(
         static = {
             row["sha256"]: row for row in read_json(args.android_reference)["packages"]
         }
-    if args.android_api_jar is not None and (
-        not args.android_api_jar.is_file() or shutil.which("javap") is None
+    if args.android_api_jar is not None and not args.android_api_jar.is_file():
+        parser.error("--android-api-jar requires an existing jar")
+    if args.android_api_index and (
+        not args.android_api_jar or not args.android_api_index.is_file()
     ):
-        parser.error("--android-api-jar requires an existing jar and javap")
+        parser.error(
+            "--android-api-index requires an existing index and --android-api-jar"
+        )
     if args.require_current_android and not args.android_reference:
         parser.error("--require-current-android requires --android-reference")
     evidence = evidence_index(args.evidence, args.iphone_report, args.simulator_report)
@@ -399,10 +402,24 @@ def main(
     android = args.android_api_jar or (
         installed_android() if args.local_references else None
     )
-    declarations = LocalDeclarations(rows, coordinates, android, cache, args.jobs)
+    try:
+        declarations = LocalDeclarations(
+            rows,
+            coordinates,
+            android,
+            cache,
+            args.jobs,
+            android_index=args.android_api_index,
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        parser.error(f"Invalid declaration reference: {error}")
     report = {
         "feature_requirements": feature_requirements(
-            rows, declarations, owner_decision, metadata_reference
+            rows,
+            declarations,
+            owner_decision,
+            metadata_reference,
+            android_cases=android_cases,
         ),
         "schema_version": 1,
         "replayed_packages": sum(
@@ -413,9 +430,10 @@ def main(
         "android_reference_sha256": sha256(args.android_reference)
         if args.android_reference
         else None,
-        "android_api_jar_sha256": sha256(args.android_api_jar)
-        if args.android_api_jar
+        "android_api_index_sha256": sha256(args.android_api_index)
+        if args.android_api_index
         else None,
+        "android_api_jar_sha256": sha256(android) if android else None,
         "dependency_reference_sha256": {
             coordinate: sha256(path) for coordinate, path in coordinates
         },
@@ -435,9 +453,7 @@ def main(
         "download_failures_before_probe": sum(
             row["status"] != "downloaded" for row in archive_rows
         ),
-        "summary": summarize(
-            rows, AndroidApi(args.android_api_jar) if args.android_api_jar else None
-        ),
+        "summary": summarize(rows, declarations if android else None),
         "dependency_preflight": summarize_preflight(rows, references),
         "packages": rows,
     }
@@ -476,6 +492,7 @@ def main(
             "api_review_counts": report["api_review_counts"],
             "feature_requirements": requirements["features"],
             "registered_providers": coverage["registered_providers"],
+            "live_sample_requests": len(requirements["live_sample_requests"]),
             "lookup_counts": coverage["lookup_counts"],
             "native_package_statuses": coverage["native_package_statuses"],
         }

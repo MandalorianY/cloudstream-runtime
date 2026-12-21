@@ -115,6 +115,8 @@ pub(super) const WIDGETS: &[ShimDef] = shim_classes! {
             right: float;
             bottom: float;
         }),
+        shim!(class "Landroid/graphics/PointF;" fields { x: float; y: float; }),
+        shim!(class "Landroid/graphics/PathMeasure;" fields { samples: "[F"; }),
         shim!(class "Landroid/graphics/Path;" fields { pathData: "Ljava/lang/String;"; }),
         shim!(class "Landroid/graphics/Matrix;" fields {
             sx: float;

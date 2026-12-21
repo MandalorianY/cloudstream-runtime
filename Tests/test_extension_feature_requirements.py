@@ -14,7 +14,7 @@ from reporting.feature_requirements import feature_requirements
 from scanner.local_references import LocalDeclarations
 
 
-def fixture_class(name, parent, methods):
+def fixture_class(name, parent, methods, interfaces=(), *, interface=False):
     # Minimal classfile with a constant pool, superclass and abstract method declarations.
     def utf8(text):
         return pack(">BH", 1, len(text)) + text.encode()
@@ -24,10 +24,18 @@ def fixture_class(name, parent, methods):
     for index, (member, signature, flags) in enumerate(methods):
         pool += utf8(member) + utf8(signature)
         declarations += pack(">HHHH", flags, 5 + index * 2, 6 + index * 2, 0)
+    next_index = 5 + 2 * len(methods)
+    indices = b""
+    for base in interfaces:
+        pool += utf8(base) + pack(">BH", 7, next_index)
+        indices += pack(">H", next_index + 1)
+        next_index += 2
     return (
-        pack(">IHHH", 0xCAFEBABE, 0, 52, 5 + 2 * len(methods))
+        pack(">IHHH", 0xCAFEBABE, 0, 52, next_index)
         + pool
-        + pack(">HHHHHH", 1, 2, 4, 0, 0, len(methods))
+        + pack(">HHHH", 0x601 if interface else 1, 2, 4, len(interfaces))
+        + indices
+        + pack(">HH", 0, len(methods))
         + declarations
         + b"\0\0"
     )
@@ -73,6 +81,149 @@ def native_coverage(*evidence, providers=("First",)):
 
 
 class FeatureRequirementsTests(unittest.TestCase):
+    def test_inherited_android_methods_group_under_the_shared_declaration(self):
+        method = ("getFilesDir", "()Ljava/io/File;", 1)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "android.jar"
+            with ZipFile(path, "w") as jar:
+                for name, parent, methods in [
+                    ("android/app/Application", "android/content/ContextWrapper", []),
+                    ("android/app/Activity", "android/content/ContextWrapper", []),
+                    (
+                        "android/content/ContextWrapper",
+                        "android/content/Context",
+                        [method],
+                    ),
+                    ("android/content/Context", "java/lang/Object", [method]),
+                ]:
+                    jar.writestr(name + ".class", fixture_class(name, parent, methods))
+            rows = [
+                package(
+                    [
+                        {"symbol": "Landroid/app/Application;"},
+                        {"symbol": "Landroid/app/Activity;"},
+                    ]
+                )
+            ]
+            api = LocalDeclarations(rows, [], android=path)
+            expected = "Landroid/content/Context;->getFilesDir()Ljava/io/File;"
+            self.assertEqual(
+                api.canonical("Landroid/app/Application;->getFilesDir()Ljava/io/File;"),
+                expected,
+            )
+            self.assertEqual(
+                api.canonical("Landroid/app/Activity;->getFilesDir()Ljava/io/File;"),
+                expected,
+            )
+            missing = "Landroid/app/Activity;->unknown()V"
+            self.assertEqual(api.canonical(missing), missing)
+
+    def test_interface_ancestors_resolve_exact_signatures_not_static_methods(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "android.jar"
+            with ZipFile(path, "w") as jar:
+                jar.writestr(
+                    "android/Adapter.class",
+                    fixture_class(
+                        "android/Adapter",
+                        "java/lang/Object",
+                        [("count", "()I", 0x401), ("create", "()I", 9)],
+                        interface=True,
+                    ),
+                )
+                jar.writestr(
+                    "android/ListAdapter.class",
+                    fixture_class(
+                        "android/ListAdapter",
+                        "java/lang/Object",
+                        [],
+                        ["android/Adapter"],
+                        interface=True,
+                    ),
+                )
+                jar.writestr(
+                    "android/List.class",
+                    fixture_class(
+                        "android/List", "java/lang/Object", [], ["android/ListAdapter"]
+                    ),
+                )
+            owner = "Landroid/List;"
+            rows = [package([{"symbol": owner}])]
+            index = LocalDeclarations(rows, [], android=path)
+            self.assertEqual(
+                [o for o, _ in index.lookup(owner + "->count()I", ())],
+                ["Landroid/Adapter;"],
+            )
+            self.assertFalse(index.lookup(owner + "->count(I)I", ()))
+            self.assertFalse(index.lookup(owner + "->create()I", ()))
+            self.assertEqual(
+                index.canonical(owner + "->count()I"), "Landroid/Adapter;->count()I"
+            )
+
+    def test_search_only_requires_matching_provider_sample(self):
+        row = {
+            **package(
+                [
+                    {
+                        "symbol": "Lui/Example;",
+                        "kind": "class",
+                        "possible_features": ["search"],
+                    }
+                ]
+            ),
+            "offline_verdict": "ready_for_live_test",
+            "name": "Demo",
+            "providers": [
+                {"name": "Search", "supports_home": False, "supports_search": True},
+                {"name": "Home", "supports_home": True, "supports_search": False},
+            ],
+        }
+        result = report([row])
+        self.assertEqual(result["suggested_live_matrix"], [])
+        self.assertEqual(
+            result["live_sample_requests"],
+            [
+                {
+                    "sha256": row["sha256"],
+                    "extension": "Demo",
+                    "provider": "Search",
+                    "reason": "query_required",
+                }
+            ],
+        )
+        sample = {
+            "sha256": row["sha256"],
+            "provider": "Search",
+            "title": "Known title",
+            "query": "Known",
+            "episode": None,
+            "media": "video",
+        }
+        result = feature_requirements(
+            [row],
+            LocalDeclarations([row], []),
+            lambda *_: "package",
+            lambda _: False,
+            android_cases=[
+                {**sample, "provider": "Other"},
+                {**sample, "sha256": "b" * 64},
+                {**sample, "result": "failed"},
+            ],
+        )
+        self.assertFalse(result["suggested_live_matrix"])
+        result = feature_requirements(
+            [row],
+            LocalDeclarations([row], []),
+            lambda *_: "package",
+            lambda _: False,
+            android_cases=[sample],
+        )
+        self.assertFalse(result["live_sample_requests"])
+        self.assertEqual(
+            result["suggested_live_matrix"],
+            [{**sample, "extension": "Demo", "automatic_playback": True}],
+        )
+
     def test_inherited_signatures_share_one_target_without_loading_an_aar(self):
         with TemporaryDirectory() as directory:
             cache = Path(directory)

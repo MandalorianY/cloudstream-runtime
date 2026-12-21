@@ -295,7 +295,7 @@ impl Arena {
                         GraphicsShader::Image { .. } => 0,
                     }
             }
-            Some(Native::GraphicsPath(commands)) => commands.capacity() * 20,
+            Some(Native::GraphicsPath(commands)) => commands.capacity() * std::mem::size_of::<[f32; 7]>(),
             Some(Native::Canvas { stack, .. }) => stack.capacity() * 24,
             Some(Native::Bitmap { pixels, .. }) => pixels.capacity() * 4,
             #[cfg(feature = "quickjs")]

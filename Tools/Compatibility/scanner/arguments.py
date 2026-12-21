@@ -68,6 +68,11 @@ def scanner_parser(
         help="Require iOS playback for these observed Android samples",
     )
     parser.add_argument(
+        "--android-api-index",
+        type=Path,
+        help="Generated framework index for the selected Android SDK jar",
+    )
+    parser.add_argument(
         "--android-api-jar",
         type=Path,
         help="Optional Android SDK android.jar for grouping inherited APIs",

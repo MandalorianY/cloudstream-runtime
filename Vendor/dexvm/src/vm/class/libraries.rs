@@ -12,6 +12,11 @@ pub(super) const JSOUP: &[ShimDef] = shim_classes! {
         ]),
         shim!(class "Lcom/fleeksoft/ksoup/nodes/Document;"),
         shim!(class "Lcom/fleeksoft/ksoup/select/Elements;"),
+        shim!(interface "Lorg/jsoup/Connection;"),
+        shim!(class "Lorg/jsoup/helper/HttpConnection;" implements ["Lorg/jsoup/Connection;"] fields {
+            url: "Ljava/lang/String;"; agent: "Ljava/lang/String;"; timeout: int;
+            limit: int; follow: int; ignore: int;
+        }),
         shim!(class "Lorg/jsoup/Jsoup;"),
         shim!(class "Lorg/jsoup/nodes/Document$OutputSettings;"),
         shim!(class "Lorg/jsoup/nodes/Document;" extends "Lorg/jsoup/nodes/Element;"),

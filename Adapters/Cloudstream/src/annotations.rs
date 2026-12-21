@@ -98,22 +98,39 @@ pub fn property(dex: &DexFile, annotations: &[Annotation]) -> Option<String> {
     }
     None
 }
+pub fn input_aliases(dex: &DexFile, annotations: &[Annotation]) -> Vec<String> {
+    let mut names = Vec::new();
+    for a in annotations {
+        if dex.type_descriptor(a.type_idx) != "Lcom/fasterxml/jackson/annotation/JsonAlias;" {
+            continue;
+        }
+        for (key, value) in &a.elements {
+            if &dex.strings[*key as usize] != "value" {
+                continue;
+            }
+            if let EncodedValue::Array(items) = value {
+                for item in items {
+                    if let EncodedValue::String(index) = item {
+                        names.push(dex.strings[*index as usize].to_string());
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
 /// Kotlin can place a JSON property name on the getter alone (`@get:JsonProperty`).
 /// Bind only accessors that return a backing field directly.
 pub fn getter_properties(
-    dex: &DexFile,
     data: &ClassData,
     metadata: &Metadata,
-) -> Result<HashMap<u32, String>, DexError> {
+) -> Result<HashMap<u32, u32>, DexError> {
     let mut properties = HashMap::new();
     for getter in data.direct_methods.iter().chain(&data.virtual_methods) {
-        let Some(name) = metadata
-            .methods
-            .get(&getter.method_idx)
-            .and_then(|a| property(dex, a))
-        else {
+        if !metadata.methods.contains_key(&getter.method_idx) {
             continue;
-        };
+        }
         let Some(code) = &getter.code else { continue };
         if code.ins_size != 1 || getter.access_flags & 0x0008 != 0 {
             continue;
@@ -131,7 +148,7 @@ pub fn getter_properties(
         if Some(u16::from(receiver)) == code.registers_size.checked_sub(1)
             && matches!(ret, Insn::Return(reg) | Insn::ReturnWide(reg) if *reg == value)
         {
-            properties.insert(field, name);
+            properties.insert(field, getter.method_idx);
         }
     }
     Ok(properties)

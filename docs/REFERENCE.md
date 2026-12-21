@@ -262,6 +262,13 @@ SecureRandom SPI calls. Successful extractor callbacks are retained when a later
 extractor fails; an operation with no usable callbacks still fails explicitly.
 Unsupported APIs fail; they are not replaced with fabricated catalog results.
 
+The Android Media3 bridge supports metadata probes, not sample delivery or playback.
+It peeks for five 188-byte MPEG-TS packets, reads at most 64 KiB from the guest
+DataReader, and reports AVC or HEVC dimensions from the first clear video PES
+stream via TrackOutput.format. Missing sequence headers produce no format.
+AtomicFile reads use the existing bounded private-file reader; deletion uses the
+same permissions as File.delete.
+
 ### Hostile extension regression suite
 
 `Tests/Sources/SecurityFixture.java` contains original malicious plugins. They attempt endless JavaScript, excessive QuickJS memory, unbounded sleep, huge arrays/buffers, retained heap growth, native string/arithmetic growth, decompression bombs, and host filesystem/environment/process access. `scripts/build-security-fixtures.sh` regenerates the small `.cs3` packages using the existing javac/D8 toolchain. These packages are test resources only. Swift tests simulate a malicious repository download with valid size/hash metadata and exercise production installation and activation; no package is uploaded to a public repository. Rust tests additionally exercise deadlines, in-flight cancellation, encoded-value nesting, archive expansion, and 1,024 deterministic malformed DEX header mutations.

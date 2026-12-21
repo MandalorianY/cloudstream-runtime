@@ -4,6 +4,7 @@ from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from struct import unpack
+from typing import NamedTuple
 from zipfile import ZipFile
 
 
@@ -48,7 +49,14 @@ def reference_argument(value):
 
 
 def members(data):
-    return class_info(data)[1]
+    return class_info(data).declared
+
+
+class ClassInfo(NamedTuple):
+    parent: str | None
+    interfaces: tuple[str, ...]
+    declared: set[str]
+    inheritable: set[str]
 
 
 def class_info(data):
@@ -96,11 +104,11 @@ def class_info(data):
             if tag in (5, 6):
                 index += 1
         index += 1
-    source.seek(4, 1)
+    is_interface = bool(u2() & 0x0200)
+    u2()  # this_class
     superclass = u2()
     parent = "L" + strings[classes[superclass]] + ";" if superclass else None
-    interfaces = u2()
-    source.seek(2 * interfaces, 1)
+    interfaces = tuple("L" + strings[classes[u2()]] + ";" for _ in range(u2()))
     declarations = set()
     inheritable = set()
     for separator in (":", ""):
@@ -109,10 +117,18 @@ def class_info(data):
             name, signature = strings[u2()], strings[u2()]
             member = name + separator + signature
             declarations.add(member)
-            if flags & 0x0005 and not name.startswith("<"):  # public or protected
+            # Static interface methods are not inherited; interface constants are.
+            static_interface_method = is_interface and not separator and flags & 0x0008
+            if (
+                flags & 0x0005
+                and not name.startswith("<")
+                and not static_interface_method
+            ):
                 inheritable.add(member)
             for _ in range(u2()):
                 source.seek(2, 1)
                 length = unpack(">I", source.read(4))[0]
                 source.seek(length, 1)
-    return parent, declarations, inheritable
+    return ClassInfo(
+        None if is_interface else parent, interfaces, declarations, inheritable
+    )

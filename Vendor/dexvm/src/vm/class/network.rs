@@ -116,6 +116,9 @@ pub(super) const HTTP_BUILDERS: &[ShimDef] = shim_classes! {
             ACC_INTERFACE | ACC_ABSTRACT,
             [sdef!("NO_COOKIES", "Lokhttp3/CookieJar;", ShimValue::Lazy(|vm| native::opaque_inst(vm, "Lokhttp3/CookieJar;")))]
         ),
+        shim!(class "Lokhttp3/Authenticator;" flags (ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT) statics {
+            "NONE" => Opaque();
+        }),
         shim!(class "Lokhttp3/Credentials;"),
         shim!(class "Lokhttp3/WebSocket;" flags (ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT)),
         shim!(class "Lokhttp3/WebSocketListener;" flags (ACC_PUBLIC | ACC_ABSTRACT)),
