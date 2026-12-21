@@ -117,16 +117,34 @@ pub(super) fn early_candidate(link: &Value) -> bool {
     let Some(address) = url.strip_prefix("https://") else {
         return false;
     };
-    let host = address.split(['/', '?', '#']).next().unwrap_or_default();
+    let address = address.split(['?', '#']).next().unwrap_or_default();
+    let (host, path) = address.split_once('/').unwrap_or((address, ""));
     !host.is_empty()
         && !host.contains('@')
         && !host.contains(char::is_whitespace)
-        && !address
-            .split(['?', '#'])
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .ends_with(".mpd")
+        && !address.to_ascii_lowercase().ends_with(".mpd")
+        && (link["type"].as_str() == Some("M3U8") || !has_ogg_video_suffix(path.as_bytes()))
+}
+
+/// Read only the terminal extension, including percent escapes, without changing the URL.
+fn has_ogg_video_suffix(mut path: &[u8]) -> bool {
+    b".ogv".iter().rev().all(|expected| {
+        let (prefix, byte) = match path {
+            [prefix @ .., b'%', high, low] => {
+                let Some((high, low)) = char::from(*high)
+                    .to_digit(16)
+                    .zip(char::from(*low).to_digit(16))
+                else {
+                    return false;
+                };
+                (prefix, (high * 16 + low) as u8)
+            }
+            [prefix @ .., byte] => (prefix, *byte),
+            [] => return false,
+        };
+        path = prefix;
+        byte.eq_ignore_ascii_case(expected)
+    })
 }
 
 // A protected callback is not proof the host can play it. Keep collecting alternatives.

@@ -19,6 +19,8 @@ macro_rules! web_interaction {
 pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
     ["Landroid/util/AtomicFile;"]
         instance "<init>" "(Ljava/io/File;)V" => atomic_file::init;
+        instance "readFully" "()[B" => atomic_file::read_fully;
+        instance "delete" "()V" => atomic_file::delete;
         instance "startWrite" "()Ljava/io/FileOutputStream;" => rooted_native!(atomic_file::start);
         instance "finishWrite" "(Ljava/io/FileOutputStream;)V" => atomic_file::finish;
         instance "failWrite" "(Ljava/io/FileOutputStream;)V" => atomic_file::abort;
@@ -201,7 +203,12 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         instance "destroy" "()V" => rooted_native!(webview_destroy);
         instance "getTitle" "()Ljava/lang/String;" => webview_title;
         instance "getUrl" "()Ljava/lang/String;" => webview_url;
-    ["Landroid/view/View;"] instance "postDelayed" "(Ljava/lang/Runnable;J)Z" => runnable_post;
+    ["Landroid/view/View;"]
+        instance "removeCallbacks" "(Ljava/lang/Runnable;)Z" => |vm, a| {
+            runnable_remove(vm, a)?;
+            Ok(JValue::Int(1))
+        };
+        instance "postDelayed" "(Ljava/lang/Runnable;J)Z" => runnable_post;
     ["Landroid/webkit/WebSettings;"]
         instance "setTextZoom" "(I)V" => web_text_zoom;
         instance "getTextZoom" "()I" => web_text_zoom;

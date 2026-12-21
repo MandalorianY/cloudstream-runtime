@@ -502,6 +502,7 @@ impl Native {
             | Native::ByteBuffer { .. }
             | Native::PrintStream
             | Native::Random(_)
+            | Native::KotlinRandom(_)
             | Native::Date(_)
             | Native::Calendar { .. }
             | Native::Opaque

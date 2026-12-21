@@ -379,3 +379,37 @@ fn yield_all_retains_delegate_across_gc_and_resumes_once() {
         JValue::Int(0)
     );
 }
+
+#[test]
+fn adjacent_pairs_include_appended_null_and_preserve_original() {
+    let mut vm = vm();
+    let a = vm.alloc_string("first");
+    let b = vm.alloc_string("last");
+    let sequence = SequenceOutput::finish(&mut vm, vec![a, b]).unwrap();
+    let owner = "Lkotlin/sequences/SequencesKt;";
+    let appended = vm
+        .invoke_static(
+            owner,
+            "plus",
+            "(Lkotlin/sequences/Sequence;Ljava/lang/Object;)Lkotlin/sequences/Sequence;",
+            vec![sequence, JValue::Null],
+        )
+        .unwrap();
+    let result = vm
+        .invoke_static(
+            owner,
+            "zipWithNext",
+            "(Lkotlin/sequences/Sequence;)Lkotlin/sequences/Sequence;",
+            vec![appended],
+        )
+        .unwrap();
+    assert_eq!(coll_elems(&mut vm, sequence).unwrap(), [a, b]);
+    let pairs = coll_elems(&mut vm, result).unwrap();
+    assert_eq!(pairs.len(), 2);
+    for (pair, expected) in pairs.into_iter().zip([(a, b), (b, JValue::Null)]) {
+        let Some(Native::Pair(left, right)) = payload(&vm, pair) else {
+            panic!("expected a pair")
+        };
+        assert_eq!((*left, *right), expected);
+    }
+}

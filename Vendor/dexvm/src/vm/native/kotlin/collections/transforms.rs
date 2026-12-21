@@ -6,6 +6,14 @@ use super::*;
 pub(in super::super) trait CollectionOutput {
     fn finish(vm: &mut Vm, items: Vec<JValue>) -> R;
 
+    fn adjacent_pairs(vm: &mut Vm, args: &[JValue]) -> R {
+        let mut out = Vec::new();
+        for pair in coll_elems(vm, args[0])?.windows(2) {
+            out.push(alloc(vm, "Lkotlin/Pair;", Native::Pair(pair[0], pair[1]))?);
+        }
+        Self::finish(vm, out)
+    }
+
     fn sorted<const DESCENDING: bool>(vm: &mut Vm, args: &[JValue]) -> R {
         let mut items = coll_elems(vm, args[0])?;
         sort_snapshot(vm, &mut items, |vm, a, b| {
@@ -208,9 +216,5 @@ pub(in super::super) fn collections_windowed_default(vm: &mut Vm, args: &[JValue
 }
 
 pub(super) fn adjacent_pairs(vm: &mut Vm, args: &[JValue]) -> R {
-    let mut out = Vec::new();
-    for pair in coll_elems(vm, args[0])?.windows(2) {
-        out.push(alloc(vm, "Lkotlin/Pair;", Native::Pair(pair[0], pair[1]))?);
-    }
-    list_alloc(vm, out)
+    ListOutput::adjacent_pairs(vm, args)
 }

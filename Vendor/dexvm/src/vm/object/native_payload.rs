@@ -425,6 +425,8 @@ pub enum Native {
     PrintStream,
     /// java.util.Random (xorshift64*).
     Random(u64),
+    /// Kotlin seeded Random: XorWow words and Weyl counter.
+    KotlinRandom([u32; 6]),
     /// java.util.Date (epoch millis).
     Date(i64),
     /// java.util.Calendar (UTC epoch millis; host timezone-independent).

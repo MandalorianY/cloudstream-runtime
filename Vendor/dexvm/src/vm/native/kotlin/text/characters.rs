@@ -145,3 +145,22 @@ pub(super) fn stringskt_random(vm: &mut Vm, args: &[JValue]) -> R {
 
 // kotlin.text.HexFormat
 // ---------------------------------------------------------------------------
+
+#[test]
+fn char_sequence_mutable_list_uses_utf16_units() {
+    with_vm(|vm| {
+        let source = vm.alloc_string("a🎬");
+        let list = vm
+            .invoke_static(
+                "Lkotlin/text/StringsKt;",
+                "toMutableList",
+                "(Ljava/lang/CharSequence;)Ljava/util/List;",
+                vec![source],
+            )
+            .unwrap();
+        assert_eq!(coll_elems(vm, list).unwrap().len(), 3);
+        vm.invoke_virtual(list, "clear", "()V").unwrap();
+        assert!(coll_elems(vm, list).unwrap().is_empty());
+        assert_eq!(peek_str(vm, source), Some("a🎬"));
+    });
+}
