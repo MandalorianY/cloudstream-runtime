@@ -200,7 +200,7 @@ pub(super) const WIDGETS: &[ShimDef] = shim_classes! {
         shim!(interface "Landroid/text/method/MovementMethod;"),
         shim!(class "Landroid/text/method/LinkMovementMethod;" implements ["Landroid/text/method/MovementMethod;"]),
         shim!(class "Landroid/text/util/Linkify;"),
-        shim!(class "Landroid/util/Base64InputStream;"),
+        shim!(class "Landroid/util/Base64InputStream;" extends "Ljava/io/FilterInputStream;"),
         shim!("Landroid/util/JsonToken;", Some("Ljava/lang/Enum;"), &[], ACC_FINAL | ACC_ENUM, [
             sdef!("BEGIN_ARRAY", "Landroid/util/JsonToken;", ShimValue::Lazy(|vm| graphics_enum(vm, "Landroid/util/JsonToken;", "BEGIN_ARRAY", 0))),
             sdef!("END_ARRAY", "Landroid/util/JsonToken;", ShimValue::Lazy(|vm| graphics_enum(vm, "Landroid/util/JsonToken;", "END_ARRAY", 1))),

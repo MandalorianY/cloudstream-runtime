@@ -18,6 +18,7 @@ mod nio;
 mod reference;
 mod security;
 mod text;
+#[path = "time/mod.rs"]
 mod r#time;
 mod util;
 
