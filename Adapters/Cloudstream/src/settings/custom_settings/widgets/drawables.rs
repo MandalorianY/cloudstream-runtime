@@ -253,6 +253,31 @@ fn install_layers(vm: &mut Vm) -> Result<(), String> {
 }
 
 pub(in crate::custom_settings) fn install_colors(vm: &mut Vm) -> Result<(), String> {
+    register_methods(vm, "Landroidx/core/graphics/ColorUtils;", false, &[
+        ("blendARGB", "(IIF)I", |vm, a| {
+            let ratio = match a[2] {
+                JValue::Float(value) => value,
+                JValue::Int(bits) => f32::from_bits(bits as u32),
+                _ => return Err(failure(vm, "invalid color ratio")),
+            };
+            let mut color = 0;
+            for shift in [0, 8, 16, 24] {
+                let left = ((a[0].as_int() >> shift) & 255) as f32;
+                let right = ((a[1].as_int() >> shift) & 255) as f32;
+                color |= ((left * (1.0 - ratio) + right * ratio) as i32) << shift;
+            }
+            Ok(JValue::Int(color))
+        }),
+        ("setAlphaComponent", "(II)I", |vm, a| {
+            let alpha = a[1].as_int();
+            if !(0..=255).contains(&alpha) {
+                return Err(NatErr::Throw(vm.throwable_of(
+                    "Ljava/lang/IllegalArgumentException;", "alpha must be between 0 and 255",
+                )));
+            }
+            Ok(JValue::Int((a[0].as_int() & 0x00ff_ffff) | (alpha << 24)))
+        }),
+    ])?;
     register_methods(vm, "Landroid/graphics/Color;", false, &[
         ("parseColor", "(Ljava/lang/String;)I", color),
         ("rgb", "(III)I", |_, a| {

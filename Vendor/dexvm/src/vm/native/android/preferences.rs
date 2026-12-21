@@ -1,6 +1,7 @@
 //! Guest preference maps, editor transactions, and the standalone preference file.
 
 use super::*;
+use std::collections::BTreeSet;
 
 pub(crate) fn context_get_shared_prefs(vm: &mut Vm, args: &[JValue]) -> R {
     let name = jstr(vm, args[1])?;
@@ -64,6 +65,13 @@ fn encode_shared_preferences(
                 PreferenceValue::String(value) => {
                     out.push(1);
                     pref_bytes(&mut out, value.as_bytes())?;
+                }
+                PreferenceValue::StringSet(items) => {
+                    out.push(5);
+                    pref_u32(&mut out, items.len())?;
+                    for item in items {
+                        pref_bytes(&mut out, item.as_bytes())?;
+                    }
                 }
                 PreferenceValue::Int(value) => {
                     out.push(2);
@@ -144,6 +152,13 @@ fn decode_shared_preferences(
                     _ => return Err(pref_invalid()),
                 }),
                 1 => PreferenceValue::String(reader.string()?),
+                5 => {
+                    let mut items = BTreeSet::new();
+                    for _ in 0..reader.u32()? {
+                        items.insert(reader.string()?);
+                    }
+                    PreferenceValue::StringSet(items)
+                }
                 2 => PreferenceValue::Int(i32::from_le_bytes(
                     reader.take(4)?.try_into().map_err(|_| pref_invalid())?,
                 )),
@@ -239,6 +254,8 @@ pub(super) fn shared_prefs_get_all(vm: &mut Vm, args: &[JValue]) -> R {
         let value = match value {
             PreferenceValue::Bool(value) => box_value::<bool>(vm, value)?,
             PreferenceValue::String(value) => vm.alloc_owned_string(value),
+            PreferenceValue::StringSet(values) => string_set(vm, values)?,
+
             PreferenceValue::Int(value) => box_value::<i32>(vm, value)?,
             PreferenceValue::Long(value) => box_value::<i64>(vm, value)?,
             PreferenceValue::Float(value) => box_value::<f32>(vm, value)?,
@@ -260,12 +277,29 @@ pub(super) fn preference<'a>(
         .and_then(|values| values.get(&key)))
 }
 
+fn wrong_type(vm: &mut Vm) -> NatErr {
+    guest_exception(
+        vm,
+        "Ljava/lang/ClassCastException;",
+        "Preference type mismatch",
+    )
+}
+
+fn string_set(vm: &mut Vm, values: BTreeSet<String>) -> R {
+    let items = values
+        .into_iter()
+        .map(|value| vm.alloc_owned_string(value))
+        .collect();
+    set_alloc(vm, items)
+}
+
 macro_rules! preference_access {
     ($get:ident, $put:ident, $kind:ident, $ty:ty) => {
         pub(crate) fn $get(vm: &mut Vm, args: &[JValue]) -> R {
             Ok(match preference(vm, args)? {
                 Some(PreferenceValue::$kind(value)) => value.register(),
-                _ => args[2],
+                None => args[2],
+                Some(_) => return Err(wrong_type(vm)),
             })
         }
         pub(crate) fn $put(vm: &mut Vm, args: &[JValue]) -> R {
@@ -283,35 +317,35 @@ preference_access!(shared_prefs_get_long, editor_put_long, Long, i64);
 pub(crate) fn shared_prefs_get_float(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(match preference(vm, args)? {
         Some(PreferenceValue::Float(value)) => value.register(),
-        _ => args[2],
+        None => args[2],
+        Some(_) => return Err(wrong_type(vm)),
     })
 }
 
 pub(crate) fn shared_prefs_get_string(vm: &mut Vm, args: &[JValue]) -> R {
-    let Some(PreferenceValue::String(value)) = preference(vm, args)? else {
-        return Ok(args[2]);
-    };
-    let value = value.clone();
-    Ok(new_str(vm, &value))
+    match preference(vm, args)? {
+        None => Ok(args[2]),
+        Some(PreferenceValue::String(value)) => {
+            let value = value.clone();
+            Ok(vm.alloc_owned_string(value))
+        }
+        Some(_) => Err(wrong_type(vm)),
+    }
 }
 
 pub(crate) fn shared_prefs_contains(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Int(i32::from(preference(vm, args)?.is_some())))
 }
 
-/// `SharedPreferences.getStringSet`: stored values are '\n'-joined strings;
-/// the default (and missing keys) fall back to `args[2]` as a real Set.
 pub(crate) fn shared_prefs_get_string_set(vm: &mut Vm, args: &[JValue]) -> R {
-    let Some(PreferenceValue::String(value)) = preference(vm, args)? else {
-        return Ok(args[2]);
-    };
-    let items = value
-        .clone()
-        .split('\n')
-        .filter(|line| !line.is_empty())
-        .map(|line| vm.alloc_string(line))
-        .collect();
-    set_alloc(vm, items)
+    match preference(vm, args)? {
+        None => Ok(args[2]),
+        Some(PreferenceValue::StringSet(values)) => {
+            let values = values.clone();
+            string_set(vm, values)
+        }
+        Some(_) => Err(wrong_type(vm)),
+    }
 }
 
 pub(crate) fn shared_prefs_edit(vm: &mut Vm, args: &[JValue]) -> R {
@@ -335,6 +369,9 @@ fn editor_put(vm: &mut Vm, args: &[JValue], value: PreferenceValue) -> R {
 }
 
 pub(crate) fn editor_put_string(vm: &mut Vm, args: &[JValue]) -> R {
+    if args[2].is_null_ref() {
+        return editor_remove(vm, args);
+    }
     let value = jstr(vm, args[2])?;
     editor_put(vm, args, PreferenceValue::String(value))
 }
@@ -392,6 +429,11 @@ fn finish_editor(vm: &mut Vm, editor: JValue, commit: bool) -> R {
     if !commit || persisted {
         notify_settings_update(vm, editor);
     }
+    // A listener can reuse this editor immediately. Only subsequent writes
+    // belong to its next transaction.
+    require_payload!(mut vm, editor => Native::SharedPreferencesEditor { edits, clear, .. });
+    edits.clear();
+    *clear = false;
     prefs_listeners::notify(vm, &name, cleared, &keys)?;
     Ok(if commit {
         JValue::Int(i32::from(persisted))
@@ -424,13 +466,69 @@ fn notify_settings_update(vm: &Vm, editor: JValue) {
         }
     }
 }
-/// `SharedPreferences$Editor.putStringSet`: stored as a '\n'-joined string
-/// (the host preference store has no set type).
 pub(super) fn editor_put_string_set(vm: &mut Vm, args: &[JValue]) -> R {
+    if args[2].is_null_ref() {
+        return editor_remove(vm, args);
+    }
     let values = coll_elems(vm, args[2])?
         .into_iter()
         .map(|v| jstr(vm, v))
-        .collect::<Result<Vec<_>, NatErr>>()?
-        .join("\n");
-    editor_put(vm, args, PreferenceValue::String(values))
+        .collect::<Result<BTreeSet<_>, NatErr>>()?;
+    editor_put(vm, args, PreferenceValue::StringSet(values))
+}
+
+#[test]
+fn string_set_round_trip_keeps_distinct_values_and_type() {
+    with_vm(|vm| {
+        let name = vm.alloc_string("prefs");
+        let prefs = context_get_shared_prefs(vm, &[JValue::Null, name, JValue::Int(0)]).unwrap();
+        let key = vm.alloc_string("choices");
+        let editor = shared_prefs_edit(vm, &[prefs]).unwrap();
+        let items = ["", "a\nb", "c"].map(|s| vm.alloc_string(s));
+        let set = set_alloc(vm, items.to_vec()).unwrap();
+        editor_put_string_set(vm, &[editor, key, set]).unwrap();
+        editor_apply(vm, &[editor]).unwrap();
+        let encoded = encode_shared_preferences(&vm.shared_preferences).unwrap();
+        vm.shared_preferences = decode_shared_preferences(&encoded).unwrap();
+        let read = shared_prefs_get_string_set(vm, &[prefs, key, JValue::Null]).unwrap();
+        let mut values: Vec<_> = coll_elems(vm, read)
+            .unwrap()
+            .into_iter()
+            .map(|v| jstr(vm, v).unwrap())
+            .collect();
+        values.sort();
+        assert_eq!(values, ["", "a\nb", "c"]);
+        assert!(matches!(
+            shared_prefs_get_string(vm, &[prefs, key, JValue::Null]),
+            Err(NatErr::Throw(_))
+        ));
+        editor_put_string_set(vm, &[editor, key, JValue::Null]).unwrap();
+        editor_apply(vm, &[editor]).unwrap();
+        assert_eq!(
+            shared_prefs_get_string_set(vm, &[prefs, key, set]).unwrap(),
+            set
+        );
+    });
+}
+
+#[test]
+fn reused_editor_does_not_replay_clear_or_overwrite_newer_writes() {
+    with_vm(|vm| {
+        let name = vm.alloc_string("prefs");
+        let prefs = context_get_shared_prefs(vm, &[JValue::Null, name, JValue::Int(0)]).unwrap();
+        let [key, other, old, new] = ["key", "other", "old", "new"].map(|s| vm.alloc_string(s));
+        let first = shared_prefs_edit(vm, &[prefs]).unwrap();
+        let second = shared_prefs_edit(vm, &[prefs]).unwrap();
+        editor_clear(vm, &[first]).unwrap();
+        editor_put_string(vm, &[first, key, old]).unwrap();
+        editor_apply(vm, &[first]).unwrap();
+        editor_put_string(vm, &[second, key, new]).unwrap();
+        editor_put_string(vm, &[second, other, new]).unwrap();
+        editor_commit(vm, &[second]).unwrap();
+        editor_commit(vm, &[first]).unwrap();
+        for k in [key, other] {
+            let value = shared_prefs_get_string(vm, &[prefs, k, JValue::Null]).unwrap();
+            assert_eq!(jstr(vm, value).unwrap(), "new");
+        }
+    });
 }

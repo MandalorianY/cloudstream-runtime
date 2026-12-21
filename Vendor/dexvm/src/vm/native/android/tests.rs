@@ -163,11 +163,13 @@ fn shared_preferences_roundtrip() {
         let editor = shared_prefs_edit(vm, &[prefs]).unwrap();
         editor_put_boolean(vm, &[editor, key, JValue::Int(0)]).unwrap();
         editor_apply(vm, &[editor]).unwrap();
-        // A stored boolean must not coerce to a numeric preference.
-        let fallback = JValue::Long(42);
+        let Err(NatErr::Throw(error)) = shared_prefs_get_long(vm, &[prefs, key, JValue::Long(42)])
+        else {
+            panic!("wrong-type reads must throw");
+        };
         assert_eq!(
-            shared_prefs_get_long(vm, &[prefs, key, fallback]).unwrap(),
-            fallback
+            vm.class_desc_str(vm.arena.objects[error as usize].class),
+            "java.lang.ClassCastException"
         );
         let got = shared_prefs_get_boolean(vm, &[prefs, key, def]).unwrap();
         assert_eq!(got, JValue::Int(0));
@@ -194,6 +196,7 @@ fn shared_preferences_track_in_memory_changes_without_listeners() {
         );
 
         // Rewriting the same value or reverting to it within one edit is not dirty.
+        editor_put_int(vm, &[editor, key, JValue::Int(1)]).unwrap();
         editor_apply(vm, &[editor]).unwrap();
         assert!(!vm.preferences_dirty);
         editor_put_int(vm, &[editor, key, JValue::Int(2)]).unwrap();
@@ -206,6 +209,7 @@ fn shared_preferences_track_in_memory_changes_without_listeners() {
         editor_apply(vm, &[removal]).unwrap();
         assert!(std::mem::take(&mut vm.preferences_dirty));
         assert!(!vm.shared_preferences["prefs"].contains_key("count"));
+        editor_remove(vm, &[removal, key]).unwrap();
         editor_apply(vm, &[removal]).unwrap();
         assert!(!vm.preferences_dirty);
 
@@ -213,8 +217,10 @@ fn shared_preferences_track_in_memory_changes_without_listeners() {
         editor_clear(vm, &[clearing]).unwrap();
         editor_apply(vm, &[clearing]).unwrap();
         assert!(!vm.preferences_dirty);
+        editor_put_int(vm, &[editor, key, JValue::Int(1)]).unwrap();
         editor_apply(vm, &[editor]).unwrap();
         assert!(std::mem::take(&mut vm.preferences_dirty));
+        editor_clear(vm, &[clearing]).unwrap();
         editor_apply(vm, &[clearing]).unwrap();
         assert!(vm.preferences_dirty);
         assert!(vm.shared_preferences["prefs"].is_empty());

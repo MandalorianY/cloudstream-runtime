@@ -42,7 +42,8 @@ fn settings_dialog_can_retain_and_clear_a_key_listener() {
             "setOnKeyListener",
             "(Landroid/content/DialogInterface$OnKeyListener;)V",
             vec![value],
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(get(&vm, dialog, "onKey"), value);
     }
 }
@@ -106,7 +107,6 @@ fn plain_alert_items_call_the_guest_and_dismiss_the_dialog() {
     assert_eq!(vm.classes[root as usize].statics[1], owner);
 }
 
-
 #[test]
 fn closing_the_dialog_below_the_active_one_does_not_restore_it_later() {
     let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
@@ -123,4 +123,91 @@ fn closing_the_dialog_below_the_active_one_does_not_restore_it_later() {
     assert_eq!(is_showing(&mut vm, &[menu]).unwrap(), JValue::Int(0));
     dismiss(&mut vm, &[submenu]).unwrap();
     assert_eq!(vm.classes[root as usize].statics[1], owner);
+}
+
+#[test]
+fn back_dispatches_to_last_enabled_callback_only_on_its_own_dialog() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::super::install(&mut vm).unwrap();
+    let callback = "Landroidx/activity/OnBackPressedCallback;";
+    register(
+        &mut vm,
+        callback,
+        "handleOnBackPressed",
+        "()V",
+        true,
+        |vm, a| {
+            set(vm, a[0], "called", JValue::Int(1));
+            invoke(vm, a[0], "setEnabled", "(Z)V", vec![JValue::Int(0)])
+        },
+    )
+    .unwrap();
+    let dialog = new(
+        &mut vm,
+        "Lcom/google/android/material/bottomsheet/BottomSheetDialog;",
+    )
+    .unwrap();
+    let other = new(&mut vm, "Landroidx/activity/ComponentDialog;").unwrap();
+    let owner = vm
+        .invoke_virtual(
+            dialog,
+            "getOnBackPressedDispatcher",
+            "()Landroidx/activity/OnBackPressedDispatcher;",
+        )
+        .unwrap();
+    let first = new(&mut vm, callback).unwrap();
+    let last = new(&mut vm, callback).unwrap();
+    for handler in [first, last] {
+        invoke(&mut vm, handler, "<init>", "(Z)V", vec![JValue::Int(1)]).unwrap();
+        invoke(
+            &mut vm,
+            owner,
+            "addCallback",
+            "(Landroidx/activity/OnBackPressedCallback;)V",
+            vec![handler],
+        )
+        .unwrap();
+    }
+    assert!(back::available(&vm, dialog));
+    assert!(!back::available(&vm, other));
+    back::handle(&mut vm, dialog).unwrap();
+    assert_eq!(get(&vm, last, "called"), JValue::Int(1));
+    assert_eq!(get(&vm, first, "called"), JValue::Null);
+    back::handle(&mut vm, dialog).unwrap();
+    assert_eq!(get(&vm, first, "called"), JValue::Int(1));
+    assert!(!back::available(&vm, dialog));
+}
+
+#[test]
+fn android_color_utils_blend_all_channels_and_reject_invalid_alpha() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::super::install(&mut vm).unwrap();
+    let owner = "Landroidx/core/graphics/ColorUtils;";
+    let gray = vm
+        .invoke_static(
+            owner,
+            "blendARGB",
+            "(IIF)I",
+            vec![JValue::Int(0), JValue::Int(-1), JValue::Float(0.5)],
+        )
+        .unwrap();
+    assert_eq!(gray, JValue::Int(0x7f7f7f7f));
+    assert_eq!(
+        vm.invoke_static(
+            owner,
+            "setAlphaComponent",
+            "(II)I",
+            vec![gray, JValue::Int(1)]
+        )
+        .unwrap(),
+        JValue::Int(0x017f7f7f)
+    );
+    assert!(vm
+        .invoke_static(
+            owner,
+            "setAlphaComponent",
+            "(II)I",
+            vec![gray, JValue::Int(256)]
+        )
+        .is_err());
 }

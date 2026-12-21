@@ -98,6 +98,9 @@ already applied actions as `previousActionCount`.
 An omitted reply `preferences` field means no change. Keep returned preferences
 separate from `value` and send the scoped snapshot on the next call. A preference
 entry pairs its `kind` with the corresponding value field, such as
-`{"kind":"boolean","boolean":false}`. Preference file and key names remain
+`{"kind":"boolean","boolean":false}`. String sets use `{"kind":"stringSet","strings":["","a\nb"]}`
+with unique strings and at most 65,536 combined UTF-8 bytes. Empty strings
+and newlines are data, not separators. A scalar string is never inferred
+to be a set. Preference file and key names remain
 extension-owned. See [the host contract](../../../../Contracts/v1/README.md)
 for cancellation, storage, network and callback ownership.

@@ -57,7 +57,13 @@ fn install_properties(vm: &mut Vm) -> Result<(), String> {
     let overshoot = vm
         .ensure_class_by_desc(OVERSHOOT)
         .map_err(|e| e.to_string())?;
-    for id in [curve, decel, overshoot] {
+    const LINEAR: &str = "Landroid/view/animation/LinearInterpolator;";
+    let linear = vm.define_host_class(LINEAR).map_err(|e| e.to_string())?;
+    register(vm, LINEAR, "<init>", "()V", true, |_, _| Ok(JValue::Null))?;
+    register(vm, LINEAR, "getInterpolation", "(F)F", true, |_, a| {
+        Ok(JValue::Float(scalar(a[1])))
+    })?;
+    for id in [curve, decel, overshoot, linear] {
         vm.classes[id as usize].interfaces.push(interpolator);
     }
     register(vm, DECELERATE, "<init>", "()V", true, |vm, a| {
@@ -191,4 +197,16 @@ fn install_properties(vm: &mut Vm) -> Result<(), String> {
         |_, a| Ok(a[0]),
     )?;
     register(vm, PROPERTY, "start", "()V", true, finish_properties)
+}
+
+#[test]
+fn linear_interpolator_preserves_fraction() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::install(&mut vm).unwrap();
+    let curve = new(&mut vm, "Landroid/view/animation/LinearInterpolator;").unwrap();
+    let input = JValue::Float(0.375);
+    assert_eq!(
+        invoke(&mut vm, curve, "getInterpolation", "(F)F", vec![input]).unwrap(),
+        input
+    );
 }
