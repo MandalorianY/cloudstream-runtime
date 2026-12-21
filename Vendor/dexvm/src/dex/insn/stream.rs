@@ -1,29 +1,5 @@
 use super::*;
 
-/// Code-unit span of an inline data payload (switch table or array data),
-/// if this instruction owns one. The payload may sit anywhere in the code
-/// stream, so decode_all must skip over it when the linear scan reaches it.
-fn payload_span(insn: &Insn) -> Option<(u32, u32)> {
-    match insn {
-        Insn::PackedSwitch(_, payload, _, targets) => {
-            Some((*payload, *payload + 4 + 2 * targets.len() as u32))
-        }
-        Insn::SparseSwitch(_, payload, table) => {
-            Some((*payload, *payload + 2 + 4 * table.keys.len() as u32))
-        }
-        Insn::FillArrayData(_, payload, data) => {
-            let words = match data.as_ref() {
-                FillArray::Byte(v) => (v.len() as u32).div_ceil(2),
-                FillArray::Short(v) | FillArray::Char(v) => v.len() as u32,
-                FillArray::Int(v) => 2 * v.len() as u32,
-                FillArray::Wide(v) => 4 * v.len() as u32,
-            };
-            Some((*payload, *payload + 4 + words))
-        }
-        _ => None,
-    }
-}
-
 /// Fully decoded code: instructions plus their code-unit offsets (needed to
 /// map try/catch ranges, which address code units, onto instruction indices).
 #[derive(Debug, Clone)]
@@ -69,17 +45,27 @@ fn decode_stream(
     let mut v = Vec::new();
     let mut u = Vec::new();
     let mut s = Vec::new();
-    let mut skips: Vec<(u32, u32)> = Vec::new();
     let mut pc = 0usize;
     while pc < insns.len() {
-        if let Some(&(_, end)) = skips.iter().find(|(start, _)| *start as usize == pc) {
-            pc = end as usize;
-            continue;
+        // Pseudo-instructions carry their own size, including for backward references.
+        match insns[pc] {
+            tag @ (0x0100 | 0x0200) => {
+                let bad = || DexError::new(pc * 2, "truncated switch payload");
+                let n = usize::from(*insns.get(pc + 1).ok_or_else(bad)?);
+                let width = if tag == 0x0100 { 4 + 2 * n } else { 2 + 4 * n };
+                if width > insns.len() - pc {
+                    return Err(bad());
+                }
+                pc += width;
+                continue;
+            }
+            0x0300 => {
+                pc = decode::array_layout(insns, pc)?.2;
+                continue;
+            }
+            _ => {}
         }
         let (insn, next) = instruction(insns, pc)?;
-        if let Some(span) = payload_span(&insn) {
-            skips.push(span);
-        }
         u.push(pc as u32);
         s.push((next - pc) as u32);
         pc = next;
