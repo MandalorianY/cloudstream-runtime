@@ -136,7 +136,8 @@
       "type": "object",
       "required": ["kind"],
       "properties": {
-        "kind": { "enum": ["boolean", "string", "integer", "long", "float"] },
+        "kind": { "enum": ["boolean", "string", "stringSet", "integer", "long", "float"] },
+        "strings": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
         "text": { "type": "string" },
         "integer": { "type": "integer" },
         "decimal": { "type": "number" },
@@ -144,6 +145,7 @@
       },
       "oneOf": [
         { "properties": { "kind": { "const": "boolean" } }, "required": ["boolean"] },
+        { "properties": { "kind": { "const": "stringSet" } }, "required": ["strings"] },
         { "properties": { "kind": { "const": "string" } }, "required": ["text"] },
         {
           "properties": {

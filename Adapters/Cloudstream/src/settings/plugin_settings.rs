@@ -110,6 +110,7 @@ fn encode(value: &PreferenceValue) -> Value {
     match value {
         PreferenceValue::Bool(v) => json!({"kind":"boolean", "boolean":v}),
         PreferenceValue::String(v) => json!({"kind":"string", "text":v}),
+        PreferenceValue::StringSet(v) => json!({"kind":"stringSet","strings":v}),
         PreferenceValue::Int(v) => json!({"kind":"integer", "integer":v}),
         PreferenceValue::Long(v) => json!({"kind":"long", "integer":v}),
         PreferenceValue::Float(v) => json!({"kind":"float", "decimal":v}),
@@ -125,6 +126,19 @@ fn decode(value: &Value) -> Result<PreferenceValue, String> {
                 return Err(invalid());
             }
             PreferenceValue::String(text.to_string())
+        }
+        Some("stringSet") => {
+            let items = value["strings"].as_array().ok_or_else(invalid)?;
+            let mut values = std::collections::BTreeSet::new();
+            let mut remaining = 65536usize;
+            for item in items {
+                let text = item.as_str().ok_or_else(invalid)?;
+                remaining = remaining.checked_sub(text.len()).ok_or_else(invalid)?;
+                if !values.insert(text.to_owned()) {
+                    return Err(invalid());
+                }
+            }
+            PreferenceValue::StringSet(values)
         }
         Some("integer") => PreferenceValue::Int(
             i32::try_from(value["integer"].as_i64().ok_or_else(invalid)?).map_err(|_| invalid())?,
@@ -325,18 +339,13 @@ impl Runtime {
                     .as_array()
                     .ok_or("missing preference choices")?;
                 if !options.is_empty() {
-                    let PreferenceValue::String(text) = &value else {
-                        return Err("invalid preference choice".into());
+                    let allowed = |text: &String| options.iter().any(|o| o["value"] == *text);
+                    let valid = match &value {
+                        PreferenceValue::String(text) => allowed(text),
+                        PreferenceValue::StringSet(values) => values.iter().all(allowed),
+                        _ => false,
                     };
-                    let selected: Vec<_> = if setting["isMultiple"] == true {
-                        text.split('\n').filter(|s| !s.is_empty()).collect()
-                    } else {
-                        vec![text.as_str()]
-                    };
-                    if selected
-                        .iter()
-                        .any(|value| !options.iter().any(|o| o["value"] == *value))
-                    {
+                    if !valid {
                         return Err("invalid preference choice".into());
                     }
                 }
@@ -414,7 +423,7 @@ impl Runtime {
         let default = if kind.contains("SwitchPreference") || kind.contains("CheckBoxPreference") {
             PreferenceValue::Bool(definition.default_value.as_int() != 0)
         } else if multiple {
-            PreferenceValue::String(definition.default_values.join("\n"))
+            PreferenceValue::StringSet(definition.default_values.iter().cloned().collect())
         } else if kind.contains("EditTextPreference") || kind.contains("ListPreference") {
             PreferenceValue::String(definition.default_text.clone().unwrap_or_default())
         } else {
@@ -428,13 +437,9 @@ impl Runtime {
             *unsupported = true;
             return Ok(());
         }
-        let value = self
-            .context
-            .get_settings(&file)
-            .get(key)
-            .cloned()
-            .unwrap_or(default);
-        if !matches!(value, PreferenceValue::Bool(_) | PreferenceValue::String(_)) {
+        let saved = self.context.get_settings(&file);
+        let value = saved.get(key).unwrap_or(&default);
+        if std::mem::discriminant(value) != std::mem::discriminant(&default) {
             *unsupported = true;
             return Ok(());
         }
@@ -450,7 +455,7 @@ impl Runtime {
         {
             return Err("ambiguous preference definition".into());
         }
-        settings.push(json!({"file":file,"key":key,"title":title,"summary":definition.summary,"isEnabled":definition.enabled,"options":options,"isMultiple":multiple,"value":encode(&value)}));
+        settings.push(json!({"file":file,"key":key,"title":title,"summary":definition.summary,"isEnabled":definition.enabled,"options":options,"isMultiple":multiple,"value":encode(value)}));
         Ok(())
     }
 }
@@ -458,6 +463,19 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn string_set_wire_values_preserve_empty_and_multiline_entries() {
+        let wire = json!({"kind":"stringSet","strings":["","first\nsecond","third"]});
+        assert_eq!(encode(&decode(&wire).unwrap()), wire);
+        for invalid in [
+            json!({"kind":"stringSet","text":"old"}),
+            json!({"kind":"stringSet","strings":["a","a"]}),
+            json!({"kind":"stringSet","strings":[false]}),
+        ] {
+            assert!(decode(&invalid).is_err());
+        }
+    }
+
     #[test]
     fn source_overlays_do_not_become_plugin_preferences() {
         let before = json!({"prefs":{"enabled":true,"removed":"original"}});

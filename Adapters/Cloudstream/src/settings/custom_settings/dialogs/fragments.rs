@@ -217,6 +217,16 @@ pub(super) fn install_fragment_types(vm: &mut Vm) -> Result<(), String> {
     ])?;
 
     register_methods(vm, "Landroidx/fragment/app/DialogFragment;", true, &[
+        ("getTheme", "()I", |vm, a| Ok(JValue::Int(get(vm, a[0], "dialogTheme").as_int()))),
+        ("setStyle", "(II)V", |vm, a| {
+            // STYLE_NO_FRAME and STYLE_NO_INPUT default to android.R.style.Theme_Panel.
+            if a[2].as_int() != 0 {
+                set(vm, a[0], "dialogTheme", a[2]);
+            } else if matches!(a[1].as_int(), 2 | 3) {
+                set(vm, a[0], "dialogTheme", JValue::Int(16_973_913));
+            }
+            Ok(JValue::Null)
+        }),
         ("getDialog", "()Landroid/app/Dialog;", |vm, a| Ok(get(vm, a[0], "dialogInstance"))),
         ("<init>", "()V", noop),
         ("dismiss", "()V", dismiss),

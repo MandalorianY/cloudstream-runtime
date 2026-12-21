@@ -2,6 +2,7 @@ use super::*;
 mod drawables;
 mod layout;
 mod text_input;
+mod accessibility;
 mod view_bindings;
 pub use text_input::set_text;
 pub(super) use drawables::{install_colors, install_drawable_styles};

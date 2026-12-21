@@ -3,6 +3,13 @@ use super::*;
 
 pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
     let view = "Landroid/view/View;";
+    super::accessibility::install(vm)?;
+    const CONFIG: &str = "Landroid/view/ViewConfiguration;";
+    register(vm, CONFIG, "get", "(Landroid/content/Context;)Landroid/view/ViewConfiguration;", false, |vm, _| {
+        allocate(vm, CONFIG)
+    })?;
+    // The settings renderer exposes a unit density (see resources::metrics).
+    register(vm, CONFIG, "getScaledTouchSlop", "()I", true, |_, _| Ok(JValue::Int(8)))?;
     register_methods(vm, view, true, &[
         ("setId", "(I)V", set_id),
         ("getId", "()I", get_id),
@@ -203,7 +210,11 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
         ),
         ("setVerticalScrollBarEnabled", "(Z)V", noop),
         ("setHorizontalScrollBarEnabled", "(Z)V", noop),
-        ("setContentDescription", "(Ljava/lang/CharSequence;)V", noop),
+        ("setSelected", "(Z)V", |vm,a| {
+            set(vm, a[0], "selected", a[1]);
+            Ok(JValue::Null)
+        }),
+        ("isSelected", "()Z", |vm,a| Ok(JValue::Int(get(vm, a[0], "selected").as_int()))),
         ("setTag", "(Ljava/lang/Object;)V", |vm, a| {
             set(vm, a[0], "tag", a[1]);
             Ok(JValue::Null)

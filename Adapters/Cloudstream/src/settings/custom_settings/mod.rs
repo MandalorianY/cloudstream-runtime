@@ -365,7 +365,7 @@ fn node(
         .into_iter()
         .map(|v| node(vm, v, depth + 1, seen, text_bytes))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut result = json!({"id":id,"kind":kind,"title":title,"enabled":get(vm,value,"enabled")!=JValue::Int(0),"checked":get(vm,value,"checked")==JValue::Int(1),"clickable":clickable(vm,value),"error":error,"hint":hint,"canGoBack":!get(vm,value,"previous").is_null_ref(),"horizontal":get(vm,value,"orientation")==JValue::Int(0),"children":children});
+    let mut result = json!({"id":id,"kind":kind,"title":title,"enabled":get(vm,value,"enabled")!=JValue::Int(0),"checked":get(vm,value,"checked")==JValue::Int(1),"clickable":clickable(vm,value),"error":error,"hint":hint,"canGoBack":dialogs::back::available(vm,value),"horizontal":get(vm,value,"orientation")==JValue::Int(0),"children":children});
     if let JValue::Int(color) = get(vm, get(vm, value, "backgroundTint"), "defaultColor") {
         result["backgroundTint"] = json!(color as u32);
     }
@@ -473,7 +473,7 @@ pub fn act(vm: &mut Vm, action: &Value) -> Result<(), String> {
         Some("browser") => kind == "browser",
         Some("toggle") => kind == "toggle",
         Some("text") => matches!(kind.as_str(), "text" | "password"),
-        Some("back") => target == current && !get(vm, target, "previous").is_null_ref(),
+        Some("back") => target == current && dialogs::back::available(vm, target),
         _ => false,
     };
     if !valid {
@@ -532,7 +532,7 @@ pub fn act(vm: &mut Vm, action: &Value) -> Result<(), String> {
             let s = vm.alloc_string(s);
             widgets::set_text(vm, &[target, s])
         }
-        Some("back") => dialogs::dismiss(vm, &[target]),
+        Some("back") => dialogs::back::handle(vm, target),
         _ => return Err("unknown settings action".into()),
     };
     result

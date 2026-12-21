@@ -1,5 +1,7 @@
 use super::*;
+pub(super) mod back;
 mod component;
+mod document_results;
 mod fragments;
 mod selection_helpers;
 use component::{
@@ -355,7 +357,9 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         widgets::find,
     )?;
     component::install(vm)?;
+    back::install(vm)?;
     fragments::install_fragment_types(vm)?;
+    document_results::install(vm)?;
     register_methods(vm, "Landroid/widget/Toast;", false, &[
         (
             "makeText",

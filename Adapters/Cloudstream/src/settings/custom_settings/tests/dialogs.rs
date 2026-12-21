@@ -386,3 +386,28 @@ fn tagged_browsing_transactions_keep_context_local_and_roll_back_unavailable_dia
     );
     assert!(installed_activity(vm).is_none());
 }
+
+#[test]
+fn dialog_theme_is_inherited_and_local_to_the_fragment() {
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
+    let vm = runtime.context.vm();
+    install(vm).unwrap();
+    let dialog = new(vm, "Landroidx/fragment/app/DialogFragment;").unwrap();
+    let sheet = new(
+        vm,
+        "Lcom/google/android/material/bottomsheet/BottomSheetDialogFragment;",
+    )
+    .unwrap();
+    let theme = |vm: &mut Vm, fragment| invoke(vm, fragment, "getTheme", "()I", vec![]).unwrap();
+    assert_eq!(theme(vm, sheet), JValue::Int(0));
+    invoke(
+        vm,
+        sheet,
+        "setStyle",
+        "(II)V",
+        vec![JValue::Int(0), JValue::Int(42)],
+    )
+    .unwrap();
+    assert_eq!(theme(vm, sheet), JValue::Int(42));
+    assert_eq!(theme(vm, dialog), JValue::Int(0));
+}

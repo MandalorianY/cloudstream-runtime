@@ -45,6 +45,7 @@ pub enum JsonVal {
 pub enum PreferenceValue {
     Bool(bool),
     String(String),
+    StringSet(std::collections::BTreeSet<String>),
     Int(i32),
     Long(i64),
     Float(f32),

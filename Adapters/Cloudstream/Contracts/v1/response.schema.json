@@ -252,8 +252,11 @@
     "settingValue": {
       "type": "object",
       "required": ["kind"],
+      "if": {"properties": {"kind": {"const": "stringSet"}}},
+      "then": {"required": ["strings"]},
       "properties": {
-        "kind": {"enum": ["boolean", "string", "integer", "long", "float"]},
+        "kind": {"enum": ["boolean", "string", "stringSet", "integer", "long", "float"]},
+        "strings": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
         "text": {"type": "string"},
         "integer": {"type": "integer"},
         "decimal": {"type": "number"},
