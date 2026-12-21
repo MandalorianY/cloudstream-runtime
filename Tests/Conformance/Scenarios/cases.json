@@ -13,6 +13,7 @@
     "canonical::tests::search_and_episode_generations_share_one_shape",
     "operations::request_tests::catalog_results_keep_metadata_after_normalizing_sdk_shapes",
     "operations::request_tests::home_preview_excludes_private_row_data_and_preserves_the_final_projection",
+    "home_pages::home_batches_preserve_global_row_indices_and_limit_fanout",
     "home_pages::tests::published_rows_merge_with_compact_rows_in_metadata_order"
   ],
   "episodes": [

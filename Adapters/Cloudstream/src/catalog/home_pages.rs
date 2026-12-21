@@ -79,6 +79,11 @@ fn batches(rows: &[Value]) -> impl Iterator<Item = (usize, &[Value])> {
 
 #[test]
 fn home_batches_preserve_global_row_indices_and_limit_fanout() {
+    let contract: Value = serde_json::from_str(crate::operations::RESPONSE_SCHEMA).unwrap();
+    let position = &contract["$defs"]["event"]["properties"]["runtimeEvent"]["anyOf"][0]
+        ["properties"]["position"];
+    assert_eq!(position["minimum"], 0);
+    assert_eq!(position["maximum"], MAX_HOME_ROWS - 1);
     let rows: Vec<_> = (0..MAX_HOME_ROWS).map(Value::from).collect();
     let mut count = 0;
     for (offset, batch) in batches(&rows) {
