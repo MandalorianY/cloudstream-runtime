@@ -31,7 +31,7 @@ pub(super) fn jval_eq(a: &JValue, b: &JValue) -> bool {
         (JValue::Float(x), JValue::Float(y)) => x.to_bits() == y.to_bits(),
         (JValue::Double(x), JValue::Double(y)) => x.to_bits() == y.to_bits(),
         (JValue::Obj(x), JValue::Obj(y)) => x == y,
-        (JValue::Null, JValue::Null) => true,
+        (JValue::Null, other) | (other, JValue::Null) => other.is_null_ref(),
         _ => false,
     }
 }

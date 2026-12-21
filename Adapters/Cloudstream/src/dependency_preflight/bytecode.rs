@@ -428,8 +428,8 @@ fn fact(facts: &[Option<Fact>], register: u16) -> Option<Fact> {
     facts.get(register as usize).copied().flatten()
 }
 
-fn set(facts: &mut [Option<Fact>], register: u8, value: Option<Fact>) {
-    if let Some(slot) = facts.get_mut(register as usize) {
+fn set(facts: &mut [Option<Fact>], register: impl Into<usize>, value: Option<Fact>) {
+    if let Some(slot) = facts.get_mut(register.into()) {
         *slot = value;
     }
 }
@@ -438,21 +438,21 @@ fn clear(facts: &mut [Option<Fact>], register: u8) {
     set(facts, register, None);
 }
 
+fn clear_wide(facts: &mut [Option<Fact>], dst: u16) {
+    set(facts, dst, None);
+    set(facts, usize::from(dst) + 1, None);
+}
+
 fn clear_destinations(facts: &mut [Option<Fact>], instruction: &Insn) {
     match *instruction {
-        Insn::MoveWide(dst, _)
-        | Insn::MoveResultWide(dst)
+        Insn::MoveWide(dst, _) => clear_wide(facts, dst),
+        Insn::MoveResultWide(dst)
         | Insn::ConstWide16(dst, _)
         | Insn::ConstWide32(dst, _)
         | Insn::ConstWide(dst, _)
         | Insn::ConstWideHigh16(dst, _)
         | Insn::IGetWide(dst, ..)
-        | Insn::SGetWide(dst, _) => {
-            clear(facts, dst);
-            if let Some(slot) = facts.get_mut(dst as usize + 1) {
-                *slot = None;
-            }
-        }
+        | Insn::SGetWide(dst, _) => clear_wide(facts, dst.into()),
         Insn::NewInstance(dst, _)
         | Insn::ConstClass(dst, _)
         | Insn::MoveException(dst)
@@ -469,10 +469,7 @@ fn clear_destinations(facts: &mut [Option<Fact>], instruction: &Insn) {
         | Insn::BinopLit(_, dst, ..) => clear(facts, dst),
         // These opcodes include wide destinations. Clearing both slots keeps stale facts out of the report.
         Insn::AGet(_, dst, ..) | Insn::Unop(_, dst, _) | Insn::Binop(_, _, dst, ..) => {
-            clear(facts, dst);
-            if let Some(slot) = facts.get_mut(dst as usize + 1) {
-                *slot = None;
-            }
+            clear_wide(facts, dst.into())
         }
         _ => {}
     }

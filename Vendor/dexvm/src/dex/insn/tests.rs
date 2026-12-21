@@ -212,3 +212,80 @@ fn arithmetic() {
     let r = decode(&[0xe3, 0x12], 0);
     assert!(r.is_err());
 }
+
+#[test]
+fn signed_wide_literals_preserve_both_boundaries() {
+    for value in [i32::MIN, -65537, -1, 0, 65535, i32::MAX] {
+        let words = [0x0317, value as u16, (value >> 16) as u16];
+        assert_eq!(
+            decode(&words, 0).unwrap(),
+            (Insn::ConstWide32(3, i64::from(value)), 3)
+        );
+    }
+}
+
+#[test]
+fn move_32x_preserves_both_registers_in_order() {
+    for op in [0x03, 0x06, 0x09] {
+        let (insn, next) = decode(&[op, 300, 513], 0).unwrap();
+        assert_eq!(next, 3);
+        let (dst, src) = match insn {
+            Insn::Move(d, s) if op != 0x06 => (d, s),
+            Insn::MoveWide(d, s) if op == 0x06 => (d, s),
+            other => panic!("unexpected move: {other:?}"),
+        };
+        assert_eq!((usize::from(dst), src), (300, 513));
+    }
+}
+
+#[test]
+fn modern_opcodes_match_dex_formats() {
+    for (op, family) in [
+        (0xfa, "invoke-polymorphic"),
+        (0xfb, "invoke-polymorphic"),
+        (0xfc, "invoke-custom"),
+        (0xfd, "invoke-custom"),
+    ] {
+        assert!(decode(&[op, 0, 0, 0], 0).unwrap_err().msg.contains(family));
+    }
+    assert_eq!(dec(&[0x03fe, 7], 0), Insn::ConstMethodHandle(3, 7));
+    assert_eq!(dec(&[0x03ff, 7], 0), Insn::ConstMethodType(3, 7));
+}
+
+#[test]
+fn backward_payloads_are_data_in_both_decoders() {
+    for (op, payload) in [
+        (0x26, vec![0x0300, 1, 3, 0, 0xfffa, 0x00ff]),
+        (0x2b, vec![0x0100, 1, 0x00fa, 0, 3, 0]),
+        (0x2c, vec![0x0200, 1, 0x00fa, 0, 3, 0]),
+    ] {
+        let mut words = vec![0x0029, 8];
+        words.extend(payload);
+        words.extend([op, 0xfffa, 0xffff, 0x0e]);
+        assert_eq!(&*decode_all(&words).unwrap().units, &[0, 8, 11]);
+        let (audit, unsupported) = decode_for_audit(&words).unwrap();
+        assert_eq!(&*audit.units, &[0, 8, 11]);
+        assert!(unsupported.is_empty());
+    }
+}
+
+#[test]
+fn array_payload_widths_preserve_little_endian_bits() {
+    for (width, count, expected) in [
+        (1, 3, FillArray::Byte(vec![1, 2, 3])),
+        (2, 2, FillArray::Short(vec![0x0201, 0x0403])),
+        (4, 1, FillArray::Int(vec![0x04030201])),
+        (8, 1, FillArray::Wide(vec![0x0807060504030201])),
+    ] {
+        let words = [
+            0x26, 4, 0, 0x0e, 0x0300, width, count, 0, 0x0201, 0x0403, 0x0605, 0x0807,
+        ];
+        assert_eq!(
+            dec(&words, 0),
+            Insn::FillArrayData(0, 4, Box::new(expected))
+        );
+    }
+    for short in [&[0x0100, 1][..], &[0x0200, 1], &[0x0300, 8, 1, 0]] {
+        assert!(decode_all(short).is_err());
+    }
+}

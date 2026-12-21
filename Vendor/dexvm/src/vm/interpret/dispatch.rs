@@ -34,8 +34,8 @@ impl Vm {
                 Flow::Next(0)
             }
             Insn::MoveWide(d, s) => {
-                f.regs[*d as usize] = f.regs[*s as usize];
-                f.regs[*d as usize + 1] = f.regs[*s as usize + 1];
+                let src = usize::from(*s);
+                f.regs.copy_within(src..src + 2, usize::from(*d));
                 Flow::Next(0)
             }
             Insn::Const4(d, lit) => {
@@ -478,4 +478,34 @@ impl Vm {
             other => other,
         }))
     }
+}
+
+#[test]
+fn overlapping_wide_move_reads_both_words_before_writing() {
+    use JValue::{Int, Long, Null};
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let mut frame = Frame {
+        class: 0,
+        slot: 0,
+        dex: 0,
+        tries: None,
+        pc: 0,
+        next_index: 0,
+        err_pc: 0,
+        result: Null,
+        pending_exc: None,
+        regs: vec![Long(42), Null, Int(7)],
+        decoded: Arc::new(crate::dex::insn::decode_all(&[0x0104]).unwrap()),
+    };
+    vm.step(&mut frame).unwrap();
+    assert_eq!(frame.regs, [Long(42), Long(42), Null]);
+}
+
+#[test]
+fn null_reference_equality_accepts_literal_zero_only() {
+    use JValue::{Int, Null, Obj};
+    assert!(jval_eq(&Null, &Int(0)));
+    assert!(jval_eq(&Int(0), &Null));
+    assert!(!jval_eq(&Int(1), &Null));
+    assert!(!jval_eq(&Obj(0), &Null));
 }

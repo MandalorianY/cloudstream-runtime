@@ -162,9 +162,9 @@ fn fields(vm: &Vm, cid: u32) -> Result<Vec<Field>, NatErr> {
                     match ins {
                         Insn::Move(dst, src) | Insn::MoveWide(dst, src) => {
                             if let Some(i) = aliases.get(src).copied() {
-                                aliases.insert(*dst as u16, i);
+                                aliases.insert(*dst, i);
                             } else {
-                                aliases.remove(&(*dst as u16));
+                                aliases.remove(dst);
                             }
                         }
                         Insn::IPut(src, _, field)
