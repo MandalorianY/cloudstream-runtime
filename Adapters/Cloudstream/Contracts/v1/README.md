@@ -63,6 +63,8 @@ Search returns `{items, hasNext}`; a plain SDK list is a single page. Optional
 provider catalog metadata is matched by the unchanged card locator for both
 SDK result shapes. Home previews use the same shelf IDs and card normalization
 as the final response; optional metadata can arrive with the final response.
+The zero-based preview position is global to the request (0 through 255),
+not a position within the runtime's scheduling batch.
 A search card can have `videoFormat: "short"` when the catalog explicitly
 identified a short-form video. An absent value makes no claim about duration
 or format. This annotation leaves the extension's original URL and type intact.

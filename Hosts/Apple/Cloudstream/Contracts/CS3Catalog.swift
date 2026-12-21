@@ -139,6 +139,6 @@ struct RuntimeSeason: Decodable {
 }
 
 struct CS3HomeUpdate<Page: Decodable>: Decodable {
-	let position: Int
+	let position: UInt8
 	let page: Page
 }

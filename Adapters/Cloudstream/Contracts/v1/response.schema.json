@@ -311,7 +311,10 @@
             {
               "type": "object",
               "required": ["position", "page"],
-              "properties": {"position": {"type": "integer"}, "page": {"$ref": "#/$defs/home"}}
+              "properties": {
+                "position": {"type": "integer", "minimum": 0, "maximum": 255},
+                "page": {"$ref": "#/$defs/home"}
+              }
             },
             {"$ref": "#/$defs/details"},
             {
