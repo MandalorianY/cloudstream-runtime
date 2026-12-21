@@ -109,7 +109,7 @@ fn explicit_marker_survives_search_encoding_without_changing_identity() {
     use serde_json::json;
     let mut runtime = crate::Runtime::prepare(
         include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3"),
-        crate::operations::BUNDLED_SDK,
+        crate::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let vm = runtime.context.vm();

@@ -205,6 +205,8 @@ impl Runtime {
         counts.truncate(12);
         counts
     }
+}
+impl Guest<'_> {
     pub(super) fn execution_error(&mut self, error: JvmError) -> String {
         self.context.vm().record_failure(&error);
         if self.diagnostics_enabled {

@@ -87,7 +87,7 @@ class BoundaryTests(unittest.TestCase):
                 self.assert_rejected(error)
                 (self.root / name).unlink()
 
-    def test_standalone_executes_runtime_probe_tests(self):
+    def test_standalone_executes_probe_and_architecture_tests(self):
         spec = importlib.util.spec_from_file_location(
             "verify_standalone", ROOT / "scripts/verify-standalone.py"
         )
@@ -102,23 +102,13 @@ class BoundaryTests(unittest.TestCase):
             redirect_stdout(StringIO()),
         ):
             verifier.main()
-        probe_tests = [
-            call
-            for call in subprocess_run.call_args_list
-            if call.args[0]
-            == [
-                "cargo",
-                "test",
-                "--locked",
-                "-p",
-                "cloudstream-runtime",
-                "--bin",
-                "runtime-probe",
-            ]
-        ]
-        self.assertEqual(len(probe_tests), 1)
-        self.assertEqual(probe_tests[0].kwargs["cwd"].name, "Runtime")
-        self.assertTrue(probe_tests[0].kwargs["check"])
+        for kind, target in [("--bin", "runtime-probe"), ("--test", "architecture")]:
+            with self.subTest(target=target):
+                command = ["cargo", "test", "--locked", "-p", "cloudstream-runtime", kind, target]
+                runs = [call for call in subprocess_run.call_args_list if call.args[0] == command]
+                self.assertEqual(len(runs), 1)
+                self.assertEqual(runs[0].kwargs["cwd"].name, "Runtime")
+                self.assertTrue(runs[0].kwargs["check"])
 
     def test_native_linkage_and_swift_stay_in_their_backends(self):
         for name, source, error in (

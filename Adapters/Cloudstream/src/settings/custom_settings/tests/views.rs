@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn headless_settings_preserve_layout_rules_and_scope_child_managers() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install(vm).unwrap();
     let params = new(vm, "Landroid/widget/RelativeLayout$LayoutParams;").unwrap();
@@ -50,7 +50,7 @@ fn headless_settings_preserve_layout_rules_and_scope_child_managers() {
 
 #[test]
 fn radio_selection_and_typeface_state_are_local_to_each_control() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install(vm).unwrap();
     let group = new(vm, "Landroid/widget/RadioGroup;").unwrap();
@@ -98,7 +98,7 @@ fn radio_selection_and_typeface_state_are_local_to_each_control() {
 
 #[test]
 fn property_animations_commit_only_the_requested_final_values() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install(vm).unwrap();
     let view = new(vm, "Landroid/widget/LinearLayout;").unwrap();
@@ -135,7 +135,7 @@ fn property_animations_commit_only_the_requested_final_values() {
 
 #[test]
 fn android_view_state_and_layer_properties_are_independent() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install(vm).unwrap();
     let view = new(vm, "Landroid/widget/LinearLayout;").unwrap();
@@ -192,7 +192,7 @@ fn android_view_state_and_layer_properties_are_independent() {
 
 #[test]
 fn horizontal_scroll_fading_flags_are_independent_and_per_view() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install(vm).unwrap();
     let view = new(vm, "Landroid/widget/HorizontalScrollView;").unwrap();
@@ -228,7 +228,7 @@ fn horizontal_scroll_fading_flags_are_independent_and_per_view() {
 
 #[test]
 fn provider_text_views_accept_typefaces_without_installing_settings() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install_prompt_styles(vm).unwrap();
     let text = allocate(vm, "Landroid/widget/TextView;").unwrap();

@@ -27,7 +27,7 @@ fn adaptive() -> Value {
 fn extract_url(input: &str, response: String) -> Value {
     let mut runtime = crate::Runtime::prepare(
         include_bytes!("../../../../Tests/Fixtures/custom-settings.cs3"),
-        crate::operations::BUNDLED_SDK,
+        crate::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -214,7 +214,7 @@ fn independent_vms_overlap_player_requests() {
                 scope.spawn(move || {
                     let mut runtime = crate::Runtime::prepare(
                         include_bytes!("../../../../Tests/Fixtures/custom-settings.cs3"),
-                        crate::operations::BUNDLED_SDK,
+                        crate::bundled_sdk::BUNDLED_SDK,
                     )
                     .unwrap();
                     runtime.set_http(move |request| {
@@ -294,7 +294,7 @@ fn incomplete_public_response_can_use_web_player_for_the_same_video() {
     assert!(player::embedded(html.as_bytes(), "other_video").is_err());
     let mut runtime = crate::Runtime::prepare(
         include_bytes!("../../../../Tests/Fixtures/custom-settings.cs3"),
-        crate::operations::BUNDLED_SDK,
+        crate::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     runtime.set_http(move |request| match request.url.as_str() {

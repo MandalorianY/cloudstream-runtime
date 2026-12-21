@@ -326,7 +326,7 @@ fn localized_search_paginates_without_refetching() {
     };
     let mut runtime = crate::Runtime::prepare(
         include_bytes!("../../../../Tests/Fixtures/custom-settings.cs3"),
-        crate::operations::BUNDLED_SDK,
+        crate::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let count = Arc::new(AtomicUsize::new(0));
@@ -392,7 +392,7 @@ fn stream_extractor_shares_metadata_and_track_ranges() {
     use serde_json::json;
     let mut runtime = crate::Runtime::prepare(
         include_bytes!("../../../../Tests/Fixtures/custom-settings.cs3"),
-        crate::operations::BUNDLED_SDK,
+        crate::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     runtime.set_http(|req|{

@@ -483,7 +483,7 @@ pub(super) fn request(vm: &mut Vm, e: JValue, k: Kind, next: bool) -> ResultValu
 fn catalog_uses_the_nested_short_thumbnail_without_affecting_regular_videos() {
     let mut runtime = crate::Runtime::prepare(
         include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3"),
-        crate::operations::BUNDLED_SDK,
+        crate::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let vm = runtime.context.vm();
@@ -542,7 +542,7 @@ fn channel_video_banner_uses_only_the_banner_watch_id() {
 fn missing_banner_uses_the_channel_avatar_but_not_for_playlists() {
     let mut runtime = crate::Runtime::prepare(
         include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3"),
-        crate::operations::BUNDLED_SDK,
+        crate::bundled_sdk::BUNDLED_SDK,
     )
     .unwrap();
     let vm = runtime.context.vm();

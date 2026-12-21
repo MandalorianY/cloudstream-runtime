@@ -173,10 +173,13 @@ private final class ConcurrentLookupBroker: RuntimeHTTPBroker, @unchecked Sendab
 				break
 			}
 		}
-		let code = arrivals[wave]?.count == 8 && !stopped ? 200 + index : 599
+		guard arrivals[wave]?.count == 8, !stopped else {
+			return .unavailable
+		}
+		let code = 200 + index
 		let size = mixed && !index.isMultiple(of: 2) ? 8 * 1024 * 1024 : bodySize
 		let body = Data(repeating: UInt8(wave * 8 + index + 1), count: size)
-		return RuntimeTransportReply(header: Data(#"{"code":\#(code),"headers":[]}"#.utf8), body: body)
+		return (try? RuntimeHTTPResponse(code: code, headers: [], body: body).parts()) ?? .unavailable
 	}
 	func cancel() {
 		gate.lock()

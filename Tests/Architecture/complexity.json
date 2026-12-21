@@ -1,0 +1,17 @@
+{
+  "Adapters/Cloudstream/src/dependency_preflight/bytecode.rs": [
+    30
+  ],
+  "Vendor/dexvm/src/vm/interpret/dispatch.rs": [
+    34
+  ],
+  "Vendor/dexvm/src/vm/interpret/loop_driver.rs": [
+    42
+  ],
+  "Vendor/dexvm/src/vm/object/garbage_collection.rs": [
+    35
+  ],
+  "Vendor/dexvm/src/vm/object/roots.rs": [
+    33
+  ]
+}

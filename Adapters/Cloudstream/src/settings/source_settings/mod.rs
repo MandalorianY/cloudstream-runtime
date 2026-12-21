@@ -1,6 +1,6 @@
 //! Capability-based source settings. Adapters contain guest API details; the host editor consumes JSON only.
 use super::*;
-use crate::provider_discovery::ProviderRegistration;
+use crate::registration::ProviderRegistration;
 use dexvm::vm::FieldRef;
 use std::collections::HashMap;
 mod named_sources;
@@ -8,8 +8,8 @@ mod provider;
 mod snapshot;
 
 trait SourceSettingsAdapter {
-    fn read(&self, runtime: &mut Runtime) -> Result<Value, String>;
-    fn apply(&self, runtime: &mut Runtime, edit: &SourceEdit<'_>) -> Result<(), String>;
+    fn read(&self, runtime: &mut SourceGuest<'_>) -> Result<Value, String>;
+    fn apply(&self, runtime: &mut SourceGuest<'_>, edit: &SourceEdit<'_>) -> Result<(), String>;
 }
 
 struct SourceEdit<'a> {
@@ -72,7 +72,7 @@ fn same_backups(actual: &Value, urls: &[&str]) -> bool {
     })
 }
 
-fn guest_backups(runtime: &mut Runtime, urls: &[&str]) -> Result<JValue, String> {
+fn guest_backups(runtime: &mut SourceGuest<'_>, urls: &[&str]) -> Result<JValue, String> {
     let vm = runtime.context.vm();
     let values = urls.iter().map(|url| vm.alloc_string(url)).collect();
     let class = vm
@@ -86,7 +86,7 @@ fn guest_backups(runtime: &mut Runtime, urls: &[&str]) -> Result<JValue, String>
 }
 
 // Discover initialized singletons by their methods without activating unused guest classes.
-fn candidates(runtime: &mut Runtime, contract: &[(&str, &str)]) -> Vec<String> {
+fn candidates(runtime: &mut SourceGuest<'_>, contract: &[(&str, &str)]) -> Vec<String> {
     let vm = runtime.context.vm();
     vm.classes
         .iter()
@@ -111,6 +111,63 @@ fn matches_contract(vm: &dexvm::vm::Vm, index: usize, contract: &[(&str, &str)])
 }
 
 impl Runtime {
+    fn source_guest(&mut self) -> SourceGuest<'_> {
+        SourceGuest {
+            context: &mut self.context,
+            providers: &self.providers,
+            disabled_providers: &mut self.disabled_providers,
+        }
+    }
+    pub fn extension_sources(&mut self, provider: usize) -> Result<Value, String> {
+        self.extension_sources_with_registration(provider, None)
+    }
+    pub(crate) fn extension_sources_with_registration(
+        &mut self,
+        provider: usize,
+        registration: Option<&ProviderRegistration>,
+    ) -> Result<Value, String> {
+        let mut guest = self.source_guest();
+        let mut sources = Vec::new();
+        for adapter in guest.source_adapters(provider, registration)? {
+            let Value::Array(rows) = adapter.read(&mut guest)? else {
+                return Err("invalid source schema".into());
+            };
+            sources.extend(rows);
+        }
+        Ok(Value::Array(sources))
+    }
+    pub fn configure_extension_sources(
+        &mut self,
+        provider: usize,
+        overrides: &Value,
+    ) -> Result<(), String> {
+        self.configure_extension_sources_with_registration(provider, overrides, None)
+    }
+
+    pub(crate) fn configure_extension_sources_with_registration(
+        &mut self,
+        provider: usize,
+        overrides: &Value,
+        registration: Option<&ProviderRegistration>,
+    ) -> Result<(), String> {
+        let overrides = overrides.as_array().ok_or("invalid source settings")?;
+        if overrides.is_empty() {
+            return Ok(());
+        }
+        let mut guest = self.source_guest();
+        let adapters = guest.source_adapters(provider, registration)?;
+        guest.apply_source_overrides(&adapters, overrides)
+    }
+}
+
+/// Source adapters can change guest values and enablement, not the plugin's
+/// registration order, diagnostics, playback state or preference replay.
+struct SourceGuest<'a> {
+    context: &'a mut Context,
+    providers: &'a [u32],
+    disabled_providers: &'a mut std::collections::HashSet<usize>,
+}
+impl SourceGuest<'_> {
     fn source_adapters(
         &mut self,
         provider: usize,
@@ -144,36 +201,6 @@ impl Runtime {
             _ => Err("extension settings unavailable".into()),
         }
     }
-    pub fn extension_sources(&mut self, provider: usize) -> Result<Value, String> {
-        self.extension_sources_with_registration(provider, None)
-    }
-    pub(crate) fn extension_sources_with_registration(
-        &mut self,
-        provider: usize,
-        registration: Option<&ProviderRegistration>,
-    ) -> Result<Value, String> {
-        let mut sources = Vec::new();
-        for adapter in self.source_adapters(provider, registration)? {
-            let Value::Array(rows) = adapter.read(self)? else {
-                return Err("invalid source schema".into());
-            };
-            sources.extend(rows);
-        }
-        Ok(Value::Array(sources))
-    }
-    pub fn configure_extension_sources(
-        &mut self,
-        provider: usize,
-        overrides: &Value,
-    ) -> Result<(), String> {
-        let overrides = overrides.as_array().ok_or("invalid source settings")?;
-        if overrides.is_empty() {
-            return Ok(());
-        }
-        let adapters = self.source_adapters(provider, None)?;
-        self.apply_source_overrides(&adapters, overrides)
-    }
-
     fn apply_source_overrides(
         &mut self,
         adapters: &[Box<dyn SourceSettingsAdapter>],
@@ -269,7 +296,7 @@ pub(super) fn confirm_overrides(sources: Value, overrides: &Value) -> Result<Val
     Ok(sources)
 }
 
-fn encoded(runtime: &mut Runtime, value: JValue) -> Result<Value, String> {
+fn encoded(runtime: &mut SourceGuest<'_>, value: JValue) -> Result<Value, String> {
     jsoncodec::encode(runtime.context.vm(), value, 0).map_err(|e| format!("{e:?}"))
 }
 
@@ -277,11 +304,11 @@ fn encoded(runtime: &mut Runtime, value: JValue) -> Result<Value, String> {
 fn routes_overrides_to_unique_owners_in_request_order() {
     struct Adapter(Value);
     impl SourceSettingsAdapter for Adapter {
-        fn read(&self, _: &mut Runtime) -> Result<Value, String> {
+        fn read(&self, _: &mut SourceGuest<'_>) -> Result<Value, String> {
             Ok(self.0.clone())
         }
 
-        fn apply(&self, _: &mut Runtime, edit: &SourceEdit<'_>) -> Result<(), String> {
+        fn apply(&self, _: &mut SourceGuest<'_>, edit: &SourceEdit<'_>) -> Result<(), String> {
             assert!(self
                 .0
                 .as_array()
@@ -301,6 +328,7 @@ fn routes_overrides_to_unique_owners_in_request_order() {
         &[],
     )
     .unwrap();
+    let mut guest = runtime.source_guest();
     let adapters: Vec<Box<dyn SourceSettingsAdapter>> = vec![
         Box::new(Adapter(
             json!([{"key":"one","name":"Not a key"}, {"key":"one"},
@@ -312,9 +340,9 @@ fn routes_overrides_to_unique_owners_in_request_order() {
     ];
 
     assert_eq!(
-        runtime.apply_source_overrides(
+        guest.apply_source_overrides(
             &adapters,
-            &json!([{"key":"two","isEnabled":true}, {"key":"one","isEnabled":true},
+            json!([{"key":"two","isEnabled":true}, {"key":"one","isEnabled":true},
                     {"key":null,"name":"Legacy","isEnabled":true}])
             .as_array()
             .unwrap(),
@@ -341,7 +369,7 @@ fn routes_overrides_to_unique_owners_in_request_order() {
         ),
     ] {
         assert_eq!(
-            runtime
+            guest
                 .apply_source_overrides(&adapters, overrides.as_array().unwrap())
                 .unwrap_err(),
             error

@@ -110,7 +110,7 @@ impl VerifiedSeconds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{canonical, operation::Operation, operations::BUNDLED_SDK, Runtime};
+    use crate::{bundled_sdk::BUNDLED_SDK, canonical, operation::Operation, Runtime};
     const VIDEO: &str = "https://www.youtube.com/watch?v=fixture_123";
     const OTHER: &str = "https://www.youtube.com/watch?v=fixture_456";
     const ALIAS: &str = "https://youtu.be/fixture_123";

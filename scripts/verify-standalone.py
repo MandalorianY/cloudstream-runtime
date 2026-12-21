@@ -105,20 +105,13 @@ def main():
             env=environment,
             check=True,
         )
-        subprocess.run(
-            [
-                "cargo",
-                "test",
-                "--locked",
-                "-p",
-                "cloudstream-runtime",
-                "--bin",
-                "runtime-probe",
-            ],
-            cwd=runtime,
-            env=environment,
-            check=True,
-        )
+        for kind, target in [("--test", "architecture"), ("--bin", "runtime-probe")]:
+            subprocess.run(
+                ["cargo", "test", "--locked", "-p", "cloudstream-runtime", kind, target],
+                cwd=runtime,
+                env=environment,
+                check=True,
+            )
         subprocess.run(
             [
                 "cargo",

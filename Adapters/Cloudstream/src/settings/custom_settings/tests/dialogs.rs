@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn fragment_lookup_is_manager_scoped_and_tracks_duplicates_and_removal() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install(vm).unwrap();
     let first = new(vm, "Landroidx/fragment/app/FragmentManager;").unwrap();
@@ -86,7 +86,7 @@ fn dialog_fragment_callbacks_keep_secure_fields_and_persist_without_provider_ide
 
 #[test]
 fn dialog_content_with_layout_params_uses_the_settings_tree() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install(vm).unwrap();
     let host = activity(vm, &[]).unwrap();
@@ -150,7 +150,7 @@ fn dialog_content_with_layout_params_uses_the_settings_tree() {
 
 #[test]
 fn dialog_window_colors_are_exact_and_local_to_the_guest_window() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install(vm).unwrap();
     let context = activity(vm, &[]).unwrap();
@@ -213,7 +213,7 @@ fn dialog_window_colors_are_exact_and_local_to_the_guest_window() {
 
 #[test]
 fn browsing_activity_keeps_its_intent_and_owns_one_fragment_manager() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install_prompt_styles(vm).unwrap();
     let intent = vm.alloc_string("intent");
@@ -293,7 +293,7 @@ fn browsing_activity_keeps_its_intent_and_owns_one_fragment_manager() {
 
 #[test]
 fn tagged_browsing_transactions_keep_context_local_and_roll_back_unavailable_dialogs() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install_prompt_styles(vm).unwrap();
     let manager = allocate(vm, "Landroidx/fragment/app/FragmentManager;").unwrap();

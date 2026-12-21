@@ -290,7 +290,7 @@ fn portable_plugins_without_android_settings_keep_their_source_controls() {
 
 #[test]
 fn preference_switch_reads_persisted_value_after_reopening_and_respects_other_keys() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install(vm).unwrap();
     preference_fragments::install_controls(vm).unwrap();

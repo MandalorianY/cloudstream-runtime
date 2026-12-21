@@ -59,6 +59,22 @@ implements `ExtensionAdapter` and registers its dispatch and contract in
 platform policy. [Cloudstream v1](../Adapters/Cloudstream/Contracts/v1/README.md)
 owns its wire vocabulary. Swift models are one binding, not the specification.
 
+### Invocation ownership
+
+- Core binds host callbacks and execution limits to a fresh VM, maps VM faults,
+  and owns the thread-affine resumable driver. The bridge binds native results,
+  C buffers and callbacks; it does not allocate coroutine stacks or handle yields.
+- Catalog and stream execution borrow a guest with read-only provider handles
+  and GC roots. Source adapters instead borrow the VM, immutable provider order
+  and mutable enablement. Neither receives the full runtime or replay state.
+- The Cloudstream adapter opens an invocation session before dispatch. It checks
+  provider identity before applying transient source overrides. Discovery and
+  settings use the same registration reader; only activation combines their results.
+- Playback decides between a single guest lookup and independent source workers.
+  A race consumes the coordinator session before launching workers. Workers and
+  the serial fallback inherit the original absolute deadline. Settings removes
+  transient overrides before returning preference changes to the host.
+
 ## Apple exports
 
 See the [Apple integration guide](../Hosts/Apple/README.md). The following describes

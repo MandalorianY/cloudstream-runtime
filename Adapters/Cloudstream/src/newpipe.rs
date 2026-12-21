@@ -278,7 +278,7 @@ fn info(vm: &mut Vm, args: &[JValue]) -> ResultValue {
     for track in parsed.video {
         let url = vm.alloc_string(&track.url);
         if track.muxed && !parsed.audio.is_empty() {
-            crate::stream_callbacks::mark_muxed(vm, url)?;
+            crate::playback::mark_muxed(vm, url)?;
         }
         let mut fields = vec![
             url,

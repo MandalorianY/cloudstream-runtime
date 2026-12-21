@@ -1,9 +1,18 @@
 PYTHON ?= python3.14
 
-.PHONY: check test verify verify-ios build-ios
+.PHONY: check architecture-check architecture-report test verify verify-ios build-ios
 
 check:
+	@$(PYTHON) -m unittest discover -s Tests -p 'test_boundaries.py'
 	@$(PYTHON) scripts/check-boundaries.py
+	@$(MAKE) architecture-check
+
+architecture-check:
+	cargo test --locked -p cloudstream-runtime --test architecture
+
+ARCH_BASELINE ?= Tests/Architecture/complexity.json
+architecture-report:
+	cargo run --locked -p cloudstream-runtime --example architecture_report -- "$(ARCH_BASELINE)"
 
 .PHONY: sdk-build sdk-verify
 sdk-build:

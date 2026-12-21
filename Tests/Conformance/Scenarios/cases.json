@@ -3,6 +3,8 @@
     "archive::tests::live_snapshot_reuse_requires_identical_bytes",
     "provider_discovery::tests::combined_discovery_preserves_capabilities_sources_and_registration_order",
     "provider_discovery::tests::discovery_reads_each_name_once_and_preserves_wire_identity_and_source_keys",
+    "provider_discovery::tests::selected_identity_is_checked_against_fresh_registration_before_overrides",
+    "provider_discovery::tests::selected_identity_cannot_silently_follow_a_different_index",
     "provider_discovery::tests::combined_discovery_keeps_integrity_and_cancellation_checks",
     "boundary_tests::public_contract_matches_dispatch_and_fixture_across_both_entry_points"
   ],

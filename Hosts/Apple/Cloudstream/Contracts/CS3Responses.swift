@@ -4,6 +4,7 @@ struct RuntimeEnvelope<Value: Decodable & Sendable>: Decodable {
 	let value: Value?
 	let error: String?
 	let issue: RuntimeIssue?
+	let failure: String?
 }
 
 nonisolated struct CS3SourceDescriptor: Decodable {
@@ -75,14 +76,13 @@ nonisolated struct CS3Events: RuntimeHTTPBroker {
 
 	init<Payload: Decodable & Sendable>(
 		network: any RuntimeHTTPBroker,
-		events: AsyncStream<Payload>.Continuation,
-		transform: @escaping @Sendable (Payload) -> Payload = { $0 }
+		receive: @escaping @Sendable (Payload) -> Void
 	) {
-		self.init(network: network) { data in
+		self.init(network: network, deliver: { data in
 			if let event = try? JSONDecoder().decode(CS3Event<Payload>.self, from: data) {
-				events.yield(transform(event.runtimeEvent))
+				receive(event.runtimeEvent)
 			}
-		}
+		})
 	}
 
 	func submit(_ input: RuntimeTransportInput, finish: @escaping RuntimeTransportCompletion) {

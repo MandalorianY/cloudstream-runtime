@@ -1,4 +1,4 @@
-//! Provider discovery metadata and calls into registered providers and extractors.
+//! Catalog search and detail calls on a borrowed guest.
 use super::*;
 
 const LOAD_SIGNATURE: &str =
@@ -35,22 +35,25 @@ fn resolve_detail_url(vm: &mut Vm, receiver: JValue, original: JValue) -> Result
     Ok(if has_web_base { resolved } else { original })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DetailsMode {
+    Full,
+    Report { preferred_season: Option<i32> },
+    Season(i32),
+}
+
 impl Runtime {
     pub fn search(&mut self, index: usize, query: &str, page: i32) -> Result<Value, String> {
-        self.search_with_transport(index, query, page, None, || {})
+        self.guest()
+            .search_with_transport(index, query, page, None, || {})
     }
-    pub(super) fn begin_provider_operation(&mut self) {
-        // Nested interpreters can spend many DEX instructions on ordinary work.
-        // The VM checks the host deadline, cancellation, and memory throughout execution.
-        let vm = self.context.vm();
-        vm.budget = if vm.execution.deadline.is_some() {
-            i64::MAX
-        } else {
-            120_000_000
-        };
-        vm.execution.denied_http_bodies = 0;
-        self.collect_idle();
+    pub fn details(&mut self, index: usize, url: &str) -> Result<Value, String> {
+        self.guest()
+            .details_with_transport(index, url, None, DetailsMode::Full, || {})
     }
+}
+
+impl Guest<'_> {
     pub(super) fn search_with_transport(
         &mut self,
         index: usize,
@@ -59,7 +62,7 @@ impl Runtime {
         transport: Option<dexvm::vm::scheduler::Transport>,
         cancel: impl Fn(),
     ) -> Result<Value, String> {
-        let object = *self.providers.get(index).ok_or("provider unavailable")?;
+        let object = self.provider(index)?;
         self.begin_provider_operation();
         crate::newpipe::search_shorts::begin(self.context.vm());
         let query = self.context.vm().alloc_string(query);
@@ -85,22 +88,17 @@ impl Runtime {
         crate::newpipe::search_shorts::annotate(&mut response, &shorts);
         Ok(response)
     }
-    pub fn details(&mut self, index: usize, url: &str) -> Result<Value, String> {
-        self.details_with_transport(index, url, None, false, None, None, || {})
-    }
     pub(super) fn details_with_transport(
         &mut self,
         index: usize,
         url: &str,
         transport: Option<dexvm::vm::scheduler::Transport>,
-        report_details: bool,
-        preferred_season: Option<i32>,
-        scoped_season: Option<i32>,
+        mode: DetailsMode,
         cancel: impl Fn(),
     ) -> Result<Value, String> {
-        let object = *self.providers.get(index).ok_or("provider unavailable")?;
+        let object = self.provider(index)?;
         self.begin_provider_operation();
-        if scoped_season.is_some() && !self.supports_scoped_details(object) {
+        if matches!(mode, DetailsMode::Season(_)) && !self.supports_scoped_details(object) {
             return Ok(Value::Null);
         }
         let relative = is_relative_detail_url(url);
@@ -114,7 +112,7 @@ impl Runtime {
             } else {
                 url
             };
-            if let Some(season) = scoped_season {
+            if let DetailsMode::Season(season) = mode {
                 return vm.invoke_virtual_args(
                     receiver,
                     detail_callbacks::SCOPED_METHOD,
@@ -122,7 +120,7 @@ impl Runtime {
                     vec![url, JValue::Int(season), JValue::Null],
                 );
             }
-            if report_details {
+            if let DetailsMode::Report { preferred_season } = mode {
                 if let Some((signature, args)) =
                     detail_callbacks::invocation(vm, object, url, preferred_season)?
                 {
@@ -157,141 +155,12 @@ impl Runtime {
         Ok(response)
     }
     pub(super) fn supports_scoped_details(&mut self, object: u32) -> bool {
-        detail_callbacks::supports(
+        provider_discovery::supports(
             self.context.vm(),
             object,
             detail_callbacks::SCOPED_METHOD,
             detail_callbacks::SCOPED_SIGNATURE,
         )
-    }
-    pub(super) fn initialize_extractors(&mut self) -> Result<(), String> {
-        if self.extractors_registered {
-            return Ok(());
-        }
-        let roots = self
-            .context
-            .vm()
-            .ensure_class_by_desc("Lapp/cloudstream/ExtractorRoots;")
-            .map_err(|e| e.to_string())?;
-        let custom = self.context.vm().classes[roots as usize].statics.clone();
-        if custom.is_empty() {
-            // The SDK initializes its defaults on first use. Direct-link
-            // providers need no extractor registry or its class graph.
-            self.extractors_registered = true;
-            return Ok(());
-        }
-        self.context.vm().budget = 30_000_000;
-        // Cloudstream's SDK owns the extraction registry; register guest extractors
-        // into that same registry after its defaults have initialized.
-        let registry = self
-            .context
-            .vm()
-            .invoke_static(
-                "Lcom/lagradost/cloudstream3/utils/ExtractorApiKt;",
-                "getExtractorApis",
-                "()Lcom/lagradost/cloudstream3/utils/AtomicMutableList;",
-                vec![],
-            )
-            .map_err(|e| match e {
-                JvmError::Uncaught(id) => {
-                    let vm = self.context.vm();
-                    format!(
-                        "uncaught {} during extractor registration",
-                        vm.class_desc_str(vm.arena.objects[id as usize].class)
-                    )
-                }
-                _ => e.to_string(),
-            })?;
-        for extractor in custom {
-            self.context
-                .vm()
-                .invoke_virtual_args(registry, "add", "(Ljava/lang/Object;)Z", vec![extractor])
-                .map_err(|e| e.to_string())?;
-        }
-        self.extractors_registered = true;
-        Ok(())
-    }
-    /// Diagnostic CLI entry point: invokes the SDK's genuine registered extractor.
-    pub fn extract(&mut self, url: &str, referer: &str) -> Result<Value, String> {
-        self.initialize_extractors()?;
-        self.context.vm().budget = 30_000_000;
-        self.collect_idle();
-        let (subtitles, links) =
-            stream_callbacks::collectors(self.context.vm(), Default::default())
-                .map_err(|e| format!("{e:?}"))?;
-        let url = self.context.vm().alloc_string(url);
-        let referer = self.context.vm().alloc_string(referer);
-        self.context.vm().invoke_static("Lcom/lagradost/cloudstream3/utils/ExtractorApiKt;", "loadExtractor",
-            "(Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
-            vec![url, referer, subtitles, links, JValue::Null]).map_err(|e|e.to_string())?;
-        stream_callbacks::output(self.context.vm()).map_err(|e| format!("{e:?}"))
-    }
-    pub fn streams(
-        &mut self,
-        index: usize,
-        data: &str,
-        transport: dexvm::vm::scheduler::Transport,
-    ) -> Result<Value, String> {
-        self.streams_with_transport(index, data, Some(transport), Default::default(), || {})
-    }
-    pub(super) fn streams_with_transport(
-        &mut self,
-        index: usize,
-        data: &str,
-        transport: Option<dexvm::vm::scheduler::Transport>,
-        link_options: stream_callbacks::LinkOptions,
-        cancel: impl Fn(),
-    ) -> Result<Value, String> {
-        let object = *self.providers.get(index).ok_or("provider unavailable")?;
-        self.initialize_extractors()?;
-        // The scheduler protects objects that predate the lookup. Release
-        // setup temporaries before its first guest job takes that snapshot.
-        self.begin_provider_operation();
-        let mode = link_options.guest_mode;
-        let (subtitles, links) = stream_callbacks::collectors(self.context.vm(), link_options)
-            .map_err(|e| format!("{e:?}"))?;
-        let data = self.context.vm().alloc_string(data);
-        let args = vec![data, JValue::Int(0), subtitles, links, JValue::Null];
-        let signature = "(Ljava/lang/String;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;";
-        let execution = if let Some(transport) = transport {
-            let vm = self.context.vm();
-            vm.enable_guest_loopback();
-            dexvm::vm::scheduler::run(vm, transport, cancel, move |vm| {
-                let result =
-                    vm.invoke_virtual_args(JValue::Obj(object), "loadLinks", signature, args);
-                if matches!(
-                    mode,
-                    guest_playlists::Mode::Serve { .. } | guest_playlists::Mode::Probe
-                ) && result.is_ok()
-                {
-                    stream_callbacks::serve_after_load(vm, mode);
-                }
-                result
-            })
-        } else {
-            self.context
-                .invoke_on(object, "loadLinks", signature, &args)
-        };
-        let error = execution.err().map(|error| self.execution_error(error));
-        self.collect_idle();
-        let mut output =
-            stream_callbacks::output(self.context.vm()).map_err(|e| format!("{e:?}"))?;
-        if let Some(error) = error {
-            if output["links"]
-                .as_array()
-                .is_some_and(|links| !links.is_empty())
-            {
-                // Preserve genuine callback results when a later source is incompatible.
-                output["partial"] = json!(true);
-            } else {
-                return Err(format!(
-                    "{}; recent methods: {:?}",
-                    error,
-                    self.context.vm().recent_methods()
-                ));
-            }
-        }
-        Ok(output)
     }
 }
 
@@ -299,7 +168,7 @@ impl Runtime {
 fn detail_loaders_resolve_relative_urls_without_changing_provider_data() {
     let mut runtime = Runtime::open_with_libraries(
         include_bytes!("../../../Tests/Fixtures/catalog.cs3"),
-        crate::operations::BUNDLED_SDK,
+        crate::bundled_sdk::BUNDLED_SDK,
         "Lapp/cloudstream/CatalogFixture;",
     )
     .unwrap();
@@ -352,12 +221,18 @@ fn detail_loaders_resolve_relative_urls_without_changing_provider_data() {
         ("provider:show/42", "provider:show/42"),
     ] {
         assert_eq!(runtime.details(0, locator).unwrap(), expected);
-        for season in [None, Some(1)] {
+        for mode in [
+            DetailsMode::Report {
+                preferred_season: None,
+            },
+            DetailsMode::Season(1),
+        ] {
             let transport: dexvm::vm::scheduler::Transport =
                 std::sync::Arc::new(|_| panic!("the fixture must not perform HTTP"));
             assert_eq!(
                 runtime
-                    .details_with_transport(0, locator, Some(transport), true, None, season, || {})
+                    .guest()
+                    .details_with_transport(0, locator, Some(transport), mode, || {})
                     .unwrap(),
                 expected
             );

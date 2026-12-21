@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn input_types_and_forward_focus_are_per_view_not_name_based() {
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install(vm).unwrap();
     let field = new(vm, "Landroid/widget/EditText;").unwrap();
@@ -46,7 +46,7 @@ fn input_types_and_forward_focus_are_per_view_not_name_based() {
 #[test]
 fn password_transformation_masks_existing_text_without_clearing_it() {
     const SECRET: &str = "dummy-private-fixture-input";
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install(vm).unwrap();
     let field = new(vm, "Landroid/widget/EditText;").unwrap();
@@ -108,7 +108,7 @@ fn autocomplete_keeps_free_text_and_selects_suggestions_once() {
     const WATCHER: &str = "Lapp/cloudstream/AutocompleteFixtureWatcher;";
     const SET_ADAPTER: &str = "(Landroid/widget/ListAdapter;)V";
     const SECRET: &str = "private-dummy-fixture";
-    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::operations::BUNDLED_SDK).unwrap();
+    let mut runtime = crate::Runtime::prepare(PACKAGE, crate::bundled_sdk::BUNDLED_SDK).unwrap();
     let vm = runtime.context.vm();
     install(vm).unwrap();
     let host = activity(vm, &[]).unwrap();

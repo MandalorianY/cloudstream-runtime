@@ -33,3 +33,6 @@ path = "src/bin/runtime-probe/main.rs"
 [[example]]
 name = "reference"
 path = "../Hosts/Reference/main.rs"
+
+[dev-dependencies]
+archunit = "=0.0.9"

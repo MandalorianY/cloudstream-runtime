@@ -25,6 +25,19 @@ checkout, developer-specific paths, signing identity, live provider, network
 credentials or Apple SDK for portable tests. When embedded, also follow the
 consumer's instructions for changes outside the runtime.
 
+## Design and check dependency direction
+
+Sketch the data shape, state owner and smallest caller interface before adding
+a boundary. Remove obsolete paths first. If two fixes fail the same check, test
+their shared assumption before trying a third. For contested changes use the
+[design and review workflow](Tests/Architecture/README.md).
+
+Run `make architecture-check` before and after a Rust boundary change. Pair
+new [rules](Bridge/tests/architecture.rs) with a forbidden edge in the
+[control workspace](Bridge/tests/architecture/controls.rs). Fix the dependency,
+not the selector. Use `make architecture-report` to investigate coupling and
+complexity, and `make check` for the combined manifest, host and Rust gate.
+
 ## Find the owner
 
 Trace requests from host to bridge to adapter to core to VM. Trace results

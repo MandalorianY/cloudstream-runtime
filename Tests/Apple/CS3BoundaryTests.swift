@@ -32,7 +32,8 @@ struct CS3BoundaryTests {
 		func request(
 			_ operation: CS3Operation,
 			serving: Bool = false,
-			sources: [CS3SourceOverride]? = nil
+			sources: [CS3SourceOverride]? = nil,
+			provider: CS3ProviderSelection = .package
 		) -> CS3Request<String, String> {
 			CS3Request(
 				pluginClass: CS3Manifest.descriptor(for: "fixture.Plugin"),
@@ -41,7 +42,7 @@ struct CS3BoundaryTests {
 				supportsGuestMedia: true,
 				guestPlan: serving ? plan : nil,
 				preferredSeason: nil,
-				provider: 0,
+				provider: provider,
 				query: nil,
 				page: 1,
 				sourceOverrides: sources,
@@ -62,12 +63,16 @@ struct CS3BoundaryTests {
 		#expect(request(.home).reportHome && request(.home).guestMedia == nil)
 		#expect(request(.details).reportDetails && !request(.details).reportLinks)
 		#expect(request(.preferences).pluginClass == "Lfixture/Plugin;")
+		#expect(request(.discover).providerIdentity == nil)
 		let edits = [
 			CS3SourceOverride(key: "first", name: "First", isEnabled: false, primaryURL: nil, backupURLs: nil),
 			CS3SourceOverride(key: "second", name: "Second", isEnabled: true, primaryURL: nil, backupURLs: [])
 		]
-		let data = try? JSONEncoder().encode(request(.sources, sources: edits))
+		let provider = CS3ProviderSelection(index: 2, identity: #"["Fixture",0]"#)
+		let data = try? JSONEncoder().encode(request(.sources, sources: edits, provider: provider))
 		let wire = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+		#expect(wire?["provider"] as? Int == provider.index)
+		#expect(wire?["providerIdentity"] as? String == provider.identity)
 		let sources = wire?["sourceOverrides"] as? [[String: Any]]
 		#expect(sources?.count == 2)
 		#expect(sources?.first?["primaryURL"] == nil && sources?.first?["backupURLs"] == nil)

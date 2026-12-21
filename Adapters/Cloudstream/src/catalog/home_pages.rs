@@ -91,8 +91,11 @@ fn home_batches_preserve_global_row_indices_and_limit_fanout() {
 
 impl Runtime {
     pub fn home(&mut self, index: usize, page: i32) -> Result<Value, String> {
-        self.home_with_transport(index, page, None, false, || {})
+        self.guest()
+            .home_with_transport(index, page, None, false, || {})
     }
+}
+impl Guest<'_> {
     pub(super) fn home_with_transport(
         &mut self,
         index: usize,
@@ -101,7 +104,7 @@ impl Runtime {
         report: bool,
         cancel: impl Fn(),
     ) -> Result<Value, String> {
-        let object = *self.providers.get(index).ok_or("provider unavailable")?;
+        let object = self.provider(index)?;
         self.begin_provider_operation();
         let rows = self
             .context
@@ -381,6 +384,7 @@ mod tests {
             captured.lock().unwrap().push(event["runtimeEvent"].clone());
         }));
         let response = runtime
+            .guest()
             .home_with_transport(0, 2, Some(transport), true, || {})
             .unwrap();
         let arrivals = arrivals.lock().unwrap();

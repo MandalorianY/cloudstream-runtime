@@ -20,7 +20,7 @@ struct SnapshotAdapter {
 }
 
 pub(super) fn discover(
-    runtime: &mut Runtime,
+    runtime: &mut SourceGuest<'_>,
 ) -> Result<Vec<Box<dyn SourceSettingsAdapter>>, String> {
     let states = candidates(
         runtime,
@@ -62,7 +62,7 @@ pub(super) fn discover(
 }
 
 fn call(
-    runtime: &mut Runtime,
+    runtime: &mut SourceGuest<'_>,
     object: u32,
     method: &str,
     signature: &str,
@@ -74,7 +74,7 @@ fn call(
         .map_err(|error| error.to_string())
 }
 
-fn string(runtime: &mut Runtime, object: u32, method: &str) -> Result<String, String> {
+fn string(runtime: &mut SourceGuest<'_>, object: u32, method: &str) -> Result<String, String> {
     let value = call(runtime, object, method, STRING, &[])?;
     encoded(runtime, value)?
         .as_str()
@@ -83,7 +83,7 @@ fn string(runtime: &mut Runtime, object: u32, method: &str) -> Result<String, St
         .ok_or_else(|| format!("invalid {method} result"))
 }
 
-fn default_backups_getter(runtime: &mut Runtime, object: u32) -> Option<String> {
+fn default_backups_getter(runtime: &mut SourceGuest<'_>, object: u32) -> Option<String> {
     let vm = runtime.context.vm();
     let mut class = Some(vm.arena.objects[object as usize].class);
     while let Some(id) = class {
@@ -101,7 +101,7 @@ fn default_backups_getter(runtime: &mut Runtime, object: u32) -> Option<String> 
     None
 }
 
-fn sources(runtime: &mut Runtime, registry: u32) -> Result<Vec<Source>, String> {
+fn sources(runtime: &mut SourceGuest<'_>, registry: u32) -> Result<Vec<Source>, String> {
     let JValue::Obj(collection) = call(runtime, registry, "getSources", LIST, &[])? else {
         return Err("invalid source registry".into());
     };
@@ -138,7 +138,7 @@ fn sources(runtime: &mut Runtime, registry: u32) -> Result<Vec<Source>, String> 
 }
 
 impl SnapshotAdapter {
-    fn snapshot(&self, runtime: &mut Runtime) -> Result<Value, String> {
+    fn snapshot(&self, runtime: &mut SourceGuest<'_>) -> Result<Value, String> {
         let snapshot = call(runtime, self.state, "snapshot", MAP, &[])?;
         encoded(runtime, snapshot)
     }
@@ -185,7 +185,7 @@ impl Source {
 }
 
 impl SourceSettingsAdapter for SnapshotAdapter {
-    fn read(&self, runtime: &mut Runtime) -> Result<Value, String> {
+    fn read(&self, runtime: &mut SourceGuest<'_>) -> Result<Value, String> {
         let snapshot = self.snapshot(runtime)?;
         if snapshot.as_object().map(serde_json::Map::len) != Some(self.sources.len()) {
             return Err("source registry differs from settings snapshot".into());
@@ -197,7 +197,7 @@ impl SourceSettingsAdapter for SnapshotAdapter {
             .map(Value::Array)
     }
 
-    fn apply(&self, runtime: &mut Runtime, edit: &SourceEdit<'_>) -> Result<(), String> {
+    fn apply(&self, runtime: &mut SourceGuest<'_>, edit: &SourceEdit<'_>) -> Result<(), String> {
         let source = self
             .sources
             .iter()
@@ -266,58 +266,4 @@ impl SourceSettingsAdapter for SnapshotAdapter {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use extension_runtime_core::HostCapabilities;
-
-    #[test]
-    fn snapshot_sources_can_be_discovered_and_configured_by_stable_id() {
-        let package =
-            include_bytes!("../../../../../Tests/Fixtures/extension-settings-fixture.dex");
-        let host = HostCapabilities::default();
-        let mut request = json!({
-            "pluginClass": "Lapp/cloudstream/GenericSettingsFixture$SnapshotPlugin;",
-            "operation": "sources",
-            "useBundledSDK": true,
-        });
-        let discovered = crate::operations::execute(package, &[], &request, &host).unwrap();
-        let first = &discovered["value"][0];
-        assert_eq!(first["key"], "one");
-        assert_eq!(first["name"], "First Source");
-        assert_eq!(first["primaryURL"], "https://current.example");
-        assert_eq!(first["backupURLs"], json!(["https://mirror.example"]));
-
-        let mut edited = first.clone();
-        edited["isEnabled"] = json!(false);
-        edited["primaryURL"] = json!("https://custom.example");
-        edited["backupURLs"] = json!([]);
-        request["sourceOverrides"] = json!([edited.clone()]);
-        let configured = crate::operations::execute(package, &[], &request, &host).unwrap();
-        assert_eq!(configured["value"][0], edited);
-        assert_eq!(configured["value"][1], discovered["value"][1]);
-    }
-
-    #[test]
-    fn sources_rejects_an_acknowledged_but_ignored_override() {
-        use extension_runtime_core::{status::Status, ExtensionAdapter};
-
-        let package =
-            include_bytes!("../../../../../Tests/Fixtures/extension-settings-fixture.dex");
-        let host = HostCapabilities::default();
-        let mut request = json!({
-            "pluginClass": "Lapp/cloudstream/GenericSettingsFixture$SnapshotPlugin;",
-            "operation": "sources",
-            "sourceOverrides": [{"key":"one","name":"First Source","isEnabled":true,
-                "primaryURL":"https://ignored.example","backupURLs":["https://mirror.example"]}],
-            "useBundledSDK": true,
-        });
-        let failure = crate::operations::CloudstreamAdapter
-            .execute(package, &[], &request.to_string(), &host)
-            .unwrap_err();
-        assert_eq!(failure.code, Status::ProviderFailure);
-        assert_eq!(failure.message, "extension rejected source settings");
-
-        request["operation"] = json!("describe");
-        assert!(crate::operations::execute(package, &[], &request, &host).is_ok());
-    }
-}
+mod tests;
