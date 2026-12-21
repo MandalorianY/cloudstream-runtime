@@ -5,15 +5,33 @@ use super::{intent::existing_native, *};
 /// Percent-encode like `Uri.encode`: everything but letters, digits and
 /// `-_.!~*'()` becomes %XX.
 pub(super) fn uri_encode_impl(s: &str) -> String {
+    encode_allowing(s, "")
+}
+
+fn encode_allowing(s: &str, allow: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for &b in s.as_bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(b as char);
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() || "-_.!~*'()".contains(c) || allow.contains(c) {
+            out.push(c);
         } else {
-            out.push_str(percent_encoding::percent_encode_byte(b));
+            for b in c.encode_utf8(&mut [0; 4]).bytes() {
+                out.push_str(percent_encoding::percent_encode_byte(b));
+            }
         }
     }
     out
+}
+
+pub(super) fn uri_encode(vm: &mut Vm, args: &[JValue]) -> R {
+    if args[0].is_null_ref() {
+        return Ok(JValue::Null);
+    }
+    let input = jstr(vm, args[0])?;
+    let allow = match args.get(1) {
+        Some(&v) if !v.is_null_ref() => jstr(vm, v)?,
+        _ => String::new(),
+    };
+    Ok(vm.alloc_owned_string(encode_allowing(&input, &allow)))
 }
 
 pub(crate) fn percent_decode(s: &str) -> String {
@@ -48,14 +66,13 @@ pub(super) fn uri_builder_append_query(vm: &mut Vm, args: &[JValue]) -> R {
     let Native::URI(s) = uri_builder_mut(vm, args[0])? else {
         unreachable!("payload installed by uri_builder_mut")
     };
-    if s.contains('?') {
-        s.push('&');
-    } else {
-        s.push('?');
-    }
-    s.push_str(&key);
-    s.push('=');
-    s.push_str(&value);
+    let end = s.find('#').unwrap_or(s.len());
+    let separator = match s[..end].split_once('?') {
+        None => "?",
+        Some((_, "")) => "",
+        Some(_) => "&",
+    };
+    s.insert_str(end, &format!("{separator}{key}={value}"));
     Ok(args[0])
 }
 
@@ -69,10 +86,9 @@ pub(super) fn uri_builder_append_segment(vm: &mut Vm, args: &[JValue], encoded: 
     let Native::URI(s) = uri_builder_mut(vm, args[0])? else {
         unreachable!("payload installed by uri_builder_mut")
     };
-    if !s.is_empty() && !s.ends_with('/') {
-        s.push('/');
-    }
-    s.push_str(&segment);
+    let end = s.find(['?', '#']).unwrap_or(s.len());
+    let slash = if s[..end].ends_with('/') { "" } else { "/" };
+    s.insert_str(end, &format!("{slash}{segment}"));
     Ok(args[0])
 }
 
@@ -123,69 +139,115 @@ pub(super) fn uri_from_file(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) struct UriParts {
-    host: Option<String>,
-    pub(super) path: String,
+    pub(super) authority: Option<String>,
+    pub(super) path: Option<String>,
     pub(super) query: Option<String>,
+    pub(super) fragment: Option<String>,
+}
+
+fn scheme_and_rest(source: &str) -> (Option<&str>, &str) {
+    match source.split_once(':') {
+        Some((scheme, rest)) if !scheme.contains(['/', '?', '#']) => (Some(scheme), rest),
+        _ => (None, source),
+    }
 }
 
 pub(super) fn uri_parts_of(vm: &mut Vm, v: JValue) -> Result<UriParts, NatErr> {
     let s = uri_string_of(vm, v)?;
-    let before_fragment = s.split_once('#').map_or(&*s, |(a, _)| a);
-    let (before_query, query) = match before_fragment.split_once('?') {
-        Some((a, b)) => (a, Some(b.to_string())),
-        None => (before_fragment, None),
+    let (scheme, rest) = scheme_and_rest(&s);
+    let (rest, fragment) = rest
+        .split_once('#')
+        .map_or((rest, None), |(a, b)| (a, Some(b.to_owned())));
+    if scheme.is_some() && !rest.starts_with('/') {
+        return Ok(UriParts {
+            authority: None,
+            path: None,
+            query: None,
+            fragment,
+        });
+    }
+    let (rest, query) = rest
+        .split_once('?')
+        .map_or((rest, None), |(a, b)| (a, Some(b.to_owned())));
+    let (authority, path) = match rest.strip_prefix("//") {
+        Some(r) => {
+            let end = r.find('/').unwrap_or(r.len());
+            (Some(r[..end].to_owned()), &r[end..])
+        }
+        None => (None, rest),
     };
-    let rest = before_query
-        .split_once(':')
-        .map_or(before_query, |(_, b)| b);
-    let (host, path) = match rest.strip_prefix("//") {
-        Some(r) => match r.split_once('/') {
-            Some((h, p)) => (Some(h.to_string()), format!("/{p}")),
-            None => (Some(r.to_string()), String::new()),
-        },
-        None => (None, rest.to_string()),
-    };
-    Ok(UriParts { host, path, query })
+    Ok(UriParts {
+        authority,
+        path: Some(path.to_owned()),
+        query,
+        fragment,
+    })
+}
+
+impl UriParts {
+    pub(super) fn host_port(&self) -> (Option<&str>, i32) {
+        let Some(authority) = self.authority.as_deref() else {
+            return (None, -1);
+        };
+        let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        match host.rsplit_once(':') {
+            Some((h, p)) if p.bytes().all(|b| b.is_ascii_digit()) => {
+                (Some(h), p.parse().unwrap_or(-1))
+            }
+            _ => (Some(host), -1),
+        }
+    }
+
+    pub(super) fn segments(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.path
+            .as_deref()
+            .unwrap_or_default()
+            .split('/')
+            .filter(|s| !s.is_empty())
+    }
 }
 
 pub(super) fn uri_get_scheme(vm: &mut Vm, args: &[JValue]) -> R {
     let source = uri_string_of(vm, args[0])?;
-    match source.split_once(':') {
-        Some((scheme, _)) if !scheme.contains(['/', '?', '#']) => Ok(new_str(vm, scheme)),
-        _ => Ok(JValue::Null),
-    }
+    Ok(scheme_and_rest(&source)
+        .0
+        .map_or(JValue::Null, |s| new_str(vm, s)))
 }
 
-pub(super) fn uri_get_host(vm: &mut Vm, args: &[JValue]) -> R {
-    match uri_parts_of(vm, args[0])?.host {
-        Some(host) => Ok(new_str(vm, &host)),
-        None => Ok(JValue::Null),
-    }
+pub(super) fn uri_component(
+    vm: &mut Vm,
+    v: JValue,
+    select: impl FnOnce(&UriParts) -> Option<&str>,
+    encoded: bool,
+) -> R {
+    let parts = uri_parts_of(vm, v)?;
+    Ok(match select(&parts) {
+        None => JValue::Null,
+        Some(text) if encoded => new_str(vm, text),
+        Some(text) => vm.alloc_owned_string(percent_decode(text)),
+    })
 }
 
-pub(super) fn uri_get_encoded_query(vm: &mut Vm, args: &[JValue]) -> R {
-    match uri_parts_of(vm, args[0])?.query {
-        Some(query) => Ok(new_str(vm, &query)),
-        None => Ok(JValue::Null),
-    }
+pub(super) fn uri_path_segments(vm: &mut Vm, args: &[JValue]) -> R {
+    let parts = uri_parts_of(vm, args[0])?;
+    let segments = parts
+        .segments()
+        .map(|s| vm.alloc_owned_string(percent_decode(s)))
+        .collect();
+    uri_query::immutable_strings(vm, segments)
+}
+
+pub(super) fn uri_port(vm: &mut Vm, args: &[JValue]) -> R {
+    Ok(JValue::Int(uri_parts_of(vm, args[0])?.host_port().1))
 }
 
 pub(super) fn uri_get_query_parameter(vm: &mut Vm, args: &[JValue]) -> R {
-    let uri = uri_string_of(vm, args[0])?;
-    if uri
-        .split_once(':')
-        .is_some_and(|(_, rest)| !rest.starts_with('/'))
-    {
-        return Err(uoe(vm, "query parameters require a hierarchical URI"));
-    }
+    let query = uri_query::checked_query(vm, args[0])?;
     if args[1].is_null_ref() {
         return Err(npe(vm));
     }
     let key = uri_encode_impl(&jstr(vm, args[1])?);
-    let Some(query) = uri_parts_of(vm, args[0])?
-        .query
-        .filter(|value| !value.is_empty())
-    else {
+    let Some(query) = query.filter(|value| !value.is_empty()) else {
         return Ok(JValue::Null);
     };
     for pair in query.split('&') {
@@ -195,4 +257,85 @@ pub(super) fn uri_get_query_parameter(vm: &mut Vm, args: &[JValue]) -> R {
         }
     }
     Ok(JValue::Null)
+}
+
+#[test]
+fn uri_components_keep_encoded_separators_and_split_authority() {
+    with_vm(|vm| {
+        let uri = alloc(
+            vm,
+            "Landroid/net/Uri;",
+            Native::URI("https://a%20b:pwd@[::1]:8443/a/b%2Fc//?q=x%23y+z#part%201".into()),
+        )
+        .unwrap();
+        for (method, expected) in [
+            ("getHost", "[::1]"),
+            ("getAuthority", "a b:pwd@[::1]:8443"),
+            ("getLastPathSegment", "b/c"),
+            ("getQuery", "q=x#y+z"),
+            ("getFragment", "part 1"),
+        ] {
+            let got = vm
+                .invoke_virtual(uri, method, "()Ljava/lang/String;")
+                .unwrap();
+            assert_eq!(peek_str(vm, got), Some(expected), "{method}");
+        }
+        assert_eq!(
+            vm.invoke_virtual(uri, "getPort", "()I").unwrap(),
+            JValue::Int(8443)
+        );
+        let list = vm
+            .invoke_virtual(uri, "getPathSegments", "()Ljava/util/List;")
+            .unwrap();
+        let segments = coll_elems(vm, list).unwrap();
+        assert_eq!(
+            segments
+                .iter()
+                .map(|&v| peek_str(vm, v))
+                .collect::<Vec<_>>(),
+            [Some("a"), Some("b/c")]
+        );
+    });
+}
+
+#[test]
+fn uri_builder_keeps_query_and_fragment_after_path() {
+    with_vm(|vm| {
+        let uri = alloc(
+            vm,
+            "Landroid/net/Uri;",
+            Native::URI("//example.org:8080/a?next=a:b#frag".into()),
+        )
+        .unwrap();
+        let key = vm.alloc_string("next");
+        let value = uri_get_query_parameter(vm, &[uri, key]).unwrap();
+        assert_eq!(peek_str(vm, value), Some("a:b"));
+        let builder = vm
+            .invoke_virtual(uri, "buildUpon", "()Landroid/net/Uri$Builder;")
+            .unwrap();
+        let path = vm.alloc_string("b/c");
+        uri_builder_append_segment(vm, &[builder, path], false).unwrap();
+        uri_builder_append_query(vm, &[builder, key, path]).unwrap();
+        assert_eq!(
+            uri_string_of(vm, builder).unwrap(),
+            "//example.org:8080/a/b%2Fc?next=a:b&next=b%2Fc#frag"
+        );
+    });
+}
+
+#[test]
+fn uri_encode_allows_selected_characters() {
+    with_vm(|vm| {
+        let text = vm.alloc_string("a/b +é");
+        let allow = vm.alloc_string("/é");
+        let encoded = vm
+            .invoke_static(
+                "Landroid/net/Uri;",
+                "encode",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                vec![text, allow],
+            )
+            .unwrap();
+        assert_eq!(peek_str(vm, encoded), Some("a/b%20%2Bé"));
+    });
 }

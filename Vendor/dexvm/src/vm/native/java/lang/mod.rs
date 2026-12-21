@@ -22,6 +22,7 @@ mod character;
 mod class;
 mod classloader;
 mod double;
+#[path = "enum.rs"]
 mod r#enum;
 mod float;
 mod generic_type;

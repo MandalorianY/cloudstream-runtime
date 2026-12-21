@@ -67,6 +67,34 @@ pub(super) fn size(vm: &mut Vm, a: &[JValue]) -> R {
     Ok(JValue::Int(entries.len() as i32))
 }
 
+pub(super) fn max_size(vm: &mut Vm, a: &[JValue]) -> R {
+    require_payload!(vm, a[0] => Native::Lru { capacity, .. });
+    Ok(JValue::Int(*capacity as i32))
+}
+
+pub(super) fn resize(vm: &mut Vm, a: &[JValue]) -> R {
+    let limit = a[1].as_int();
+    if limit <= 0 {
+        return Err(iae(vm, "maxSize must be positive"));
+    }
+    require_payload!(mut vm, a[0] => Native::Lru { capacity, .. });
+    *capacity = limit as usize;
+    trim(vm, a)
+}
+
+pub(super) fn trim(vm: &mut Vm, a: &[JValue]) -> R {
+    let limit = a[1].as_int().max(0) as usize;
+    require_payload!(mut vm, a[0] => Native::Lru { entries, .. });
+    entries.drain(..entries.len().saturating_sub(limit));
+    Ok(JValue::Null)
+}
+
+pub(super) fn snapshot(vm: &mut Vm, a: &[JValue]) -> R {
+    require_payload!(vm, a[0] => Native::Lru { entries, .. });
+    let items = entries.clone();
+    alloc(vm, "Ljava/util/LinkedHashMap;", Native::Map(items))
+}
+
 pub(super) fn clear(vm: &mut Vm, a: &[JValue]) -> R {
     require_payload!(mut vm, a[0] => Native::Lru { entries, .. });
     entries.clear();
@@ -92,4 +120,34 @@ mod tests {
         clear(&mut vm, &[cache]).unwrap();
         assert_eq!(size(&mut vm, &[cache]).unwrap(), JValue::Int(0));
     }
+}
+
+#[test]
+fn resizing_evicts_in_access_order_and_snapshot_is_independent() {
+    with_vm(|vm| {
+        let cache = opaque_inst(vm, "Landroid/util/LruCache;");
+        init(vm, &[cache, JValue::Int(2)]).unwrap();
+        let [a, b] = ["a", "b"].map(|s| vm.alloc_string(s));
+        put(vm, &[cache, a, b]).unwrap();
+        put(vm, &[cache, b, a]).unwrap();
+        get(vm, &[cache, a]).unwrap();
+        let snapshot = vm
+            .invoke_virtual(cache, "snapshot", "()Ljava/util/Map;")
+            .unwrap();
+        vm.invoke_virtual_args(cache, "resize", "(I)V", vec![JValue::Int(1)])
+            .unwrap();
+        assert_eq!(get(vm, &[cache, b]).unwrap(), JValue::Null);
+        assert_eq!(get(vm, &[cache, a]).unwrap(), b);
+        assert!(matches!(payload(vm,snapshot),Some(Native::Map(items)) if items==&[(b,a),(a,b)]));
+        vm.invoke_virtual_args(cache, "trimToSize", "(I)V", vec![JValue::Int(0)])
+            .unwrap();
+        assert_eq!(size(vm, &[cache]).unwrap(), JValue::Int(0));
+        assert_eq!(
+            vm.invoke_virtual(cache, "maxSize", "()I").unwrap(),
+            JValue::Int(1)
+        );
+        assert!(vm
+            .invoke_virtual_args(cache, "resize", "(I)V", vec![JValue::Int(0)])
+            .is_err());
+    });
 }

@@ -83,21 +83,6 @@ pub(crate) fn prim_name(b: u8) -> String {
     }
 }
 
-pub(crate) fn prim_code(name: &str) -> String {
-    match name {
-        "byte" => "B".to_string(),
-        "char" => "C".to_string(),
-        "double" => "D".to_string(),
-        "float" => "F".to_string(),
-        "int" => "I".to_string(),
-        "long" => "J".to_string(),
-        "short" => "S".to_string(),
-        "boolean" => "Z".to_string(),
-        "void" => "V".to_string(),
-        _ => name.to_string(),
-    }
-}
-
 pub(crate) fn simple_name_of(desc: &str) -> String {
     let mut dims = 0;
     let mut rest = desc;
@@ -127,14 +112,18 @@ pub(crate) fn class_cop(vm: &Vm, v: JValue) -> Option<&ClassOrPrim> {
     }
 }
 
-pub(crate) fn class_get_name(vm: &mut Vm, args: &[JValue]) -> R {
+fn class_get_name<const CANONICAL: bool>(vm: &mut Vm, args: &[JValue]) -> R {
     let Some(cop) = class_cop(vm, args[0]) else {
         return Err(npe(vm));
     };
     let name = match cop {
         ClassOrPrim::Class(c) => {
             let desc = vm.str_of(vm.classes[*c as usize].descriptor);
-            desc_to_java_name(desc)
+            if !CANONICAL && desc.starts_with('[') {
+                desc.replace('/', ".")
+            } else {
+                desc_to_java_name(desc)
+            }
         }
         ClassOrPrim::Primitive(b) => prim_name(*b),
     };
@@ -330,40 +319,39 @@ pub(crate) fn class_get_class_loader(vm: &mut Vm, _args: &[JValue]) -> R {
 
 pub(crate) fn class_for_name(vm: &mut Vm, args: &[JValue]) -> R {
     let name = jstr(vm, args[0])?;
-    if matches!(
-        name.as_str(),
-        "byte" | "char" | "double" | "float" | "int" | "long" | "short" | "boolean" | "void"
-    ) {
-        return vm
-            .primitive_class_obj(prim_code(&name).as_bytes()[0])
-            .map_err(nat_fatal);
+    // Class.forName takes binary names. An array class also requires its
+    // element class to exist, but must not run the element initializer.
+    let element = name.trim_start_matches('[');
+    let dimensions = name.len() - element.len();
+    let missing =
+        |vm: &mut Vm| guest_exception(vm, "Ljava/lang/ClassNotFoundException;", name.as_str());
+    if name.contains('/') || dimensions > 255 || element.contains('[') || element.is_empty() {
+        return Err(missing(vm));
     }
-    let desc = if name.starts_with('[') {
-        name
-    } else if name.ends_with("[]") {
-        let dims = name.matches("[]").count();
-        let base = name.trim_end_matches("[]");
-        let elem = if matches!(
-            base,
-            "byte" | "char" | "double" | "float" | "int" | "long" | "short" | "boolean" | "void"
-        ) {
-            prim_code(base)
-        } else {
-            format!("L{};", base.replace('.', "/"))
-        };
-        format!("{}{}", "[".repeat(dims), elem)
-    } else {
-        format!("L{};", name.replace('.', "/"))
-    };
-    let class = match vm.ensure_class_by_desc(&desc) {
-        Ok(class) => class,
-        Err(JvmError::MissingClass(_)) => {
-            return Err(guest_exception(
-                vm,
-                "Ljava/lang/ClassNotFoundException;",
-                desc,
-            ))
+    let desc = if dimensions == 0 {
+        if name.contains(';') {
+            return Err(missing(vm));
         }
+        format!("L{};", name.replace('.', "/"))
+    } else {
+        if let Some(binary) = element.strip_prefix('L').and_then(|s| s.strip_suffix(';')) {
+            if binary.is_empty() || binary.contains(';') {
+                return Err(missing(vm));
+            }
+            let component = element.replace('.', "/");
+            match vm.check_class_linkage(&component) {
+                Ok(_) => {}
+                Err(JvmError::MissingClass(_)) => return Err(missing(vm)),
+                Err(error) => return Err(nat_fatal(error)),
+            }
+        } else if !matches!(element, "Z" | "B" | "S" | "C" | "I" | "J" | "F" | "D") {
+            return Err(missing(vm));
+        }
+        name.replace('.', "/")
+    };
+    let class = match vm.check_class_linkage(&desc) {
+        Ok(class) => class,
+        Err(JvmError::MissingClass(_)) => return Err(missing(vm)),
         Err(error) => return Err(nat_fatal(error)),
     };
     if args.len() == 1 || args[1].as_int() != 0 {
@@ -479,9 +467,9 @@ pub(crate) fn class_get_enum_constants(vm: &mut Vm, args: &[JValue]) -> R {
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     ["Ljava/lang/Class;"]
         instance "getEnumConstants" "()[Ljava/lang/Object;" => class_get_enum_constants;
-        instance "getName" "()Ljava/lang/String;" => class_get_name;
+        instance "getName" "()Ljava/lang/String;" => class_get_name::<false>;
         instance "getSimpleName" "()Ljava/lang/String;" => class_get_simple_name;
-        instance "getCanonicalName" "()Ljava/lang/String;" => class_get_name;
+        instance "getCanonicalName" "()Ljava/lang/String;" => class_get_name::<true>;
         instance "toString" "()Ljava/lang/String;" => class_to_string;
         instance "isInstance" "(Ljava/lang/Object;)Z" => class_is_instance;
         instance "isArray" "()Z" => class_is_array;
@@ -530,4 +518,40 @@ mod tests {
         let class = vm.arena.objects[exception as usize].class;
         assert_eq!(vm.class_desc_str(class), "java.lang.ClassNotFoundException");
     }
+}
+
+#[test]
+fn class_for_name_requires_binary_names() {
+    with_vm(|vm| {
+        for name in [
+            "int",
+            "void",
+            "int[]",
+            "java.lang.String[]",
+            "java/lang/String",
+        ] {
+            let input = vm.alloc_string(name);
+            assert!(
+                matches!(class_for_name(vm, &[input]), Err(NatErr::Throw(_))),
+                "{name}"
+            );
+        }
+        for (binary, canonical) in [
+            ("[I", "int[]"),
+            ("[[Ljava.lang.String;", "java.lang.String[][]"),
+        ] {
+            let input = vm.alloc_string(binary);
+            let class = class_for_name(vm, &[input]).unwrap();
+            let name = class_get_name::<false>(vm, &[class]).unwrap();
+            let readable = class_get_name::<true>(vm, &[class]).unwrap();
+            assert_eq!(peek_str(vm, name), Some(binary));
+            assert_eq!(peek_str(vm, readable), Some(canonical));
+        }
+        let array = vm.alloc_string("[Ljava.lang.String;");
+        let expected = vm.ensure_class_by_desc("[Ljava/lang/String;").unwrap();
+        assert_eq!(
+            class_for_name(vm, &[array]).unwrap(),
+            vm.class_obj(expected).unwrap()
+        );
+    });
 }
