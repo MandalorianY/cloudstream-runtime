@@ -44,7 +44,7 @@ fn tile(t: f32, mode: i32) -> Option<f32> {
     }
 }
 const KEYS: [&str; 4] = ["sx", "sy", "dx", "dy"];
-fn matrix(vm: &Vm, v: JValue) -> [f32; 4] {
+pub(super) fn matrix(vm: &Vm, v: JValue) -> [f32; 4] {
     if v.is_null_ref() {
         [1., 1., 0., 0.]
     } else {

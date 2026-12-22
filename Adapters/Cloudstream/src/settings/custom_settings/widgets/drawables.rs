@@ -62,39 +62,19 @@ pub(super) fn install_background(vm: &mut Vm) -> Result<(), String> {
         ])?;
     }
     install_colors(vm)?;
-    register(
-        vm,
-        "Landroid/view/View;",
-        "requestFocus",
-        "()Z",
-        true,
-        focused,
-    )?;
     Ok(())
 }
 
 pub(super) fn install_images(vm: &mut Vm) -> Result<(), String> {
     install_layers(vm)?;
-    for (class, name, sig) in [
-        (
-            "Landroid/widget/ImageView;",
-            "setScaleType",
-            "(Landroid/widget/ImageView$ScaleType;)V",
-        ),
-        (
-            "Landroid/widget/ImageView;",
-            "setImageBitmap",
-            "(Landroid/graphics/Bitmap;)V",
-        ),
-        (
-            "Landroid/widget/ImageView;",
-            "setImageDrawable",
-            "(Landroid/graphics/drawable/Drawable;)V",
-        ),
-        ("Landroid/view/ViewOutlineProvider;", "<init>", "()V"),
-    ] {
-        register(vm, class, name, sig, true, noop)?;
-    }
+    register_methods(vm, "Landroid/widget/ImageView;", true, &[
+        ("setImageDrawable","(Landroid/graphics/drawable/Drawable;)V",|vm,a|{
+            set(vm,a[0],"imageDrawable",a[1]);
+            Ok(JValue::Null)
+        }),
+        ("getDrawable","()Landroid/graphics/drawable/Drawable;",|vm,a|Ok(get(vm,a[0],"imageDrawable"))),
+    ])?;
+    register(vm, "Landroid/view/ViewOutlineProvider;", "<init>", "()V", true, noop)?;
     install_drawable_styles(vm)?;
     Ok(())
 }

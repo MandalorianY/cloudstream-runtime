@@ -1,6 +1,13 @@
 //! Synchronous child-view changes for headless fragment settings.
 use super::*;
 
+mod attachment;
+mod backstack;
+use JValue::{Int, Null};
+pub(super) fn resume(vm: &mut Vm, fragment: JValue) -> R {
+    backstack::resume(vm, fragment)
+}
+
 const MANAGER: &str = "Landroidx/fragment/app/FragmentManager;";
 const TX: &str = "Landroidx/fragment/app/FragmentTransaction;";
 
@@ -33,7 +40,7 @@ fn unsubscribe(vm: &mut Vm, a: &[JValue]) -> R {
 }
 // Snapshot registrations before calling guest code. Only recursive listeners
 // on ancestor managers receive child events. Bound malformed parent chains.
-fn notify(vm: &mut Vm, fragment: JValue, view: Option<JValue>) -> R {
+fn notify(vm: &mut Vm, fragment: JValue, view: Option<JValue>, resumed: bool) -> R {
     let origin = get(vm, fragment, "parentFragmentManager");
     let mut manager = origin;
     let mut seen = Vec::new();
@@ -54,7 +61,15 @@ fn notify(vm: &mut Vm, fragment: JValue, view: Option<JValue>) -> R {
         manager = get(vm, owner, "parentFragmentManager");
     }
     for (manager, listener) in calls.into_iter().rev() {
-        if let Some(root) = view {
+        if resumed {
+            invoke(
+                vm,
+                listener,
+                "onFragmentResumed",
+                DESTROYED,
+                vec![manager, fragment],
+            )?;
+        } else if let Some(root) = view {
             invoke(
                 vm,
                 listener,
@@ -76,13 +91,14 @@ fn notify(vm: &mut Vm, fragment: JValue, view: Option<JValue>) -> R {
 }
 pub(super) fn created(vm: &mut Vm, fragment: JValue, view: JValue) -> R {
     set(vm, fragment, "viewActive", JValue::Int(1));
-    notify(vm, fragment, Some(view))
+    notify(vm, fragment, Some(view), false)
 }
 fn lifecycle(vm: &mut Vm) -> Result<(), String> {
     vm.define_host_class(CALLBACK).map_err(|e| e.to_string())?;
     for (name, sig) in [
         ("<init>", "()V"),
         ("onFragmentViewCreated", CREATED),
+        ("onFragmentResumed", DESTROYED),
         ("onFragmentViewDestroyed", DESTROYED),
     ] {
         register(vm, CALLBACK, name, sig, true, |_, _| Ok(JValue::Null))?;
@@ -107,12 +123,17 @@ fn lifecycle(vm: &mut Vm) -> Result<(), String> {
 
 pub(super) fn attach(vm: &mut Vm, manager: JValue, fragment: JValue, tag: JValue) -> R {
     let mut fragments = list(vm, get(vm, manager, "activeFragments"));
-    if !get(vm, fragment, "parentFragmentManager").is_null_ref() || fragments.len() >= 64 {
+    let suspended = get(vm, fragment, "suspendedBy");
+    if (!suspended.is_null_ref() && suspended != manager)
+        || !get(vm, fragment, "parentFragmentManager").is_null_ref()
+        || fragments.len() >= 64
+    {
         return Err(failure(
             vm,
             "fragment already added or manager capacity exceeded",
         ));
     }
+    let context = attachment::host(vm, manager, fragment)?;
     if get(vm, fragment, "detached") == JValue::Int(1) {
         set(vm, fragment, "lifecycle", JValue::Null);
     }
@@ -122,6 +143,15 @@ pub(super) fn attach(vm: &mut Vm, manager: JValue, fragment: JValue, tag: JValue
     set(vm, manager, "activeFragments", values);
     set(vm, fragment, "parentFragmentManager", manager);
     set(vm, fragment, "fragmentTag", tag);
+    if get(vm, fragment, "suspendedBy") == manager {
+        set(vm, fragment, "suspendedBy", Null);
+        return Ok(Null);
+    }
+    if let Err(error) = attachment::dispatch(vm, fragment, context) {
+        let _ = detach(vm, fragment);
+        set(vm, fragment, "fragmentTag", JValue::Null);
+        return Err(error);
+    }
     Ok(JValue::Null)
 }
 
@@ -130,9 +160,10 @@ pub(super) fn detach(vm: &mut Vm, fragment: JValue) -> R {
     if manager.is_null_ref() {
         return Ok(JValue::Null);
     }
+    backstack::stop(vm, fragment)?;
     if get(vm, fragment, "viewActive") == JValue::Int(1) {
         set(vm, fragment, "viewActive", JValue::Int(0));
-        notify(vm, fragment, None)?;
+        notify(vm, fragment, None, false)?;
     }
     let fragments = list(vm, get(vm, manager, "activeFragments"))
         .into_iter()
@@ -146,6 +177,10 @@ pub(super) fn detach(vm: &mut Vm, fragment: JValue) -> R {
         set(vm, manager, &key, JValue::Null);
     }
     lifecycle::destroy_view(vm, fragment)?;
+    if get(vm, fragment, "suspendedBy") == manager {
+        set(vm, fragment, "parentFragmentManager", Null);
+        return Ok(Null);
+    }
     lifecycle::destroy(vm, fragment)?;
     set(vm, fragment, "detached", JValue::Int(1));
     let models = get(vm, fragment, "modelStore");
@@ -154,6 +189,7 @@ pub(super) fn detach(vm: &mut Vm, fragment: JValue) -> R {
         invoke(vm, models, "clear", "()V", vec![])?;
     }
     set(vm, fragment, "parentFragmentManager", JValue::Null);
+    set(vm, fragment, "attachedContext", JValue::Null);
     Ok(JValue::Null)
 }
 
@@ -172,7 +208,16 @@ fn find_tag(vm: &mut Vm, a: &[JValue]) -> R {
         .unwrap_or(JValue::Null))
 }
 
-fn enqueue(vm: &mut Vm, a: &[JValue], replace: bool) -> R {
+#[derive(Clone, Copy)]
+enum Change {
+    Add,
+    Replace,
+    Remove,
+    Detach,
+    Attach,
+}
+
+fn enqueue(vm: &mut Vm, a: &[JValue], change: Change) -> R {
     let tx = a[0];
     let mut ops = list(vm, get(vm, tx, "pending"));
     if ops.len() >= 64 || get(vm, tx, "committed") == JValue::Int(1) {
@@ -183,8 +228,9 @@ fn enqueue(vm: &mut Vm, a: &[JValue], replace: bool) -> R {
         vec![
             a[1],
             a[2],
-            JValue::Int(i32::from(replace)),
+            JValue::Int(change as i32),
             a.get(3).copied().unwrap_or(JValue::Null),
+            get(vm, tx, "animations"),
         ],
     )?;
     ops.push(op);
@@ -193,20 +239,169 @@ fn enqueue(vm: &mut Vm, a: &[JValue], replace: bool) -> R {
     Ok(tx)
 }
 
-fn commit(vm: &mut Vm, a: &[JValue]) -> R {
-    let tx = a[0];
-    if get(vm, tx, "committed") == JValue::Int(1) {
-        return Err(failure(vm, "transaction already committed"));
+fn remove_fragment(vm: &mut Vm, manager: JValue, fragment: JValue) -> R {
+    let current = get(vm, fragment, "parentFragmentManager");
+    if current.is_null_ref() {
+        return Ok(JValue::Null);
     }
-    set(vm, tx, "committed", JValue::Int(1));
+    if current != manager {
+        return Err(failure(vm, "fragment belongs to another manager"));
+    }
+    if !get(vm, fragment, "dialogInstance").is_null_ref() {
+        return invoke(vm, fragment, "dismiss", "()V", vec![]);
+    }
+    let view = get(vm, fragment, "fragmentView");
+    let parent = get(vm, view, "viewParent");
+    if !parent.is_null_ref() {
+        let children = list(vm, get(vm, parent, "children"));
+        if let Some(index) = children.iter().position(|v| *v == view) {
+            widgets::remove_children(vm, &[parent, JValue::Int(index as i32), JValue::Int(1)])?;
+            set(vm, view, "viewParent", JValue::Null);
+        }
+    }
+    detach(vm, fragment)?;
+    set(vm, fragment, "fragmentView", JValue::Null);
+    Ok(JValue::Null)
+}
+
+fn animation(vm: &mut Vm, fragment: JValue, transition: JValue, enter: bool, res: JValue) -> R {
+    if transition.as_int() != 0 || res.as_int() != 0 {
+        let effect = invoke(
+            vm,
+            fragment,
+            "onCreateAnimation",
+            "(IZI)Landroid/view/animation/Animation;",
+            vec![
+                Int(transition.as_int()),
+                Int(enter.into()),
+                Int(res.as_int()),
+            ],
+        )?;
+        set(vm, fragment, "fragmentAnimation", effect);
+    }
+    Ok(Null)
+}
+
+fn execute(vm: &mut Vm, tx: JValue, pop: bool) -> R {
+    let manager = get(vm, tx, "manager");
+    if get(vm, manager, "executing") == Int(1) {
+        return Err(failure(vm, "recursive fragment execution"));
+    }
+    set(vm, manager, "executing", Int(1));
+    let result = apply(vm, tx, pop);
+    set(vm, manager, "executing", Int(0));
+    result
+}
+
+fn apply(vm: &mut Vm, tx: JValue, pop: bool) -> R {
     let manager = get(vm, tx, "manager");
     let owner = get(vm, manager, "owner");
     let root = get(vm, owner, "fragmentView");
-    for op in list(vm, get(vm, tx, "pending")) {
+    let keep = !pop && get(vm, tx, "keep") == Int(1);
+    let mut inverse = vec![];
+    let transition = get(vm, tx, "transition");
+    let transition = if pop {
+        match transition {
+            Int(4097) => Int(8194),
+            Int(8194) => Int(4097),
+            other => other,
+        }
+    } else {
+        transition
+    };
+    let mut pending = list(vm, get(vm, tx, if pop { "inverse" } else { "pending" }))
+        .into_iter()
+        .peekable();
+    while let Some(op) = pending.next() {
         let values = list(vm, op);
-        let [id, fragment, replace, tag] = values.as_slice() else {
+        let [original_id, fragment, change, original_tag, animations] = values.as_slice() else {
             return Err(failure(vm, "invalid fragment operation"));
         };
+        let reattach = *change == Int(Change::Attach as i32);
+        let detaching = *change == Int(Change::Detach as i32);
+        if detaching
+            && get(vm, tx, "reorder") == Int(1)
+            && pending.peek().is_some_and(|next| {
+                let next = list(vm, *next);
+                next.get(1) == Some(fragment) && next.get(2) == Some(&Int(Change::Attach as i32))
+            })
+        {
+            pending.next();
+            continue;
+        }
+        if reattach && get(vm, *fragment, "suspendedBy") != manager {
+            continue;
+        }
+        let id = if reattach {
+            &get(vm, *fragment, "fragmentId")
+        } else {
+            original_id
+        };
+        let tag = if reattach {
+            &get(vm, *fragment, "fragmentTag")
+        } else {
+            original_tag
+        };
+        let resources = list(vm, *animations);
+        let resource = |enter: bool| {
+            resources
+                .get(2 * usize::from(pop) + usize::from(!enter))
+                .copied()
+                .unwrap_or(Int(0))
+        };
+        let removing = *change == Int(Change::Remove as i32) || detaching;
+        let replacing = *change == Int(Change::Replace as i32);
+        let previous = if removing {
+            *fragment
+        } else if replacing {
+            get(vm, manager, &format!("fragment:{}", id.as_int()))
+        } else {
+            Null
+        };
+        if replacing && previous == *fragment {
+            continue;
+        }
+        if !previous.is_null_ref() && get(vm, previous, "parentFragmentManager") == manager {
+            if keep {
+                inverse.push(array(
+                    vm,
+                    vec![
+                        get(vm, previous, "fragmentId"),
+                        previous,
+                        Int(Change::Attach as i32),
+                        get(vm, previous, "fragmentTag"),
+                        *animations,
+                    ],
+                )?);
+                let ops = array(vm, inverse.clone())?;
+                set(vm, tx, "inverse", ops);
+            }
+            animation(vm, previous, transition, false, resource(false))?;
+            if removing && (keep || detaching) {
+                set(vm, previous, "suspendedBy", manager);
+            }
+            if removing {
+                remove_fragment(vm, manager, previous)?;
+            }
+        } else if removing && !get(vm, *fragment, "parentFragmentManager").is_null_ref() {
+            return Err(failure(vm, "fragment belongs to another manager"));
+        }
+        if removing {
+            continue;
+        }
+        if keep {
+            let undo = if reattach {
+                Change::Detach
+            } else {
+                Change::Remove
+            };
+            inverse.push(array(
+                vm,
+                vec![*id, *fragment, Int(undo as i32), *tag, *animations],
+            )?);
+            let ops = array(vm, inverse.clone())?;
+            set(vm, tx, "inverse", ops);
+        }
         if id.is_null_ref() {
             let class = vm
                 .object_class(*fragment)
@@ -224,7 +419,24 @@ fn commit(vm: &mut Vm, a: &[JValue]) -> R {
                 )?;
             } else {
                 attach(vm, manager, *fragment, *tag)?;
+                let result = (|| {
+                    if !reattach {
+                        invoke(
+                            vm,
+                            *fragment,
+                            "onCreate",
+                            "(Landroid/os/Bundle;)V",
+                            vec![Null],
+                        )?;
+                    }
+                    resume(vm, *fragment)
+                })();
+                if let Err(error) = result {
+                    let _ = remove_fragment(vm, manager, *fragment);
+                    return Err(error);
+                }
             }
+            animation(vm, *fragment, transition, true, resource(true))?;
             continue;
         }
         let container = widgets::find(vm, &[root, *id])?;
@@ -232,30 +444,61 @@ fn commit(vm: &mut Vm, a: &[JValue]) -> R {
             return Err(failure(vm, "missing fragment container"));
         }
         let inflater = new(vm, "Landroid/view/LayoutInflater;")?;
-        let view=invoke(vm,*fragment,"onCreateView","(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;",vec![inflater,container,JValue::Null])?;
-        if view.is_null_ref() {
-            return Err(failure(vm, "fragment did not create a view"));
-        }
-        if *replace == JValue::Int(1) {
-            let previous = get(vm, manager, &format!("fragment:{}", id.as_int()));
-            detach(vm, previous)?;
-            set(vm, container, "children", JValue::Null);
-        }
-        add(vm, container, view)?;
-        set(vm, *fragment, "fragmentView", view);
         attach(vm, manager, *fragment, *tag)?;
-        set(vm, *fragment, "fragmentId", *id);
-        set(vm, manager, &format!("fragment:{}", id.as_int()), *fragment);
-        invoke(
-            vm,
-            *fragment,
-            "onViewCreated",
-            "(Landroid/view/View;Landroid/os/Bundle;)V",
-            vec![view, JValue::Null],
-        )?;
-        created(vm, *fragment, view)?;
+        let result = (|| {
+            if !reattach {
+                invoke(
+                    vm,
+                    *fragment,
+                    "onCreate",
+                    "(Landroid/os/Bundle;)V",
+                    vec![Null],
+                )?;
+            }
+            let view = invoke(
+                vm,
+                *fragment,
+                "onCreateView",
+                "(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;",
+                vec![inflater, container, JValue::Null],
+            )?;
+            if view.is_null_ref() {
+                return Err(failure(vm, "fragment did not create a view"));
+            }
+            if replacing && !previous.is_null_ref() {
+                if keep {
+                    set(vm, previous, "suspendedBy", manager);
+                }
+                remove_fragment(vm, manager, previous)?;
+            }
+            add(vm, container, view)?;
+            set(vm, *fragment, "fragmentView", view);
+            set(vm, *fragment, "fragmentId", *id);
+            set(vm, manager, &format!("fragment:{}", id.as_int()), *fragment);
+            invoke(
+                vm,
+                *fragment,
+                "onViewCreated",
+                "(Landroid/view/View;Landroid/os/Bundle;)V",
+                vec![view, JValue::Null],
+            )?;
+            created(vm, *fragment, view)?;
+            animation(vm, *fragment, transition, true, resource(true))?;
+            resume(vm, *fragment)
+        })();
+        if let Err(error) = result {
+            // Preserve the guest exception and remove any partial registration,
+            // container child and ID created before the failing callback.
+            let _ = remove_fragment(vm, manager, *fragment);
+            return Err(error);
+        }
     }
-    Ok(JValue::Int(-1))
+    if keep {
+        inverse.reverse();
+        let ops = array(vm, inverse)?;
+        set(vm, tx, "inverse", ops);
+    }
+    Ok(Null)
 }
 
 fn is_destroyed(vm: &mut Vm, args: &[JValue]) -> R {
@@ -273,6 +516,7 @@ fn is_destroyed(vm: &mut Vm, args: &[JValue]) -> R {
 pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
     lifecycle::install(vm)?;
     lifecycle(vm)?;
+    attachment::install(vm)?;
     register(
         vm,
         MANAGER,
@@ -284,10 +528,7 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
             array(vm, active)
         },
     )?;
-    // Only non-back-stack transactions are supported; active fragments aren't entries.
-    register(vm, MANAGER, "getBackStackEntryCount", "()I", true, |_, _| {
-        Ok(JValue::Int(0))
-    })?;
+    backstack::install(vm)?;
     register(vm, MANAGER, "isDestroyed", "()Z", true, is_destroyed)?;
     register(
         vm,
@@ -375,21 +616,20 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
         true,
         |vm, a| Ok(get(vm, a[0], &format!("fragment:{}", a[1].as_int()))),
     )?;
+    register(
+        vm,
+        TX,
+        "remove",
+        "(Landroidx/fragment/app/Fragment;)Landroidx/fragment/app/FragmentTransaction;",
+        true,
+        |vm, a| enqueue(vm, &[a[0], JValue::Null, a[1]], Change::Remove),
+    )?;
     register(vm, TX, "add", "(Landroidx/fragment/app/Fragment;Ljava/lang/String;)Landroidx/fragment/app/FragmentTransaction;",
-        true, |vm, a| enqueue(vm, &[a[0], JValue::Null, a[1], a[2]], false))?;
+        true, |vm, a| enqueue(vm, &[a[0], JValue::Null, a[1], a[2]], Change::Add))?;
     for sig in ["(ILandroidx/fragment/app/Fragment;)Landroidx/fragment/app/FragmentTransaction;",
         "(ILandroidx/fragment/app/Fragment;Ljava/lang/String;)Landroidx/fragment/app/FragmentTransaction;"] {
-        register(vm,TX,"add",sig,true,|vm,a|enqueue(vm,a,false))?;
-        register(vm,TX,"replace",sig,true,|vm,a|enqueue(vm,a,true))?;
-    }
-    for method in ["commit", "commitAllowingStateLoss"] {
-        register(vm, TX, method, "()I", true, commit)?;
-    }
-    for method in ["commitNow", "commitNowAllowingStateLoss"] {
-        register(vm, TX, method, "()V", true, |vm, a| {
-            commit(vm, a)?;
-            Ok(JValue::Null)
-        })?;
+        register(vm,TX,"add",sig,true,|vm,a|enqueue(vm,a,Change::Add))?;
+        register(vm,TX,"replace",sig,true,|vm,a|enqueue(vm,a,Change::Replace))?;
     }
     Ok(())
 }
@@ -453,3 +693,6 @@ fn nested_fragment_callbacks_follow_registration_and_removal() {
     unsubscribe(vm, &[outer, listener]).unwrap();
     assert!(list(vm, get(vm, outer, "fragmentListeners")).is_empty());
 }
+
+#[cfg(test)]
+mod attachment_tests;

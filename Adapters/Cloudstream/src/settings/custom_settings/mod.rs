@@ -8,6 +8,7 @@ mod dialogs;
 mod host_events;
 mod lifecycle;
 mod live_data;
+mod menus;
 mod preference_fragments;
 mod prompt_fragments;
 mod recycler;
@@ -231,11 +232,14 @@ fn register(
     Ok(())
 }
 pub(crate) fn install_prompt_styles(vm: &mut Vm) -> Result<(), String> {
+    compose::install_values(vm)?;
+    menus::install_list(vm)?;
     color_states::install(vm)?;
     controls::install_typefaces(vm)?;
     dialogs::install_manager(vm)?;
     transactions::install(vm)?;
     prompt_fragments::install(vm)?;
+    dialogs::back::install(vm)?;
     sheets::install(vm)?;
     app_preferences::install(vm)?;
     recycler::install(vm)?;
@@ -288,6 +292,7 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
     widgets::install(vm)?;
     controls::install(vm)?;
     spinner::install(vm)?;
+    menus::install(vm)?;
     animation::install(vm)?;
     resources::install(vm)?;
     dialogs::install(vm)?;
@@ -434,6 +439,7 @@ pub(super) fn refresh_spinners(vm: &mut Vm) -> Result<(), NatErr> {
             continue;
         }
         spinner::refresh(vm, value)?;
+        menus::refresh(vm, value)?;
         pending.extend(list(vm, get(vm, value, "children")).into_iter().rev());
     }
     Ok(())
@@ -486,7 +492,9 @@ pub fn act(vm: &mut Vm, action: &Value) -> Result<(), String> {
     if get(vm, target, "enabled") == JValue::Int(0) {
         return Err("disabled control".into());
     }
-    if get(vm, target, "composeCallback") == JValue::Int(1) {
+    if get(vm, target, "composeCallback") == JValue::Int(1)
+        || (action["kind"] == "back" && !get(vm, target, "backHandler").is_null_ref())
+    {
         return compose::act(vm, target, action)
             .map(|_| ())
             .map_err(|e| format!("settings callback: {e:?}"));

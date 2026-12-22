@@ -191,3 +191,200 @@ fn builder_accepts_explicitly_disabled_proxy_and_origin_authentication() {
         }
     })
 }
+
+#[test]
+fn endpoint_pool_eviction_is_shared_only_by_copies() {
+    with_vm(|vm| {
+        let b = okhttp_client_new_builder(vm, &[]).unwrap();
+        let one = okhttp_builder_build(vm, &[b]).unwrap();
+        let copy = okhttp_client_new_builder(vm, &[one]).unwrap();
+        let two = okhttp_builder_build(vm, &[copy]).unwrap();
+        let pool = client_pool(vm, &[one]).unwrap();
+        inv_virt(vm, pool, "evictAll", "()V", &[]).unwrap();
+        assert_eq!(pool, client_pool(vm, &[two]).unwrap());
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = seen.clone();
+        vm.http = Some(std::rc::Rc::new(move |req| {
+            log.borrow_mut().push(req.pool_epoch);
+            Ok(crate::vm::native::http::HttpResp::ok("ok"))
+        }));
+        let other = okhttp_client_new_builder(vm, &[]).unwrap();
+        let other = okhttp_builder_build(vm, &[other]).unwrap();
+        for (index, client) in [one, two, other, two].into_iter().enumerate() {
+            if index == 3 {
+                inv_virt(vm, pool, "evictAll", "()V", &[]).unwrap();
+            }
+            let req = request_of(vm, "https://media.example/", "GET");
+            let call = okhttp_client_new_call(vm, &[client, req]).unwrap();
+            okhttp_call_execute(vm, &[call]).unwrap();
+        }
+        let epochs = seen.borrow();
+        assert_ne!(epochs[0], 0);
+        assert_eq!(epochs[0], epochs[1]);
+        assert_eq!(epochs[2], 0);
+        assert_ne!(epochs[1], epochs[3]);
+    });
+}
+#[test]
+fn endpoint_dns_system_is_shared_and_returns_typed_addresses() {
+    with_vm(|vm| {
+        let b = okhttp_client_new_builder(vm, &[]).unwrap();
+        let client = okhttp_builder_build(vm, &[b]).unwrap();
+        let dns = crate::vm::native::test_support::singleton(vm, "Lokhttp3/Dns;", "SYSTEM");
+        assert_eq!(okhttp_client_dns(vm, &[client]).unwrap(), dns);
+        let host = s(vm, "127.0.0.1");
+        let list = inv_virt(
+            vm,
+            dns,
+            "lookup",
+            "(Ljava/lang/String;)Ljava/util/List;",
+            &[host],
+        )
+        .unwrap();
+        assert!(matches!(payload(vm,list),Some(Native::List(items)) if items.len()==1));
+    });
+}
+
+#[test]
+fn proxy_selector_snapshots_default_and_retains_explicit_builder_state() {
+    with_vm(|vm| {
+        let builder = okhttp_client_new_builder(vm, &[]).unwrap();
+        let get = |vm: &mut Vm, client| {
+            inv_virt(
+                vm,
+                client,
+                "proxySelector",
+                "()Ljava/net/ProxySelector;",
+                &[],
+            )
+            .unwrap()
+        };
+        let set = |vm: &mut Vm, b, value| {
+            inv_virt(
+                vm,
+                b,
+                "proxySelector",
+                "(Ljava/net/ProxySelector;)Lokhttp3/OkHttpClient$Builder;",
+                &[value],
+            )
+        };
+        let selector = "Ljava/net/ProxySelector;";
+        let first = okhttp_builder_build(vm, &[builder]).unwrap();
+        let fallback = get(vm, first);
+        let uri = alloc(vm, "Ljava/net/URI;", Native::Opaque).unwrap();
+        let routes = inv_virt(
+            vm,
+            fallback,
+            "select",
+            "(Ljava/net/URI;)Ljava/util/List;",
+            &[uri],
+        )
+        .unwrap();
+        let route = inv_virt(
+            vm,
+            routes,
+            "get",
+            "(I)Ljava/lang/Object;",
+            &[JValue::Int(0)],
+        )
+        .unwrap();
+        let proxy = vm.intern("Ljava/net/Proxy;");
+        let key = vm.intern("NO_PROXY");
+        assert_eq!(
+            route,
+            vm.static_field_get(crate::vm::FieldRef {
+                class_desc: proxy,
+                name: key,
+                ty: proxy
+            })
+            .unwrap()
+        );
+        let default = alloc(vm, selector, Native::Opaque).unwrap();
+        vm.invoke_static(
+            selector,
+            "setDefault",
+            "(Ljava/net/ProxySelector;)V",
+            vec![default],
+        )
+        .unwrap();
+        let initial = okhttp_builder_build(vm, &[builder]).unwrap();
+        let direct = alloc(vm, "Lokhttp3/OkHttpClient;", Native::Opaque).unwrap();
+        okhttp_client_init(vm, &[direct]).unwrap();
+        assert_eq!(get(vm, direct), default);
+        vm.invoke_static(
+            selector,
+            "setDefault",
+            "(Ljava/net/ProxySelector;)V",
+            vec![JValue::Null],
+        )
+        .unwrap();
+        assert_eq!(get(vm, initial), default);
+        let explicit = alloc(vm, selector, Native::Opaque).unwrap();
+        assert!(set(vm, builder, JValue::Null).is_err());
+        assert_eq!(set(vm, builder, explicit).unwrap(), builder);
+        vm.gc(&[builder.as_obj(), initial.as_obj()]);
+        assert!(vm.arena.get(explicit.as_obj()).is_some());
+        let copy = okhttp_builder_build(vm, &[builder]).unwrap();
+        let next = okhttp_client_new_builder(vm, &[copy]).unwrap();
+        let clone = okhttp_builder_build(vm, &[next]).unwrap();
+        inv_virt(
+            vm,
+            next,
+            "proxy",
+            "(Ljava/net/Proxy;)Lokhttp3/OkHttpClient$Builder;",
+            &[route],
+        )
+        .unwrap();
+        let fixed = okhttp_builder_build(vm, &[next]).unwrap();
+        assert_eq!(get(vm, fixed), fallback);
+        vm.gc(&[clone.as_obj(), initial.as_obj()]);
+        assert!(vm.arena.get(explicit.as_obj()).is_some());
+        assert!(vm.arena.get(default.as_obj()).is_some());
+        assert_eq!(get(vm, clone), explicit);
+        assert_eq!(get(vm, initial), default);
+    });
+}
+
+#[test]
+#[cfg(feature = "java")]
+fn client_identity_follows_client_copies_not_sibling_requests_or_cleartext() {
+    with_vm(|vm| {
+        let factory = crate::vm::native::java::test_client_factory(vm);
+        let identity = crate::vm::native::java::client_identity(vm, factory).unwrap();
+        assert!(identity.len() >= 2);
+        let manager = opaque_object(vm, "Ljavax/net/ssl/X509TrustManager;").unwrap();
+        let builder = okhttp_client_new_builder(vm, &[]).unwrap();
+        let sibling = okhttp_builder_build(vm, &[builder]).unwrap();
+        let signature = "(Ljavax/net/ssl/SSLSocketFactory;Ljavax/net/ssl/X509TrustManager;)Lokhttp3/OkHttpClient$Builder;";
+        assert_eq!(
+            inv_virt(vm, builder, "sslSocketFactory", signature, &[factory, manager]).unwrap(),
+            builder
+        );
+        let client = okhttp_builder_build(vm, &[builder]).unwrap();
+        let copy = okhttp_client_new_builder(vm, &[client]).unwrap();
+        vm.gc(&[sibling.as_obj(), copy.as_obj()]);
+        let copy = okhttp_builder_build(vm, &[copy]).unwrap();
+        let count = std::rc::Rc::new(std::cell::Cell::new(0));
+        let calls = count.clone();
+        vm.http = Some(std::rc::Rc::new(move |req| {
+            assert_eq!(req.url, "https://media.example/");
+            if calls.get() == 0 {
+                assert!(req.client_identity == identity);
+                assert!(!format!("{req:?}").contains(&format!("{identity:?}")));
+            } else {
+                assert!(req.client_identity.is_empty());
+            }
+            calls.set(calls.get() + 1);
+            Ok(crate::vm::native::http::HttpResp::ok("ok"))
+        }));
+        for client in [copy, sibling] {
+            let req = request_of(vm, "https://media.example/", "GET");
+            let call = okhttp_client_new_call(vm, &[client, req]).unwrap();
+            okhttp_call_execute(vm, &[call]).unwrap();
+        }
+        let clear = request_of(vm, "http://media.example/", "GET");
+        let call = okhttp_client_new_call(vm, &[copy, clear]).unwrap();
+        assert!(okhttp_call_execute(vm, &[call]).is_err());
+        assert_eq!(count.get(), 2);
+    });
+}

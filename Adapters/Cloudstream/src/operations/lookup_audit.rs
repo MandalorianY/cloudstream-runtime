@@ -1,5 +1,5 @@
 //! Desktop probe only. Capture symbolic DEX lookups, never guest arguments or results.
-use super::{Value, Vm, SDK_HASHES};
+use super::{Value, Vm};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -20,7 +20,7 @@ pub(super) fn begin(vm: &mut Vm) {
 }
 
 pub(super) fn report(vm: &Vm) -> Value {
-    let count = vm.dexes.len().saturating_sub(SDK_HASHES.len());
+    let count = vm.application_dexes().count();
     let package = &vm.dexes[..count];
     let mut lookups = BTreeSet::new();
     let mut truncated = false;

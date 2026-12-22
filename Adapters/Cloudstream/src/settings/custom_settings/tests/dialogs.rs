@@ -384,6 +384,23 @@ fn tagged_browsing_transactions_keep_context_local_and_roll_back_unavailable_dia
         list(vm, get(vm, manager, "activeFragments")),
         vec![fragment]
     );
+    let tx = invoke(
+        vm,
+        manager,
+        "beginTransaction",
+        "()Landroidx/fragment/app/FragmentTransaction;",
+        vec![],
+    )
+    .unwrap();
+    let remove = "(Landroidx/fragment/app/Fragment;)Landroidx/fragment/app/FragmentTransaction;";
+    assert_eq!(
+        invoke(vm, tx, "remove", remove, vec![fragment]).unwrap(),
+        tx
+    );
+    assert_eq!(get(vm, fragment, "parentFragmentManager"), manager);
+    invoke(vm, tx, "commitNow", "()V", vec![]).unwrap();
+    assert!(get(vm, fragment, "parentFragmentManager").is_null_ref());
+    assert!(list(vm, get(vm, manager, "activeFragments")).is_empty());
     assert!(installed_activity(vm).is_none());
 }
 

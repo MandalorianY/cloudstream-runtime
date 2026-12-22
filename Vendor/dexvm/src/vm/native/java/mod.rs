@@ -7,7 +7,7 @@ mod lang;
 mod math;
 mod net;
 #[cfg(feature = "okhttp")]
-pub(crate) use net::form_decode;
+pub(crate) use net::{form_decode,resolve_inet_address};
 #[cfg(any(feature = "android", feature = "okhttp"))]
 pub(crate) use net::form_encode;
 pub(crate) use net::form_text;
@@ -17,6 +17,9 @@ pub(crate) use nio::normalize_charset as http_charset;
 mod nio;
 mod reference;
 mod security;
+pub(crate) use security::client_identity;
+#[cfg(all(test, feature = "java"))]
+pub(crate) use security::test_client_factory;
 mod text;
 #[path = "time/mod.rs"]
 mod r#time;

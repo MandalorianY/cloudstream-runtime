@@ -3,6 +3,8 @@
 //! This file intentionally contains module declarations and table exports only.
 
 mod collections;
+#[cfg(test)]
+mod compatibility_tests;
 mod encoding;
 mod intrinsics;
 mod io;
@@ -11,6 +13,7 @@ mod lazy;
 mod monotonic;
 mod random;
 mod ranges;
+mod reflection;
 mod result;
 mod sequences;
 mod statics;

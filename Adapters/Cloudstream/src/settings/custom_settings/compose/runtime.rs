@@ -1,6 +1,17 @@
 use super::*;
 
-const CONTROL_PROPERTIES: [&str; 7] = [
+pub(super) const CONTROL_PROPERTIES: [&str; 18] = [
+    "weight",
+    "fill",
+    "alignment",
+    "matchParentSize",
+    "arrangement",
+    "propagateMinConstraints",
+    "verticalScroll",
+    "horizontalScroll",
+    "interactionSource",
+    "onPreviewKeyEvent",
+    "onFocusChanged",
     "orientation",
     "click",
     "composeCallback",
@@ -11,7 +22,16 @@ const CONTROL_PROPERTIES: [&str; 7] = [
 ];
 
 pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a: &[JValue]) -> R {
+    if class == "Landroidx/compose/material3/SliderKt;"
+        && name == "Slider"
+        && signature == slider::SIGNATURE
+    {
+        return slider::render(vm, a);
+    }
     let (parameters, result) = parse_sig(signature);
+    if let Some(value) = typography::dispatch(vm, class, name, &parameters, result, a) {
+        return value;
+    }
     if let Some(result) = containers::dispatch(vm, class, name, &parameters, a) {
         return result;
     }
@@ -28,7 +48,10 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
                     let scope = opaque(vm, "Landroidx/compose/animation/AnimatedVisibilityScope;")?;
                     let c = composer(vm)?;
                     let changed = boxed_int(vm, 1)?;
-                    return callback(vm, a[content], vec![scope, c, changed]);
+                    slots::start(vm, c, -347513)?;
+                    let result = callback(vm, a[content], vec![scope, c, changed]);
+                    slots::end(vm, c)?;
+                    return result;
                 }
             }
             return Ok(JValue::Null);
@@ -44,6 +67,9 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
         let scope = vm.create_owned_coroutine_scope(a[0])?;
         slots::track_scope(vm, a[1], scope);
         return Ok(scope);
+    }
+    if class=="Landroidx/compose/runtime/EffectsKt;" && name=="DisposableEffect" && signature=="(Ljava/lang/Object;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;I)V" {
+        return effects::schedule(vm,a);
     }
     if name == "SideEffect" {
         let c = composer(vm)?;
@@ -75,19 +101,31 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
     if class.ends_with("ComposedModifierKt;") && name == "materializeModifier" {
         return Ok(a[1]);
     }
-    if class.ends_with("AndroidCompositionLocals_androidKt;") && name == "getLocalContext" {
-        let local = opaque(vm, result)?;
-        let context = activity(vm, &[])?;
-        set(vm, local, "provided", context);
-        return Ok(local);
-    }
-    if class.ends_with("BoxKt;")
-        && name == "Box"
-        && !parameters
-            .iter()
-            .any(|p| p.starts_with("Lkotlin/jvm/functions/"))
+    if class.ends_with("CompositionLocalsKt;")
+        && matches!(
+            name,
+            "getLocalFocusManager" | "getLocalSoftwareKeyboardController"
+        )
+        || class.ends_with("AndroidCompositionLocals_androidKt;") && name == "getLocalContext"
     {
-        return Ok(JValue::Null);
+        return portable::controls::local(vm, name);
+    }
+    if class == "Landroidx/compose/ui/focus/FocusManager;" && name == "moveFocus-3ESFkO8" {
+        return portable::controls::focus(vm, a[1].as_int());
+    }
+    if class == "Landroidx/compose/ui/platform/SoftwareKeyboardController;" && name == "show" {
+        return portable::controls::keyboard(vm, true);
+    }
+    if class.ends_with("RecomposeScopeImplKt;") && name == "updateChangedFlags" {
+        let flags = a[0].as_int();
+        let low = flags & 0x12492492;
+        let high = flags & 0x24924924;
+        return Ok(JValue::Int(
+            (flags & !0x36db6db6) | low | (high >> 1) | ((low << 1) & high),
+        ));
+    }
+    if class=="Landroidx/compose/runtime/EffectsKt;" && name=="LaunchedEffect" && signature=="(Ljava/lang/Object;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)V"{
+       return effects::launched(vm,a);
     }
     if name.ends_with("MeasurePolicy") || name == "maybeCachedBoxMeasurePolicy" {
         let value = opaque(vm, result)?;
@@ -102,12 +140,7 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
     if class.ends_with("Updater;") && name.starts_with("set-") {
         let c = composer(vm)?;
         let parent = get(vm, c, "parent");
-        for key in CONTROL_PROPERTIES {
-            let value = get(vm, a[1], key);
-            if value != JValue::Null {
-                set(vm, parent, key, value);
-            }
-        }
+        nodes::apply(vm, parent, a[1]);
         return Ok(JValue::Null);
     }
     if class.ends_with("ColorKt;") && name == "Color" {
@@ -132,15 +165,45 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
     if class == VIEW {
         match name {
             "<init>" => {
-                retain(vm, a[0])?;
+                if installed_activity(vm).is_some() {
+                    retain(vm, a[0])?;
+                }
+                set(vm, a[0], "context", a[1]);
                 string(vm, a[0], "kind", "group");
+                return Ok(JValue::Null);
+            }
+            "disposeComposition" if signature == "()V" => {
+                let view = a[0];
+                set(vm, view, "pendingDisposables", JValue::Null);
+                effects::commit(vm, view)?;
+                effects::finish(vm, view)?;
+                let c = composer(vm)?;
+                if get(vm, c, "view") == view {
+                    slots::reset(vm, c)?;
+                    slots::remove_inactive(vm, c)?;
+                    set(vm, c, "parent", JValue::Null);
+                    set(vm, c, "view", JValue::Null);
+                }
+                for key in [
+                    "children",
+                    "composeDialog",
+                    "focused",
+                    "backHandler",
+                    "keyboardTarget",
+                    "composeContent",
+                ] {
+                    set(vm, view, key, JValue::Null);
+                }
                 return Ok(JValue::Null);
             }
             "setContent" => {
                 set(vm, a[0], "composeContent", a[1]);
                 return render(vm, a[0]);
             }
-            "setViewCompositionStrategy" => return Ok(JValue::Null),
+            "setViewCompositionStrategy" => {
+                set(vm, a[0], "strategy", a[1]);
+                return Ok(JValue::Null);
+            }
             _ => {}
         }
     }
@@ -151,7 +214,12 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
             "changed" | "changedInstance" => {
                 return slots::changed(vm, c, a[1], name == "changedInstance")
             }
-            "shouldExecute" | "getInserting" => return Ok(JValue::Int(1)),
+            "shouldExecute" => return Ok(JValue::Int(1)),
+            "getInserting" => {
+                let slot = get(vm, get(vm, c, "parent"), "nodeSlot");
+                return Ok(JValue::Int(i32::from(get(vm, slot, "node").is_null_ref())));
+            }
+            "endRestartGroup" => return nodes::restart(vm, c),
             "rememberedValue" => {
                 return slots::read(vm, c);
             }
@@ -165,25 +233,15 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
                 }
                 return callback(vm, get(vm, a[1], "default"), vec![]);
             }
-            "startNode" | "startReusableNode" => {
-                let group = new(vm, "Landroid/view/View;")?;
-                string(vm, group, "kind", "group");
-                set(vm, group, "composeView", get(vm, c, "view"));
-                set(vm, group, "orientation", JValue::Int(1));
-                let parent = get(vm, c, "parent");
-                add(vm, parent, group)?;
-                set(vm, group, "composeParent", parent);
-                set(vm, c, "parent", group);
-                return Ok(JValue::Null);
-            }
+            "startNode" | "startReusableNode" => return nodes::start(vm, c),
+            "createNode" | "useNode" => return nodes::attach(vm, a),
+            "skipToGroupEnd" => return slots::skip(vm, c),
             "endNode" => {
                 let parent = get(vm, c, "parent");
                 set(vm, c, "parent", get(vm, parent, "composeParent"));
                 return Ok(JValue::Null);
             }
-            "createNode" | "useNode" | "apply" | "skipToGroupEnd" | "skipCurrentGroup" => {
-                return Ok(JValue::Null)
-            }
+            "apply" | "skipCurrentGroup" => return Ok(JValue::Null),
             _ if name.starts_with("start") => {
                 slots::start(vm, c, a.get(1).copied().unwrap_or(JValue::Int(0)).as_int())?;
                 return if result == COMPOSER {
@@ -202,6 +260,15 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
     if class.ends_with("Composer$Companion;") && name == "getEmpty" {
         return empty(vm);
     }
+    if class == "Landroidx/compose/runtime/SnapshotIntStateKt;"
+        && name == "mutableIntStateOf"
+        && signature == "(I)Landroidx/compose/runtime/MutableIntState;"
+    {
+        let state = opaque(vm, result)?;
+        let value = boxed_int(vm, a[0].as_int())?;
+        set(vm, state, "value", value);
+        return Ok(state);
+    }
     if class.ends_with("SnapshotStateKt;") && name.starts_with("mutableStateOf") {
         let state = opaque(vm, "Landroidx/compose/runtime/MutableState;")?;
         set(vm, state, "value", a[0]);
@@ -212,25 +279,36 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
         vm.arena.objects[state.as_obj() as usize].native = Some(Native::List(vec![]));
         return Ok(state);
     }
-    if class.ends_with("State;") {
+    if class=="Landroidx/compose/runtime/SnapshotStateKt;" && name=="produceState" && signature=="(Ljava/lang/Object;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)Landroidx/compose/runtime/State;" {
+        return effects::produce(vm,a)
+    }
+    if class.ends_with("State;") || class == "Landroidx/compose/runtime/ProduceStateScope;" {
         match name {
             "getValue" => return Ok(get(vm, a[0], "value")),
-            "setValue" => {
+            "getIntValue" if signature == "()I" => {
+                return invoke(vm, get(vm, a[0], "value"), "intValue", "()I", vec![]);
+            }
+            "setValue" | "setIntValue" => {
+                let value = if name == "setIntValue" {
+                    boxed_int(vm, a[1].as_int())?
+                } else {
+                    a[1]
+                };
                 let old = get(vm, a[0], "value");
                 let equal = vm
                     .invoke_static(
                         "Lkotlin/jvm/internal/Intrinsics;",
                         "areEqual",
                         "(Ljava/lang/Object;Ljava/lang/Object;)Z",
-                        vec![old, a[1]],
+                        vec![old, value],
                     )
                     .map_err(NatErr::Fatal)?
                     .truthy();
-                if !equal {
+                if !equal && (installed_activity(vm).is_some() || has_detached_composition(vm)) {
                     let c = composer(vm)?;
                     set(vm, c, "dirty", JValue::Int(1));
                 }
-                set(vm, a[0], "value", a[1]);
+                set(vm, a[0], "value", value);
                 return Ok(JValue::Null);
             }
             _ => {}
@@ -253,14 +331,26 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
         } else {
             vec![a[0]]
         };
+        let c = composer(vm)?;
+        let saved = get(vm, c, "locals");
+        let mut locals = list(vm, saved);
+        locals.extend_from_slice(&values);
+        let all = slots::list_value(vm, locals)?;
+        set(vm, c, "locals", all);
         let mut previous = vec![];
         for value in values {
             let local = get(vm, value, "local");
             previous.push((local, get(vm, local, "provided")));
             set(vm, local, "provided", get(vm, value, "value"));
         }
-        let result = compose_callback(vm, a[1]);
-        for (local, previous) in previous {
+        let result = if parameters.get(2) == Some(&COMPOSER) && !a[2].is_null_ref() {
+            let changed = boxed_int(vm, 1)?;
+            callback(vm, a[1], vec![a[2], changed])
+        } else {
+            compose_callback(vm, a[1])
+        };
+        set(vm, c, "locals", saved);
+        for (local, previous) in previous.into_iter().rev() {
             set(vm, local, "provided", previous);
         }
         return result;
@@ -317,7 +407,48 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
                 }
             }
         }
+        if matches!(name, "onPreviewKeyEvent" | "onFocusChanged") && a.len() == 2 {
+            set(vm, value, name, a[1]);
+        }
+        if class.ends_with("ScrollKt;") && a.len() == 7 {
+            let axis = if name.starts_with("vertical") {
+                "verticalScroll"
+            } else {
+                "horizontalScroll"
+            };
+            let config = opaque(vm, "Ljava/lang/Object;")?;
+            let mask = a[5].as_int();
+            set(vm, config, "state", a[1]);
+            set(
+                vm,
+                config,
+                "enabled",
+                JValue::Int(i32::from(mask & 2 != 0 || a[2].truthy())),
+            );
+            if mask & 4 == 0 {
+                set(vm, config, "flingBehavior", a[3]);
+            }
+            set(
+                vm,
+                config,
+                "reverse",
+                JValue::Int(i32::from(mask & 8 == 0 && a[4].truthy())),
+            );
+            set(vm, value, axis, config);
+        }
         if class.ends_with("ClickableKt;") {
+            if name == "clickable-oSLSa3U$default" && a.len() == 8 {
+                let mask = a[6].as_int();
+                set(
+                    vm,
+                    value,
+                    "enabled",
+                    JValue::Int(i32::from(mask & 1 != 0 || a[1].truthy())),
+                );
+                if mask & 8 == 0 {
+                    set(vm, value, "interactionSource", a[4]);
+                }
+            }
             if let Some(index) = parameters
                 .iter()
                 .position(|p| *p == "Lkotlin/jvm/functions/Function0;")
@@ -362,7 +493,6 @@ pub(super) fn dispatch(vm: &mut Vm, class: &str, name: &str, signature: &str, a:
     }
     if class.ends_with("Updater;")
         || name == "BackHandler"
-        || name == "Spacer"
         || name == "LaunchedEffect"
         || name == "updateScope"
         || name == "setViewCompositionStrategy"
@@ -406,7 +536,7 @@ pub(super) fn empty(vm: &mut Vm) -> R {
     if !value.is_null_ref() {
         return Ok(value);
     }
-    let value = new(vm, "Ljava/lang/Object;")?;
+    let value = node_value(vm, "Ljava/lang/Object;")?;
     set(vm, c, "empty", value);
     Ok(value)
 }
@@ -415,25 +545,32 @@ pub(super) fn render(vm: &mut Vm, view: JValue) -> R {
     set(vm, c, "view", view);
     set(vm, c, "completedEffects", JValue::Null);
     for _ in 0..8 {
-        let root = roots(vm)?;
-        let obsolete: Vec<_> = vm.classes[root as usize]
-            .statics
-            .iter()
-            .enumerate()
-            .skip(2)
-            .filter(|(_, value)| get(vm, **value, "composeView") == view)
-            .map(|(index, _)| index)
-            .collect();
-        for index in obsolete {
-            vm.classes[root as usize].statics[index] = JValue::Null;
+        if installed_activity(vm).is_some() {
+            let root = roots(vm)?;
+            let obsolete: Vec<_> = vm.classes[root as usize]
+                .statics
+                .iter()
+                .enumerate()
+                .skip(2)
+                .filter(|(_, value)| get(vm, **value, "composeView") == view)
+                .map(|(index, _)| index)
+                .collect();
+            for index in obsolete {
+                vm.classes[root as usize].statics[index] = JValue::Null;
+            }
         }
         slots::reset(vm, c)?;
         set(vm, c, "effects", JValue::Null);
         set(vm, c, "parent", view);
+        set(vm, view, "backHandler", JValue::Null);
         set(vm, view, "children", JValue::Null);
         set(vm, view, "composeDialog", JValue::Null);
         set(vm, view, "screenTitle", JValue::Null);
+        set(vm, view, "pendingProducers", JValue::Null);
+        set(vm, view, "pendingDisposables", JValue::Null);
         compose_callback(vm, get(vm, view, "composeContent"))?;
+        effects::commit(vm, view)?;
+        effects::launch(vm, view)?;
         for effect in list(vm, get(vm, c, "effects")) {
             let mut completed = list(vm, get(vm, c, "completedEffects"));
             if !completed.contains(&effect) {
@@ -444,6 +581,7 @@ pub(super) fn render(vm: &mut Vm, view: JValue) -> R {
             }
         }
         if get(vm, c, "dirty") != JValue::Int(1) {
+            effects::finish(vm, view)?;
             slots::remove_inactive(vm, c)?;
             semantics::finish(vm, view);
             let dialog = get(vm, view, "composeDialog");

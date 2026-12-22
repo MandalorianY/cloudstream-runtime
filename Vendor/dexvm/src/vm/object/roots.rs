@@ -86,11 +86,16 @@ impl Native {
                     }
                 }
             }
-            Native::List(v)
-            | Native::Set(v)
-            | Native::ArrayDeque(v)
-            | Native::CookieStore(v)
-            | Native::ActivityCallbacks(v) => push_all(v, out),
+            Native::List(v) | Native::Set(v) | Native::ArrayDeque(v) | Native::CookieStore(v) => {
+                push_all(v, out)
+            }
+            Native::ApplicationCallbacks {
+                activity,
+                components,
+            } => {
+                push_all(activity, out);
+                push_all(components, out);
+            }
             Native::ArrayStream(array) => push(array.as_ref(), out),
             Native::BlockingQueue { items, .. } => {
                 for item in items {
@@ -112,12 +117,15 @@ impl Native {
             Native::ExecutorWorker { pool, first } => {
                 push_all(&[*pool, *first], out);
             }
-            Native::ExecutorFuture { callable, outcome } => {
-                push(Some(callable), out);
-                match outcome {
-                    Some(Ok(value)) => push(Some(value), out),
-                    Some(Err(exception)) => out.push(*exception),
-                    None => {}
+            Native::CompletionService { executor, queue } => push_all(&[*executor, *queue], out),
+            Native::ExecutorFuture { state, completion } => {
+                push(Some(completion), out);
+                match state {
+                    ExecutorTask::Pending(value) | ExecutorTask::Complete(Ok(value)) => {
+                        push(Some(value), out)
+                    }
+                    ExecutorTask::Complete(Err(exception)) => out.push(*exception),
+                    ExecutorTask::Running | ExecutorTask::Cancelled => {}
                 }
             }
             Native::GuestListener { pending, .. } => {
@@ -182,17 +190,23 @@ impl Native {
                 properties.collect_refs(out);
             }
             Native::AndroidDialog(dialog) => {
+                push_all(&dialog.item_buttons, out);
                 for value in [
+                    dialog.message,
                     dialog.sheet_behavior,
+                    dialog.back_dispatcher,
                     dialog.window,
                     dialog.context,
                     dialog.title,
+                    dialog.custom_title,
                     dialog.content,
                     dialog.cancel,
                     dialog.dismiss,
                     dialog.on_show,
                     dialog.key_listener,
                     dialog.negative_button,
+                    dialog.positive_button,
+                    dialog.neutral_button,
                     dialog.browser,
                 ] {
                     push(Some(&value), out);
@@ -207,6 +221,8 @@ impl Native {
                         view.parent,
                         view.settings,
                         view.client,
+                        view.chrome_client,
+                        view.find_listener,
                         view.settings_metadata,
                     ],
                     out,
@@ -270,7 +286,7 @@ impl Native {
                     push(Some(entry), out);
                 }
             }
-            Native::Lazy(v) => push(Some(v), out),
+            Native::Lazy(v) | Native::DataStream(v) => push(Some(v), out),
             Native::TypeVariable { bounds, .. } => push_all(bounds, out),
             Native::GenericArrayType(component) => push(Some(component), out),
             Native::ParameterizedType {
@@ -321,7 +337,11 @@ impl Native {
                 if let Some(proxy) = config.proxy {
                     out.push(proxy.get() - 1);
                 }
-                push(Some(&config.dns), out);
+                for edge in [config.dns, config.proxy_selector, config.tls_factory]
+                    .into_iter()
+                    .flatten() {
+                    out.push(edge.get() - 1);
+                }
             }
             Native::Call {
                 request, client, ..
@@ -353,7 +373,7 @@ impl Native {
                 push_all(&[*request, *prior], out);
             }
             #[cfg(feature = "java")]
-            Native::CertificateKeyStore(_) | Native::TrustManagerFactory(_) => {}
+            Native::CertificateKeyStore(_) | Native::TrustManagerFactory(_) | Native::RsaPrivate(_) | Native::ClientManager(_) => {}
             Native::Polymorphic { base } => push(Some(base), out),
             Native::SerializersModule { polys } => {
                 for (base, subs, default) in polys {
@@ -439,7 +459,16 @@ impl Native {
                     out.push(*bitmap);
                 }
             }
-            Native::Canvas { bitmap, .. } => out.push(*bitmap),
+            Native::Canvas {
+                bitmap,
+                clip,
+                stack,
+                ..
+            } => {
+                out.push(*bitmap);
+                out.extend(*clip);
+                out.extend(stack.iter().filter_map(|(_, mask)| *mask));
+            }
             Native::DelegatedSecureRandom(spi) => out.push(*spi),
             Native::JsonObj(pairs) => {
                 for (_, value) in pairs {
@@ -491,7 +520,7 @@ impl Native {
             | Native::InterfaceAddress(_, _)
             | Native::GuestDomain(_)
             | Native::GuestCodeSource
-            | Native::ZipEntryName(_)
+            | Native::ZipEntry { .. }
             | Native::BigInt(_)
             | Native::EcPrivate(_)
             | Native::RsaPublic(_)
@@ -499,19 +528,20 @@ impl Native {
             | Native::EcPublic(_)
             | Native::EcSignature(_)
             | Native::BigDecimal { .. }
+            | Native::CodingAction(_)
+            | Native::CharsetDecoder { .. }
             | Native::ByteBuffer { .. }
             | Native::PrintStream
             | Native::Random(_)
             | Native::KotlinRandom(_)
             | Native::Date(_)
             | Native::Calendar { .. }
+            | Native::GuestPool(_)
             | Native::Opaque
             | Native::SharedPreferences(_)
             | Native::SharedPreferencesEditor { .. }
             | Native::Bitmap { .. }
             | Native::Paint { .. }
-            | Native::Rect { .. }
-            | Native::RectF { .. }
             | Native::GraphicsPath(_)
             | Native::File { .. }
             | Native::AtomicFile { .. }

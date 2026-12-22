@@ -45,6 +45,7 @@ use headers::*;
 mod cookies;
 use cookies::*;
 mod response;
+mod guest_body;
 pub(crate) use response::resp_body_bytes;
 #[cfg(test)]
 pub(crate) use response::response_body_companion_create_source;
@@ -155,6 +156,7 @@ pub(crate) const OKHTTP_TABLE: &[NativeEntry] = binding_table! {
         instance "newBuilder" "()Lokhttp3/Headers$Builder;" => headers_new_builder;
         instance "size" "()I" => headers_size;
         instance "get" "(Ljava/lang/String;)Ljava/lang/String;" => headers_get;
+        instance "getDate" "(Ljava/lang/String;)Ljava/util/Date;" => headers_date;
         instance "values" "(Ljava/lang/String;)Ljava/util/List;" => headers_values;
         instance "toString" "()Ljava/lang/String;" => headers_to_string;
     ["Lokhttp3/Cookie$Companion;"] instance "parseAll" "(Lokhttp3/HttpUrl;Lokhttp3/Headers;)Ljava/util/List;" => cookie_parse_all;
@@ -182,13 +184,14 @@ pub(crate) const OKHTTP_TABLE: &[NativeEntry] = binding_table! {
         static "header$default" "(Lokhttp3/Response;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;" => response_header;
         instance "body" "()Lokhttp3/ResponseBody;" => response_body;
         instance "request" "()Lokhttp3/Request;" => response_request;
-        instance "close" "()V" => response_close;
+        instance "close" "()V" => rooted_native!(response_close);
     ["Lokhttp3/ResponseBody;"]
-        instance "string" "()Ljava/lang/String;" => response_body_string;
-        instance "byteStream" "()Ljava/io/InputStream;" => response_body_bytes_stream;
-        instance "bytes" "()[B" => response_body_bytes_arr;
+        instance "<init>" "()V" => guest_body::init;
+        instance "string" "()Ljava/lang/String;" => rooted_native!(response_body_string);
+        instance "byteStream" "()Ljava/io/InputStream;" => rooted_native!(response_body_bytes_stream);
+        instance "bytes" "()[B" => rooted_native!(response_body_bytes_arr);
         instance "contentLength" "()J" => response_body_len;
-        instance "close" "()V" => response_close;
+        instance "close" "()V" => rooted_native!(response_close);
         instance "source" "()Lokio/BufferedSource;" => okio_source_response_body;
     ["Lokhttp3/Interceptor$Chain;"]
         instance "request" "()Lokhttp3/Request;" => chain_request;
@@ -205,6 +208,7 @@ pub(crate) const OKHTTP_TABLE: &[NativeEntry] = binding_table! {
     ["Lokhttp3/Interceptor$Chain;"] instance "connection" "()Lokhttp3/Connection;" => return_void;
     ["Lokhttp3/Response;"] instance "newBuilder" "()Lokhttp3/Response$Builder;" => response_new_builder;
     ["Lokhttp3/Response$Builder;"]
+        instance "<init>" "()V" => response_builder_init;
         instance "body" "(Lokhttp3/ResponseBody;)Lokhttp3/Response$Builder;" => |vm, args| {
             require_payload!(mut vm, args[0] => Native::ResponseBuilder { body, .. });
             *body = Some(args[1]);
@@ -244,7 +248,9 @@ pub(crate) const OKHTTP_TABLE: &[NativeEntry] = binding_table! {
             alloc(vm, "Lokhttp3/MediaType;", Native::Str(mt))
         };
     ["Lokhttp3/OkHttpClient;"] instance "<init>" "()V" => okhttp_client_init;
-    ["Lokhttp3/ConnectionPool;"] instance "<init>" ["()V", "(IJLjava/util/concurrent/TimeUnit;)V"] => pool_init;
+    ["Lokhttp3/ConnectionPool;"]
+        instance "evictAll" "()V" => evict_all;
+        instance "<init>" ["()V", "(IJLjava/util/concurrent/TimeUnit;)V"] => pool_init;
     ["Lokhttp3/OkHttpClient$Builder;"] instance "connectionPool" "(Lokhttp3/ConnectionPool;)Lokhttp3/OkHttpClient$Builder;" => builder_pool;
     ["Lokhttp3/OkHttpClient;"]
         instance "connectionPool" "()Lokhttp3/ConnectionPool;" => client_pool;
@@ -263,6 +269,7 @@ pub(crate) const OKHTTP_TABLE: &[NativeEntry] = binding_table! {
     ["Lokhttp3/HttpUrl$Companion;"] instance "parse" "(Ljava/lang/String;)Lokhttp3/HttpUrl;" => okhttp_http_url_parse;
     ["Lokhttp3/HttpUrl;"] instance "newBuilder" "()Lokhttp3/HttpUrl$Builder;" => okhttp_http_url_new_builder;
     ["Lokhttp3/HttpUrl$Builder;"]
+        instance "<init>" "()V" => http_url_builder_init;
         instance "addQueryParameter" "(Ljava/lang/String;Ljava/lang/String;)Lokhttp3/HttpUrl$Builder;" => okhttp_http_url_builder_add_query;
         instance "addPathSegment" "(Ljava/lang/String;)Lokhttp3/HttpUrl$Builder;" => okhttp_http_url_builder_add_path_segment;
         instance "addPathSegments" "(Ljava/lang/String;)Lokhttp3/HttpUrl$Builder;" => okhttp_http_url_builder_add_path_segments;
@@ -351,9 +358,10 @@ pub(crate) const OKHTTP_TABLE: &[NativeEntry] = binding_table! {
         instance "setMaxRequests" "(I)V" => dispatcher_set_max_requests;
         instance "setMaxRequestsPerHost" "(I)V" => dispatcher_set_max_requests_per_host;
     ["Lokhttp3/Dns;"]
-        instance "lookup" "(Ljava/lang/String;)Ljava/util/List;" => |vm, _args| {
-            warn!("Dns.lookup(): hostname resolution is owned by the host transport");
-            list_alloc(vm, Vec::new())
+        instance "lookup" "(Ljava/lang/String;)Ljava/util/List;" => |vm, args| {
+            if args[1].is_null_ref(){return Err(npe(vm));}
+            let addr=super::java::resolve_inet_address(vm,&args[1..])?;
+            list_alloc(vm, vec![addr])
         };
     ["Lokhttp3/internal/_UtilCommonKt;"] static "closeQuietly" "(Ljava/io/Closeable;)V" => return_void;
     ["Lokhttp3/OkHttpClient;"]
@@ -382,9 +390,15 @@ pub(crate) const OKHTTP_TABLE: &[NativeEntry] = binding_table! {
         instance "followSslRedirects" "(Z)Lokhttp3/OkHttpClient$Builder;" => return_first;
         instance "retryOnConnectionFailure" "(Z)Lokhttp3/OkHttpClient$Builder;" => return_first;
         instance "hostnameVerifier" "(Ljavax/net/ssl/HostnameVerifier;)Lokhttp3/OkHttpClient$Builder;" => return_first;
-        instance "sslSocketFactory" "(Ljavax/net/ssl/SSLSocketFactory;Ljavax/net/ssl/X509TrustManager;)Lokhttp3/OkHttpClient$Builder;" => return_first;
+        instance "sslSocketFactory" "(Ljavax/net/ssl/SSLSocketFactory;Ljavax/net/ssl/X509TrustManager;)Lokhttp3/OkHttpClient$Builder;" => builder_tls_factory;
         instance "cookieJar" "(Lokhttp3/CookieJar;)Lokhttp3/OkHttpClient$Builder;" => return_first;
-        instance "proxySelector" "(Ljava/net/ProxySelector;)Lokhttp3/OkHttpClient$Builder;" => return_first;
+        instance "proxySelector" "(Ljava/net/ProxySelector;)Lokhttp3/OkHttpClient$Builder;" => builder_selector;
+    ["Lokhttp3/OkHttpClient;"]
+        instance "proxySelector" "()Ljava/net/ProxySelector;" => getter!(OkHttpClient(config) => proxy::value(config.proxy_selector));
+    ["Lokhttp3/internal/proxy/NullProxySelector;"]
+        instance "select" "(Ljava/net/URI;)Ljava/util/List;" => direct_routes;
+        // The direct-only selector has no route history to invalidate.
+        instance "connectFailed" "(Ljava/net/URI;Ljava/net/SocketAddress;Ljava/io/IOException;)V" => return_void;
     ["Lokhttp3/OkHttpClient;"] instance "dns" "()Lokhttp3/Dns;" => okhttp_client_dns;
     ["Lokhttp3/OkHttpClient$Builder;"]
         instance "dns" "(Lokhttp3/Dns;)Lokhttp3/OkHttpClient$Builder;" => okhttp_builder_dns;
@@ -406,7 +420,7 @@ pub(crate) const OKHTTP_TABLE: &[NativeEntry] = binding_table! {
         };
         instance "headers" "(Lokhttp3/Headers;)Lokhttp3/Response$Builder;" => response_builder_headers;
     ["Lokhttp3/Response;"]
-        instance "peekBody" "(J)Lokhttp3/ResponseBody;" => response_peek_body;
+        instance "peekBody" "(J)Lokhttp3/ResponseBody;" => rooted_native!(response_peek_body);
         instance "isRedirect" "()Z" => |vm, args| {
             let code = require_payload!(vm, args[0] => Native::Response { code, .. } => *code);
             Ok(JValue::Int(i32::from((300..400).contains(&code))))

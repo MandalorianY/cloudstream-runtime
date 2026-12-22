@@ -1,6 +1,21 @@
 use super::roots::{push, push_all};
 use super::*;
 
+#[derive(Clone, Copy)]
+pub enum ExecutorTask {
+    Pending(JValue),
+    Running,
+    Cancelled,
+    Complete(Result<JValue, u32>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CodingAction {
+    Report,
+    Replace,
+    Ignore,
+}
+
 /// One polymorphic serializer registration and its optional default handler.
 pub type PolymorphicRegistration = (JValue, Vec<(JValue, JValue)>, Option<JValue>);
 
@@ -188,9 +203,11 @@ pub struct OkHttpConfig {
     pub network_interceptors: Vec<JValue>,
     pub proxy: Option<std::num::NonZeroU32>,
     pub follow_redirects: bool,
+    pub tls_factory: Option<std::num::NonZeroU32>,
     pub connection_pool: Option<std::num::NonZeroU32>,
     pub dispatcher: JValue,
-    pub dns: JValue,
+    pub dns: Option<std::num::NonZeroU32>,
+    pub proxy_selector: Option<std::num::NonZeroU32>,
 }
 
 impl Default for OkHttpConfig {
@@ -200,16 +217,24 @@ impl Default for OkHttpConfig {
             network_interceptors: Vec::new(),
             proxy: None,
             follow_redirects: true,
+            tls_factory: None,
             connection_pool: None,
             dispatcher: JValue::Null,
-            dns: JValue::Null,
+            dns: None,
+            proxy_selector: None,
         }
     }
 }
 
 #[derive(Clone)]
 pub struct AndroidDialogState {
+    pub created: bool,
+    pub custom_title: JValue,
+    pub no_title: bool,
     pub sheet_behavior: JValue,
+    pub back_dispatcher: JValue,
+    pub message: JValue,
+    pub item_buttons: Vec<JValue>,
     pub window: JValue,
     pub outside_cancel: bool,
     pub context: JValue,
@@ -220,6 +245,8 @@ pub struct AndroidDialogState {
     pub on_show: JValue,
     pub key_listener: JValue,
     pub negative_button: JValue,
+    pub positive_button: JValue,
+    pub neutral_button: JValue,
     pub browser: JValue,
     pub showing: bool,
     pub cancelable: bool,
@@ -255,8 +282,20 @@ macro_rules! view_state {
 }
 
 view_state! {
-    refs [transformation, insets, typeface, handler, observer, layout, tag, background, touch_listener];
-    arrays [progress_tints: 2];
+    refs [sheet_owner, transformation, insets, typeface, handler, observer, layout, tag, background, touch_listener, image, content_description, insets_listener, root_insets, foreground, dialog_click, attach_changes, layout_changes, scroll_listener];
+    arrays [progress_tints: 3];
+    id: i32 = -1;
+    next_focus: [i32; 4] = [-1; 4];
+    descendant_focusability: i32 = 0x20000;
+    clip_children: bool = true;
+    layout_requested: bool = true;
+    laid_out: bool = false;
+    frame: Option<[i32; 4]> = None;
+    scroll: [i32; 2] = [0; 2];
+    nested_scrolling: bool = false;
+    attached: bool = false;
+    pressed: bool = false;
+    long_clickable: bool = false;
     alpha: f32 = 1.0;
     enabled: bool = true;
     focusable: bool = false;
@@ -265,9 +304,12 @@ view_state! {
     system_ui: i32 = 0;
     visibility: i32 = 0;
     minimum: [i32; 2] = [0; 2];
+    padding: [i32; 4] = [0; 4];
+    measured: [i32; 2] = [0; 2];
     background_resource: i32 = 0;
     indeterminate: bool = false;
     elevation: JValue = JValue::Float(0.0);
+    translation_y: JValue = JValue::Float(0.0);
     translation_x: JValue = JValue::Float(0.0);
     max_lines: JValue = JValue::Int(i32::MAX);
     clickable: JValue = JValue::Int(0);
@@ -289,6 +331,9 @@ pub struct BrowserViewState {
     pub parent: JValue,
     pub settings: JValue,
     pub client: JValue,
+    pub find_listener: JValue,
+    pub find_query: Option<String>,
+    pub chrome_client: JValue,
     pub intercepts_requests: bool,
     pub interfaces: Vec<(String, JValue)>,
 }
@@ -356,7 +401,23 @@ pub enum TrustStoreIntent {
 }
 
 #[cfg(feature = "java")]
-pub(crate) type CertificateEntry = (String, Box<[u8]>);
+pub(crate) type CertificateEntry = (String, Box<[u8]>, Option<std::rc::Rc<ClientIdentity>>);
+
+#[cfg(feature = "java")]
+pub struct ClientIdentity {
+    pub(crate) key: p256::elliptic_curve::zeroize::Zeroizing<Vec<u8>>,
+    pub(crate) chain: Vec<Vec<u8>>,
+    pub(crate) password: p256::elliptic_curve::zeroize::Zeroizing<Vec<u16>>,
+    pub(crate) rsa: bool,
+}
+#[cfg(feature = "java")]
+impl ClientIdentity {
+    pub(crate) fn size(&self) -> usize {
+        self.key.capacity() + self.chain.iter().map(Vec::capacity).sum::<usize>()
+            + self.password.capacity() * 2 + self.chain.capacity() * std::mem::size_of::<Vec<u8>>()
+            + std::mem::size_of::<Self>()
+    }
+}
 
 /// app.cash.quickjs.QuickJs host state: one rquickjs runtime/context plus the
 /// compiled-script token registry (`compile` returns the token; `execute`

@@ -1,5 +1,6 @@
 use super::*;
 mod drawables;
+mod focus;
 mod image_requests;
 mod layout;
 mod text_input;
@@ -66,20 +67,24 @@ fn is_checked(vm: &mut Vm, a: &[JValue]) -> R {
         get(vm, a[0], "checked") == JValue::Int(1),
     )))
 }
+fn call_on_click(vm: &mut Vm, a: &[JValue]) -> R {
+    let callback = get(vm,a[0],"click");
+    if callback.is_null_ref() { return Ok(JValue::Int(0)); }
+    invoke(vm,callback,"onClick","(Landroid/view/View;)V",vec![a[0]])?;
+    Ok(JValue::Int(1))
+}
+
 pub fn click(vm: &mut Vm, a: &[JValue]) -> R {
+    if let Some(result) = menus::click(vm, a[0]) {
+        return result;
+    }
     if let Some(result) = spinner::click(vm, a[0]) {
         return result;
     }
-    let callback = get(vm, a[0], "click");
-    if !callback.is_null_ref() {
-        invoke(
-            vm,
-            callback,
-            "onClick",
-            "(Landroid/view/View;)V",
-            vec![a[0]],
-        )?;
-    } else if spinner::has_autocomplete_choices(vm, a[0]) {
+    if !call_on_click(vm,a)?.is_zero() {
+        return Ok(JValue::Int(1));
+    }
+    if spinner::has_autocomplete_choices(vm, a[0]) {
         spinner::show_autocomplete(vm, a)?;
     } else if !get(vm, a[0], "dialog").is_null_ref() {
         dialogs::button_click(vm, a[0])?;
@@ -143,7 +148,7 @@ fn child_at(vm: &mut Vm, a: &[JValue]) -> R {
         .copied()
         .unwrap_or(JValue::Null))
 }
-fn remove_children(vm: &mut Vm, a: &[JValue]) -> R {
+pub(super) fn remove_children(vm: &mut Vm, a: &[JValue]) -> R {
     let mut children = list(vm, get(vm, a[0], "children"));
     let start = a[1].as_int() as usize;
     let count = a[2].as_int() as usize;
@@ -256,9 +261,6 @@ fn is_enabled(vm: &mut Vm, a: &[JValue]) -> R {
         get(vm, a[0], "enabled") != JValue::Int(0),
     )))
 }
-fn focused(_: &mut Vm, _: &[JValue]) -> R {
-    Ok(JValue::Int(1))
-}
 fn orientation(vm: &mut Vm, a: &[JValue]) -> R {
     set(vm, a[0], "orientation", a[1]);
     Ok(JValue::Null)
@@ -274,7 +276,7 @@ fn post(vm: &mut Vm, a: &[JValue]) -> R {
     invoke(vm, a[1], "run", "()V", vec![])?;
     Ok(JValue::Int(1))
 }
-fn view_dimension(vm: &Vm, view: JValue, field: &str) -> R {
+pub(super) fn view_dimension(vm: &Vm, view: JValue, field: &str) -> R {
     // Relative layout params have no pixel extent in the semantic renderer.
     let size = match get(vm, view, "params") {
         JValue::Obj(id) => vm.instance_field(id, field).map_or(0, |value| value.as_int().max(0)),
@@ -283,7 +285,7 @@ fn view_dimension(vm: &Vm, view: JValue, field: &str) -> R {
     Ok(JValue::Int(size))
 }
 
-fn scroll_to(vm: &mut Vm, a: &[JValue]) -> R {
+pub(super) fn scroll_to(vm: &mut Vm, a: &[JValue]) -> R {
     let old_x = JValue::Int(get(vm, a[0], "scrollX").as_int());
     let old_y = JValue::Int(get(vm, a[0], "scrollY").as_int());
     if [old_x, old_y] != [a[1], a[2]] {
@@ -350,14 +352,6 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
             "Landroid/graphics/drawable/StateListDrawable;",
             "Landroid/graphics/drawable/Drawable;",
         ),
-        (
-            "Landroid/widget/CompoundButton;",
-            "Landroid/widget/TextView;",
-        ),
-        (
-            "Landroid/widget/CheckBox;",
-            "Landroid/widget/CompoundButton;",
-        ),
         ("Landroid/widget/EditText;", "Landroid/widget/TextView;"),
         (
             "Landroid/graphics/drawable/LayerDrawable;",
@@ -406,6 +400,16 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
             init,
         )?;
     }
+    let button_bar = "Landroidx/appcompat/widget/ButtonBarLayout;";
+    register(vm, button_bar, "<init>", "(Landroid/content/Context;)V", true, |vm,a|{
+        init(vm,a)?;
+        vm.instance_field_set(a[0].as_obj(), "allowStacking", JValue::Int(1));
+        orientation(vm,&[a[0],JValue::Int(0)])
+    })?;
+    register(vm, button_bar, "setOrientation", "(I)V", true, |vm,a|{
+        vm.instance_field_set(a[0].as_obj(), "barOrientation", a[1]);
+        orientation(vm,a)
+    })?;
     view_bindings::install(vm)?;
     text_input::install(vm)?;
     register(

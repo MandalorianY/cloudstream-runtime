@@ -65,6 +65,19 @@ impl Vm {
         Ok(())
     }
 
+    /// Like registering after class loading, but do not load the owner just
+    /// to replace its dispatch. Ordinary native registrations remain fallbacks.
+    pub fn register_native_override(&mut self, entry: NativeEntry) -> Result<(), JvmError> {
+        self.register_native(entry)?;
+        let key = (
+            self.intern(entry.class),
+            self.intern(entry.name),
+            self.intern(entry.sig),
+        );
+        self.native_overrides.push(key);
+        Ok(())
+    }
+
     /// Register a package-referenced platform method without leaking its
     /// descriptor strings. The class must already be defined by the host.
     pub fn register_platform_method(

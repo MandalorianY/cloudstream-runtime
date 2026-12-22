@@ -1,5 +1,5 @@
 {
-  "abi": 2,
+  "abi": 3,
   "timezone": { "utc": 0, "system": 1, "callback": 2 },
   "services": {
     "http": 1,
@@ -32,7 +32,11 @@
     "libraries": 16,
     "libraryBytes": 33554432,
     "totalLibraryBytes": 67108864,
-    "privatePathBytes": 4096
+    "privatePathBytes": 4096,
+    "httpRequestBytes": 524288,
+    "identityParts": 17,
+    "identityPartBytes": 65536,
+    "identityBytes": 262144
   },
   "replyLimits": {
     "headerPairs": 512,
@@ -52,7 +56,10 @@
     "readMillis": "millis",
     "proxyPort": "port",
     "followRedirects": "byte",
-    "useCaches": "byte"
+    "useCaches": "byte",
+    "poolEpoch": "generation",
+    "clientIdentity": "buffers",
+    "clientIdentityCount": "size"
   },
   "httpModels": {
     "RuntimeNetworkRequest": {
@@ -64,7 +71,9 @@
       "readTimeoutMillis": "UInt32?",
       "followRedirects": "Bool",
       "useCaches": "Bool",
-      "proxy": "RuntimeProxyRoute?"
+      "poolEpoch": "UInt32",
+      "proxy": "RuntimeProxyRoute?",
+      "clientIdentity": "[Data]"
     },
     "Redirect": {
       "url": "String",

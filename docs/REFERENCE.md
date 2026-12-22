@@ -75,6 +75,14 @@ For requests with `useBundledSDK: true`:
 3. Keep the bytes alive for the process lifetime. The adapter checks every
    SHA-256 before making the set available. A missing or changed file fails the installation.
 
+The first bundled program parses the main SDK and indexes class descriptors in
+the seven support files. Each support DEX is parsed once on first resolution,
+including reflective and transitive lookups. The interpreter shares immutable
+parsed files across guests but not class state. Application definitions win,
+followed by the main SDK and support libraries in inventory order. This defers
+parsing, not file installation or integrity checks. Explicitly supplied libraries
+still undergo full validation up front.
+
 Examples and probes load the resources relative to the working directory.
 Set `CLOUDSTREAM_SDK_DIR` when launching them elsewhere. To rebuild the pinned
 dependencies, see [bundled library bytecode](#bundled-library-bytecode).
@@ -140,10 +148,22 @@ explains the dashboard, ranked gaps and replayable cases.
 
 
 [Public extension compatibility](../.github/workflows/public-compatibility.yml)
-runs Mondays at 04:17 UTC or manually on `main`. It checks the Cs-Karma and
-Phisher98 catalogs independently of pull requests. The [per-extension reports](../Tools/Compatibility/ADVANCED.md#public-ci)
-group missing APIs, identify new and updated packages and flag regressions
+runs Mondays at 04:17 UTC or manually on `main`. It checks the [reviewed catalogs](../Tools/Compatibility/catalog/public.py) independently of pull requests. The [per-extension reports](../Tools/Compatibility/ADVANCED.md#public-ci)
+group missing APIs, flag new direct bytecode dependencies even on unexecuted paths, identify new and updated packages and flag regressions
 against the last successful run.
+
+### Update requirements
+
+After SDK installation, `cs_runtime_update_requirements` accepts borrowed
+archive bytes. It returns an owned JSON envelope with a sorted array of
+`feature:kind:symbol` keys in `value`, or a failure. Free it with
+`er_runtime_string_free`. Both Apple hosts verify the requested fingerprint
+before scanning. The scan does not invoke guest code or transport. It follows
+static initializer edges as well as direct calls and known callback objects.
+Incomplete decoding and oversized inventories fail instead of returning a
+partial set. Only direct instructions with feature attribution enter this set;
+unmapped candidates, late-bound interface calls and reflective hints stay in
+the broader offline audit.
 
 ### How far can an offline scan get?
 

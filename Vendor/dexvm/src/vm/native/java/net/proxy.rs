@@ -20,6 +20,20 @@ fn field(vm: &mut Vm, receiver: JValue, key: &str) -> R {
     vm.instance_field(receiver.as_obj(), key)
         .ok_or_else(|| iae(vm, "invalid route object"))
 }
+pub(super) fn endpoint(vm: &mut Vm, addr: JValue) -> Result<(String, i32), NatErr> {
+    if !vm
+        .object_class(addr)
+        .is_some_and(|id| vm.str_of(vm.classes[id as usize].descriptor) == ADDRESS)
+    {
+        return Err(iae(vm, "expected InetSocketAddress"));
+    }
+    let hostname = field(vm, addr, "hostname")?;
+    let host = jstr(vm, hostname)?;
+    let JValue::Int(port) = field(vm, addr, "port")? else {
+        return Err(iae(vm, "invalid port"));
+    };
+    Ok((host, port))
+}
 fn address_init(vm: &mut Vm, a: &[JValue]) -> R {
     let host = jstr(vm, a[1])?;
     if host.is_empty() || host.len() > 255 || !(0..=65535).contains(&a[2].as_int()) {
@@ -114,7 +128,9 @@ fn values(vm: &mut Vm, _: &[JValue]) -> R {
     object_array(vm, TYPE, items)
 }
 pub(super) const TABLE: &[NativeEntry] = binding_table! {
-    [ADDRESS] instance "<init>" "(Ljava/net/InetAddress;I)V" => inet_init;
+    [ADDRESS]
+        instance "<init>" "(Ljava/net/InetAddress;I)V" => inet_init;
+        instance "<init>" "(I)V" => |vm,a| inet_init(vm, &[a[0], JValue::Null, a[1]]);
     [TYPE] static "values" "()[Ljava/net/Proxy$Type;" => values;
     [ADDRESS]
         instance "<init>" "(Ljava/lang/String;I)V" => address_init;
@@ -131,3 +147,23 @@ pub(super) const TABLE: &[NativeEntry] = binding_table! {
         };
         instance "address" "()Ljava/net/SocketAddress;" => |vm, a| field(vm, a[0], "address");
 };
+
+#[test]
+fn compatibility_port_only_is_a_wildcard_value() {
+    with_vm(|vm| {
+        let addr = opaque_object(vm, ADDRESS).unwrap();
+        for port in [-1, 0, 65535, 65536] {
+            let result = inv_virt(vm, addr, "<init>", "(I)V", &[JValue::Int(port)]);
+            assert_eq!(result.is_ok(), (0..=65535).contains(&port));
+            if result.is_ok() {
+                let host =
+                    inv_virt(vm, addr, "getHostString", "()Ljava/lang/String;", &[]).unwrap();
+                assert_eq!(jstr(vm, host).unwrap(), "0.0.0.0");
+                assert_eq!(
+                    inv_virt(vm, addr, "getPort", "()I", &[]).unwrap(),
+                    JValue::Int(port)
+                );
+            }
+        }
+    });
+}

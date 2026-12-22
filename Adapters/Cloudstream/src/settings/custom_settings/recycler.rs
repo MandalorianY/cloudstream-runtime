@@ -53,6 +53,7 @@ fn adapter(vm: &mut Vm, a: &[JValue]) -> R {
     for field in ["holders", "children"] {
         set(vm, view, field, JValue::Null);
     }
+    set(vm, view, "anchor", JValue::Int(0));
     set(vm, view, "adapter", next);
     if next.is_null_ref() {
         return Ok(JValue::Null);
@@ -128,6 +129,9 @@ fn rows(vm: &mut Vm, view: JValue, adapter: JValue) -> R {
     }
     set(vm, view, "holders", pending);
     set(vm, view, "children", items);
+    if get(vm, view, "anchor").as_int() >= count {
+        set(vm, view, "anchor", JValue::Int((count - 1).max(0)));
+    }
     Ok(JValue::Null)
 }
 
@@ -144,6 +148,35 @@ fn layout(vm: &mut Vm, a: &[JValue]) -> R {
         a.get(3).copied().unwrap_or(JValue::Int(0)),
     );
     Ok(JValue::Null)
+}
+
+// The semantic renderer binds all rows. Keep the viewport anchor separate
+// from adapter order; never remove earlier holders to represent scrolling.
+fn scroll(vm: &mut Vm, a: &[JValue]) -> R {
+    let view = a[0];
+    if get(vm, view, "binding") == JValue::Int(1) {
+        return Err(failure(vm, "scroll during row binding"));
+    }
+    let position = a[1].as_int();
+    let children = list(vm, get(vm, view, "children"));
+    if !(0..children.len() as i32).contains(&position) {
+        return Ok(JValue::Null);
+    }
+    set(vm, view, "anchor", a[1]);
+    let manager = get(vm, view, "layoutManager");
+    let horizontal = get(vm, manager, "orientation") == JValue::Int(0);
+    let reverse = get(vm, manager, "reverse") == JValue::Int(1);
+    let mut offset = 0i32;
+    for (i, &item) in children.iter().enumerate() {
+        if (reverse && i > position as usize) || (!reverse && i < position as usize) {
+            let size =
+                widgets::view_dimension(vm, item, if horizontal { "width" } else { "height" })?
+                    .as_int();
+            offset = offset.saturating_add(size);
+        }
+    }
+    let (x, y) = if horizontal { (offset, 0) } else { (0, offset) };
+    widgets::scroll_to(vm, &[view, JValue::Int(x), JValue::Int(y)])
 }
 
 pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
@@ -176,6 +209,13 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
             "setLayoutManager",
             "(Landroidx/recyclerview/widget/RecyclerView$LayoutManager;)V",
             |vm, a| {
+                let previous = get(vm, a[0], "layoutManager");
+                let owner = get(vm, a[1], "recycler");
+                if !owner.is_null_ref() && owner != a[0] {
+                    return Err(failure(vm, "layout manager already attached"));
+                }
+                set(vm, previous, "recycler", JValue::Null);
+                set(vm, a[1], "recycler", a[0]);
                 set(vm, a[0], "layoutManager", a[1]);
                 Ok(JValue::Null)
             },
@@ -197,6 +237,17 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
                     .unwrap_or(JValue::Null))
             },
         ),
+        (VIEW, "scrollToPosition", "(I)V", scroll),
+        (LINEAR, "findFirstVisibleItemPosition", "()I", |vm, a| {
+            let view = get(vm, a[0], "recycler");
+            Ok(JValue::Int(
+                if list(vm, get(vm, view, "children")).is_empty() {
+                    -1
+                } else {
+                    get(vm, view, "anchor").as_int()
+                },
+            ))
+        }),
         (HOLDER, "<init>", "(Landroid/view/View;)V", holder),
         (
             "Landroid/view/View;",
@@ -352,6 +403,34 @@ fn prompt_rows_follow_type_count_replacement_and_peer_notifications() {
     };
     attach(&mut vm, view, data);
     attach(&mut vm, peer, data);
+    let manager = allocate(&mut vm, LINEAR).unwrap();
+    invoke(
+        &mut vm,
+        view,
+        "setLayoutManager",
+        "(Landroidx/recyclerview/widget/RecyclerView$LayoutManager;)V",
+        vec![manager],
+    )
+    .unwrap();
+    invoke(
+        &mut vm,
+        view,
+        "scrollToPosition",
+        "(I)V",
+        vec![JValue::Int(1)],
+    )
+    .unwrap();
+    assert_eq!(
+        invoke(
+            &mut vm,
+            manager,
+            "findFirstVisibleItemPosition",
+            "()I",
+            vec![]
+        )
+        .unwrap(),
+        JValue::Int(1)
+    );
     let first = at(&mut vm, view, 0);
     let second = at(&mut vm, view, 1);
     assert_ne!(first, at(&mut vm, peer, 0));
@@ -365,6 +444,17 @@ fn prompt_rows_follow_type_count_replacement_and_peer_notifications() {
         vec![JValue::Int(1)],
     )
     .unwrap();
+    assert_eq!(
+        invoke(
+            &mut vm,
+            manager,
+            "findFirstVisibleItemPosition",
+            "()I",
+            vec![]
+        )
+        .unwrap(),
+        JValue::Int(0)
+    );
     assert_eq!(get(&vm, second, "position"), JValue::Int(-1));
     assert!(at(&mut vm, peer, 1).is_null_ref());
     assert_eq!(at(&mut vm, view, 0), first);

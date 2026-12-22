@@ -145,6 +145,20 @@ fn filter_values(vm: &mut Vm, args: &[JValue], keep_matches: bool) -> R {
     SequenceOutput::finish(vm, out)
 }
 
+fn filter_is_instance(vm: &mut Vm, args: &[JValue]) -> R {
+    let class = java::class_cop(vm, args[1])
+        .cloned()
+        .ok_or_else(|| npe(vm))?;
+    let items = coll_elems(vm, args[0])?;
+    let (out, _) = filter_snapshot(vm, items, |vm, value| match (&class, value) {
+        (ClassOrPrim::Class(target), JValue::Obj(id)) => vm
+            .is_assignable(obj_class(vm, id), *target)
+            .map_err(nat_fatal),
+        _ => Ok(false),
+    })?;
+    SequenceOutput::finish(vm, out)
+}
+
 fn sequence_map_indexed(vm: &mut Vm, args: &[JValue]) -> R {
     let values = coll_elems(vm, args[0])?;
     let f = args[1];
@@ -413,6 +427,7 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         static "mapNotNull" "(Lkotlin/sequences/Sequence;Lkotlin/jvm/functions/Function1;)Lkotlin/sequences/Sequence;" => |vm, a| map_values(vm, a, true);
         static "filterNot" "(Lkotlin/sequences/Sequence;Lkotlin/jvm/functions/Function1;)Lkotlin/sequences/Sequence;" =>
             |vm, args| filter_values(vm, args, false);
+        static "filterIsInstance" "(Lkotlin/sequences/Sequence;Ljava/lang/Class;)Lkotlin/sequences/Sequence;" => rooted_native!(filter_is_instance);
         static "filterNotNull" "(Lkotlin/sequences/Sequence;)Lkotlin/sequences/Sequence;" => SequenceOutput::filter_not_null;
         static "distinct" "(Lkotlin/sequences/Sequence;)Lkotlin/sequences/Sequence;" => SequenceOutput::distinct;
         static "distinctBy" "(Lkotlin/sequences/Sequence;Lkotlin/jvm/functions/Function1;)Lkotlin/sequences/Sequence;" => sequence_distinct_by;

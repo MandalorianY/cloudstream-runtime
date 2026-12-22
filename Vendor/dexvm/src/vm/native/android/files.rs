@@ -135,6 +135,23 @@ pub(crate) fn file_exists(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Int(i32::from(std::fs::metadata(&path).is_ok())))
 }
 
+pub(crate) fn file_set_last_modified(vm: &mut Vm, args: &[JValue]) -> R {
+    let path = file_path(vm, args[0])?;
+    let millis =
+        u64::try_from(args[1].as_long()).map_err(|_| iae(vm, "negative modification time"))?;
+    if vm.resources.application_file(&path).is_some() {
+        return Ok(JValue::Int(0));
+    }
+    let Some(time) = std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_millis(millis))
+    else {
+        return Ok(JValue::Int(0));
+    };
+    let result = private_files::write(vm, &path, 0, || {
+        std::fs::File::open(&path)?.set_modified(time)
+    })?;
+    Ok(JValue::Int(i32::from(result.is_ok())))
+}
+
 /// `File.lastModified() -> long`: real mtime in epoch millis (0 when the
 /// file is missing, exactly like the JVM).
 pub(crate) fn file_last_modified(vm: &mut Vm, args: &[JValue]) -> R {

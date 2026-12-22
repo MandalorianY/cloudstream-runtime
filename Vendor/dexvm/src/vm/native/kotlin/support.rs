@@ -286,6 +286,61 @@ pub(super) fn comparisons_compare_values(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Int(order as i32))
 }
 
+const NATURAL: &str = "Lkotlin/comparisons/NaturalOrderComparator;";
+const NULLS_LAST: &str = "Lkotlin/comparisons/NullsLastComparator;";
+const CHAINED: &str = "Lkotlin/comparisons/ChainedComparator;";
+
+fn natural_compare(vm: &mut Vm, args: &[JValue]) -> R {
+    if args[1].is_null_ref() || args[2].is_null_ref() {
+        return Err(npe(vm));
+    }
+    inv_virt(
+        vm,
+        args[1],
+        "compareTo",
+        "(Ljava/lang/Object;)I",
+        &[args[2]],
+    )
+}
+
+fn comparator_chain(vm: &mut Vm, args: &[JValue]) -> R {
+    if args.iter().any(JValue::is_null_ref) {
+        return Err(npe(vm));
+    }
+    if args.len() == 1 {
+        alloc(vm, NULLS_LAST, Native::ComparatorSelectors(args[0]))
+    } else {
+        alloc(vm, CHAINED, Native::Pair(args[0], args[1]))
+    }
+}
+
+fn nulls_last_compare(vm: &mut Vm, args: &[JValue]) -> R {
+    require_payload!(vm, args[0] => Native::ComparatorSelectors(comparator));
+    match (args[1].is_null_ref(), args[2].is_null_ref()) {
+        (true, true) => Ok(JValue::Int(0)),
+        (false, true) => Ok(JValue::Int(-1)),
+        (true, false) => Ok(JValue::Int(1)),
+        _ => guest_compare(vm, *comparator, args[1], args[2]),
+    }
+}
+
+fn chained_compare(vm: &mut Vm, args: &[JValue]) -> R {
+    require_payload!(vm, args[0] => Native::Pair(first, second));
+    let second = *second;
+    let order = guest_compare(vm, *first, args[1], args[2])?;
+    if order.is_zero() {
+        guest_compare(vm, second, args[1], args[2])
+    } else {
+        Ok(order)
+    }
+}
+
+fn ordered_extreme<const MAX: bool>(vm: &mut Vm, args: &[JValue]) -> R {
+    let order = guest_compare(vm, args[2], args[0], args[1])?.as_int();
+    let choose_second = if MAX { order < 0 } else { order > 0 };
+    Ok(args[usize::from(choose_second)])
+}
+
 const SELECTOR_COMPARATOR: &str = "Lkotlin/comparisons/ComparisonsKt$SelectorComparator;";
 
 fn compare_by_selectors(vm: &mut Vm, args: &[JValue]) -> R {
@@ -386,14 +441,16 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "getJClass" "()Ljava/lang/Class;" => kotlin_java_class;
     ["Lkotlin/jvm/internal/Reflection;"]
         static "getOrCreateKotlinClass" "(Ljava/lang/Class;)Lkotlin/reflect/KClass;" => kotlin_class_reference;
-        static "typeOf" "(Ljava/lang/Class;)Lkotlin/reflect/KType;" => return_first;
-        static "typeOf" "(Ljava/lang/Class;Lkotlin/reflect/KTypeProjection;)Lkotlin/reflect/KType;" => return_first;
-        static "nullableTypeOf" "(Ljava/lang/Class;Lkotlin/reflect/KTypeProjection;Lkotlin/reflect/KTypeProjection;)Lkotlin/reflect/KType;" => return_first;
-        static "typeOf" "(Ljava/lang/Class;Lkotlin/reflect/KTypeProjection;Lkotlin/reflect/KTypeProjection;)Lkotlin/reflect/KType;" => return_first;
-        static "typeOf" "(Ljava/lang/Class;[Lkotlin/reflect/KTypeProjection;)Lkotlin/reflect/KType;" => return_first;
-        static "nullableTypeOf" "(Ljava/lang/Class;)Lkotlin/reflect/KType;" => return_first;
+        static "typeOf" "(Ljava/lang/Class;)Lkotlin/reflect/KType;" => super::reflection::type_of::<false>;
+        static "typeOf" "(Ljava/lang/Class;Lkotlin/reflect/KTypeProjection;)Lkotlin/reflect/KType;" => super::reflection::type_of::<false>;
+        static "nullableTypeOf" "(Ljava/lang/Class;Lkotlin/reflect/KTypeProjection;Lkotlin/reflect/KTypeProjection;)Lkotlin/reflect/KType;" => super::reflection::type_of::<true>;
+        static "typeOf" "(Ljava/lang/Class;Lkotlin/reflect/KTypeProjection;Lkotlin/reflect/KTypeProjection;)Lkotlin/reflect/KType;" => super::reflection::type_of::<false>;
+        static "typeOf" "(Ljava/lang/Class;[Lkotlin/reflect/KTypeProjection;)Lkotlin/reflect/KType;" => super::reflection::type_of::<false>;
+        static "nullableTypeOf" "(Ljava/lang/Class;)Lkotlin/reflect/KType;" => super::reflection::type_of::<true>;
+        static "nullableTypeOf" "(Ljava/lang/Class;Lkotlin/reflect/KTypeProjection;)Lkotlin/reflect/KType;" => super::reflection::type_of::<true>;
+        static "mutableCollectionType" "(Lkotlin/reflect/KType;)Lkotlin/reflect/KType;" => super::reflection::mutable_collection;
     ["Lkotlin/reflect/KTypeProjection$Companion;"]
-        instance "invariant" "(Lkotlin/reflect/KType;)Lkotlin/reflect/KTypeProjection;" => return_first;
+        instance "invariant" "(Lkotlin/reflect/KType;)Lkotlin/reflect/KTypeProjection;" => super::reflection::invariant;
     ["Lkotlin/ExceptionsKt;"]
         static "stackTraceToString" "(Ljava/lang/Throwable;)Ljava/lang/String;" => |vm, args| {
             let s = to_string_of(vm, args[0])?;
@@ -407,6 +464,11 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         static "roundToInt" "(F)I" => |vm, args| Ok(JValue::Int(float_of(vm, args[0]).round() as i32));
         static "roundToLong" "(D)J" => |vm, args| Ok(JValue::Long(double_of(vm, args[0]).round() as i64));
     ["Lkotlin/comparisons/ComparisonsKt;"]
+        static "naturalOrder" "()Ljava/util/Comparator;" => |vm,_| opaque_object(vm,NATURAL);
+        static "nullsLast" "(Ljava/util/Comparator;)Ljava/util/Comparator;" => comparator_chain;
+        static "then" "(Ljava/util/Comparator;Ljava/util/Comparator;)Ljava/util/Comparator;" => comparator_chain;
+        static "minOf" "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/Comparator;)Ljava/lang/Object;" => rooted_native!(ordered_extreme::<false>);
+        static "maxOf" "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/Comparator;)Ljava/lang/Object;" => rooted_native!(ordered_extreme::<true>);
         static "maxOf" "(I[I)I" => |vm,a| {
             let Some(Native::Array(ArrayData::Int(items))) = payload(vm,a[1]) else { return Err(npe(vm)) };
             Ok(JValue::Int(items.iter().fold(a[0].as_int(), |m,v| m.max(*v))))
@@ -415,6 +477,9 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         static "maxOf" "(Ljava/lang/Comparable;Ljava/lang/Comparable;Ljava/lang/Comparable;)Ljava/lang/Comparable;" => comparisons_max_of3;
         static "compareValues" "(Ljava/lang/Comparable;Ljava/lang/Comparable;)I" => rooted_native!(comparisons_compare_values);
         static "compareBy" "([Lkotlin/jvm/functions/Function1;)Ljava/util/Comparator;" => compare_by_selectors;
+    [NATURAL] instance "compare" "(Ljava/lang/Object;Ljava/lang/Object;)I" => rooted_native!(natural_compare);
+    [CHAINED] instance "compare" "(Ljava/lang/Object;Ljava/lang/Object;)I" => rooted_native!(chained_compare);
+    [NULLS_LAST] instance "compare" "(Ljava/lang/Object;Ljava/lang/Object;)I" => rooted_native!(nulls_last_compare);
     [SELECTOR_COMPARATOR] instance "compare" "(Ljava/lang/Object;Ljava/lang/Object;)I" => rooted_native!(selector_compare);
     ["Lkotlin/random/Random;"] instance "nextLong" "()J" => next_long_bits;
     ["Lkotlin/random/Random$Default;"] instance "nextLong" "()J" => next_long_bits;

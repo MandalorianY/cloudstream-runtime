@@ -178,3 +178,182 @@ fn settings_programmatic_scroll_delivers_new_and_old_coordinates() {
     assert_eq!(get(&vm, listener, "newY"), JValue::Int(30));
     assert_eq!(get(&vm, listener, "oldY"), JValue::Int(10));
 }
+
+#[test]
+fn semantic_controls_do_not_report_a_native_window() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::super::install(&mut vm).unwrap();
+    let parent = new(&mut vm, "Landroid/widget/LinearLayout;").unwrap();
+    let view = new(&mut vm, "Landroid/widget/TextView;").unwrap();
+    add(&mut vm, parent, view).unwrap();
+    for method in ["isAttachedToWindow", "isLaidOut"] {
+        assert_eq!(
+            vm.invoke_virtual_args(view, method, "()Z", vec![]).unwrap(),
+            JValue::Int(0)
+        );
+    }
+}
+
+#[test]
+fn settings_focus_follows_tree_and_selects_utf16_range() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::super::install(&mut vm).unwrap();
+    let row = new(&mut vm, "Landroid/widget/LinearLayout;").unwrap();
+    let editor = new(&mut vm, "Landroid/widget/AutoCompleteTextView;").unwrap();
+    let host = activity(&mut vm, &[]).unwrap();
+    invoke(
+        &mut vm,
+        editor,
+        "<init>",
+        "(Landroid/content/Context;)V",
+        vec![host],
+    )
+    .unwrap();
+    add(&mut vm, row, editor).unwrap();
+    let label = vm.alloc_string("a😀");
+    invoke(
+        &mut vm,
+        editor,
+        "setText",
+        "(Ljava/lang/CharSequence;Z)V",
+        vec![label, JValue::Int(0)],
+    )
+    .unwrap();
+    invoke(
+        &mut vm,
+        editor,
+        "setSelectAllOnFocus",
+        "(Z)V",
+        vec![JValue::Int(1)],
+    )
+    .unwrap();
+    invoke(&mut vm, editor, "requestFocus", "()Z", vec![]).unwrap();
+    let focused =
+        |vm: &mut Vm| invoke(vm, row, "findFocus", "()Landroid/view/View;", vec![]).unwrap();
+    assert_eq!(focused(&mut vm), editor);
+    assert_eq!(get(&vm, editor, "selectionEnd"), JValue::Int(3));
+    invoke(&mut vm, row, "clearFocus", "()V", vec![]).unwrap();
+    assert_eq!(focused(&mut vm), JValue::Null);
+    invoke(&mut vm, editor, "dismissDropDown", "()V", vec![]).unwrap();
+    assert_eq!(
+        invoke(&mut vm, row, "callOnClick", "()Z", vec![]).unwrap(),
+        JValue::Int(0)
+    );
+    invoke(
+        &mut vm,
+        editor,
+        "setPaintFlags",
+        "(I)V",
+        vec![JValue::Int(16)],
+    )
+    .unwrap();
+    assert_eq!(
+        invoke(&mut vm, editor, "getPaintFlags", "()I", vec![]).unwrap(),
+        JValue::Int(16)
+    );
+}
+
+#[test]
+fn widget_color_lists_survive_retrieval_and_button_tinting() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::super::install(&mut vm).unwrap();
+    let b = new(&mut vm, "Landroid/widget/CheckBox;").unwrap();
+    invoke(&mut vm, b, "setTextColor", "(I)V", vec![JValue::Int(123)]).unwrap();
+    let colors = invoke(
+        &mut vm,
+        b,
+        "getTextColors",
+        "()Landroid/content/res/ColorStateList;",
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(
+        invoke(&mut vm, colors, "getDefaultColor", "()I", vec![]).unwrap(),
+        JValue::Int(123)
+    );
+    invoke(
+        &mut vm,
+        b,
+        "setButtonTintList",
+        "(Landroid/content/res/ColorStateList;)V",
+        vec![colors],
+    )
+    .unwrap();
+    assert_eq!(
+        invoke(
+            &mut vm,
+            b,
+            "getButtonTintList",
+            "()Landroid/content/res/ColorStateList;",
+            vec![]
+        )
+        .unwrap(),
+        colors
+    );
+}
+
+#[test]
+fn text_overload_filters_open_suggestions_without_reindexing() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::super::install(&mut vm).unwrap();
+    let host = activity(&mut vm, &[]).unwrap();
+    let editor = new(&mut vm, "Landroid/widget/AutoCompleteTextView;").unwrap();
+    invoke(
+        &mut vm,
+        editor,
+        "<init>",
+        "(Landroid/content/Context;)V",
+        vec![host],
+    )
+    .unwrap();
+    screen(&mut vm, editor).unwrap();
+    let items = vec![vm.alloc_string("Title One"), vm.alloc_string("Title Two")];
+    let items = array(&mut vm, items).unwrap();
+    let adapter = new(&mut vm, "Landroid/widget/ArrayAdapter;").unwrap();
+    invoke(
+        &mut vm,
+        adapter,
+        "<init>",
+        "(Landroid/content/Context;ILjava/util/List;)V",
+        vec![host, JValue::Int(0), items],
+    )
+    .unwrap();
+    invoke(
+        &mut vm,
+        editor,
+        "setAdapter",
+        "(Landroid/widget/ListAdapter;)V",
+        vec![adapter],
+    )
+    .unwrap();
+    invoke(&mut vm, editor, "showDropDown", "()V", vec![]).unwrap();
+    let token = vm.alloc_string("tw");
+    for (flag, n) in [(0, 2), (1, 1)] {
+        invoke(
+            &mut vm,
+            editor,
+            "setText",
+            "(Ljava/lang/CharSequence;Z)V",
+            vec![token, JValue::Int(flag)],
+        )
+        .unwrap();
+        let popup = get(&vm, editor, "completionDialog");
+        let choices = list(&vm, get(&vm, popup, "children"));
+        assert_eq!(choices.len(), n);
+        assert_eq!(get(&vm, choices[n - 1], "choicePosition"), JValue::Int(1));
+    }
+    invoke(&mut vm, editor, "dismissDropDown", "()V", vec![]).unwrap();
+    assert!(get(&vm, editor, "completionDialog").is_null_ref());
+}
+
+#[test]
+fn disabling_button_stacking_updates_the_settings_orientation() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    crate::custom_settings::install(&mut vm).unwrap();
+    let bar = allocate(&mut vm, "Landroidx/appcompat/widget/ButtonBarLayout;").unwrap();
+    invoke(&mut vm, bar, "<init>", "(Landroid/content/Context;)V", vec![JValue::Null]).unwrap();
+    invoke(&mut vm, bar, "setOrientation", "(I)V", vec![JValue::Int(1)]).unwrap();
+    assert_eq!(get(&vm, bar, "orientation"), JValue::Int(1));
+    invoke(&mut vm, bar, "setAllowStacking", "(Z)V", vec![JValue::Int(0)]).unwrap();
+    assert_eq!(get(&vm, bar, "orientation"), JValue::Int(0));
+}

@@ -1,5 +1,6 @@
 //! Deterministic headless animation. No sleeping or host frame timers:
 //! deliver boundary samples, plus any fractions explicitly set by guest code.
+use super::view_animation as extra;
 use super::widget_state::{read, store};
 use crate::vm::native::*;
 
@@ -48,21 +49,27 @@ fn of_float(vm: &mut Vm, a: &[JValue]) -> R {
 }
 
 fn add_listener(vm: &mut Vm, a: &[JValue]) -> R {
+    listen(vm, a, "listeners")
+}
+pub(super) fn listen(vm: &mut Vm, a: &[JValue], field: &str) -> R {
     if a[1].is_null_ref() {
         return Err(npe(vm));
     }
-    let mut list = read(vm, a, "listeners")?;
+    let mut list = read(vm, a, field)?;
     if list.is_null_ref() {
         list = alloc(vm, "Ljava/util/ArrayList;", Native::List(Vec::new()))?;
-        store(vm, &[a[0], list], "listeners")?;
+        store(vm, &[a[0], list], field)?;
     }
     require_payload!(mut vm, list => Native::List(items));
+    if items.len() >= 256 {
+        return Err(iae(vm, "animator listener limit"));
+    }
     items.push(a[1]);
     Ok(JValue::Null)
 }
 
 fn sample(vm: &mut Vm, a: &[JValue]) -> R {
-    let fraction = float_of(vm, a[1]).clamp(0.0, 1.0);
+    let fraction = extra::scalar(a[1]).clamp(0.0, 1.0);
     let interpolator = read(vm, a, "interpolator")?;
     let t = if interpolator.is_null_ref() {
         fraction
@@ -76,21 +83,28 @@ fn sample(vm: &mut Vm, a: &[JValue]) -> R {
         )?;
         float_of(vm, v)
     };
-    let array = read(vm, a, "values")?;
-    let Some(Native::Array(ArrayData::Float(values))) = payload(vm, array) else {
-        return Err(iae(vm, "no keyframes"));
-    };
-    let value = match values.as_slice() {
-        [] => return Err(iae(vm, "empty keyframes")),
-        [end] => t * end,
-        _ => {
-            let at = t * (values.len() - 1) as f32;
-            let index = (at as usize).min(values.len() - 2);
-            values[index] + (at - index as f32) * (values[index + 1] - values[index])
-        }
-    };
     store(vm, &[a[0], JValue::Float(t)], "fraction")?;
-    store(vm, &[a[0], JValue::Float(value)], "current")?;
+    let evaluator = read(vm, a, "evaluator")?;
+    if !evaluator.is_null_ref() {
+        let value = extra::evaluate(vm, a, evaluator, t)?;
+        store(vm, &[a[0], value], "currentObject")?;
+    } else {
+        let array = read(vm, a, "values")?;
+        let Some(Native::Array(ArrayData::Float(values))) = payload(vm, array) else {
+            return Err(iae(vm, "no keyframes"));
+        };
+        let value = match values.as_slice() {
+            [] => return Err(iae(vm, "empty keyframes")),
+            [end] => t * end,
+            _ => {
+                let at = t * (values.len() - 1) as f32;
+                let index = (at as usize).min(values.len() - 2);
+                values[index] + (at - index as f32) * (values[index + 1] - values[index])
+            }
+        };
+
+        store(vm, &[a[0], JValue::Float(value)], "current")?;
+    }
     let list = read(vm, a, "listeners")?;
     if let Some(Native::List(items)) = payload(vm, list) {
         let listeners = items.clone();
@@ -113,14 +127,38 @@ fn start(vm: &mut Vm, a: &[JValue]) -> R {
         return Ok(JValue::Null);
     }
     store(vm, &[a[0], JValue::Int(1)], "running")?;
-    let result = sample(vm, &[a[0], JValue::Float(0.0)]).and_then(|_| {
+    let result = run(vm, a);
+    if result.is_err() {
+        store(vm, &[a[0], JValue::Int(0)], "running")?;
+    }
+    result
+}
+
+fn run(vm: &mut Vm, a: &[JValue]) -> R {
+    let count = read(vm, a, "repeatCount")?.as_int();
+    let reverse = read(vm, a, "repeatMode")?.as_int() == 2;
+    extra::event(vm, a, "onAnimationStart")?;
+    // Infinite runs stay active until cancellation, without spinning a guest thread.
+    for i in 0..=count.max(0) {
         if read(vm, a, "running")?.is_zero() {
             return Ok(JValue::Null);
         }
-        sample(vm, &[a[0], JValue::Float(1.0)])
-    });
+        if i > 0 {
+            extra::event(vm, a, "onAnimationRepeat")?;
+        }
+        let backward = reverse && i % 2 == 1;
+        for t in if backward { [1., 0.] } else { [0., 1.] } {
+            if read(vm, a, "running")?.is_zero() {
+                return Ok(JValue::Null);
+            }
+            sample(vm, &[a[0], JValue::Float(t)])?;
+        }
+    }
+    if count < 0 || read(vm, a, "running")?.is_zero() {
+        return Ok(JValue::Null);
+    }
     store(vm, &[a[0], JValue::Int(0)], "running")?;
-    result
+    extra::event(vm, a, "onAnimationEnd")
 }
 
 // Register both axes in the original setter/getter order. A scale of zero is
@@ -185,23 +223,23 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "getTotalDuration" "()J" => |vm, a| {
             let delay = read(vm, a, "startDelay")?.as_long();
             Ok(JValue::Long(
-                delay.saturating_add(read(vm, a, "duration")?.as_long()),
+                {
+                    let repeats=read(vm,a,"repeatCount")?.as_int();
+                    if repeats<0 {-1} else {delay.saturating_add(read(vm,a,"duration")?.as_long().saturating_mul(i64::from(repeats)+1))}
+                },
             ))
         };
         instance "getDuration" "()J" => |vm, a| read(vm, a, "duration");
         instance "setCurrentFraction" "(F)V" => rooted_native!(sample);
         instance "getAnimatedFraction" "()F" => |vm, a| read(vm, a, "fraction");
         instance "getAnimatedValue" "()Ljava/lang/Object;" => |vm, a| {
+            if !read(vm,a,"evaluator")?.is_null_ref(){ return read(vm,a,"currentObject"); }
             let value = read(vm, a, "current")?;
             box_value::<f32>(vm, float_of(vm, value))
         };
         instance "start" "()V" => rooted_native!(start);
         instance "isRunning" "()Z" => |vm, a| read(vm, a, "running");
-        instance "cancel" "()V" => |vm, a| store(
-            vm,
-            &[a[0], JValue::Int(0)],
-            "running"
-        );
+        instance "cancel" "()V" => rooted_native!(extra::cancel);
 };
 
 #[test]

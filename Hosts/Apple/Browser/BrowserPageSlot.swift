@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) || TV_PRIVATE_WEBKIT
 import Foundation
 import WebKit
 
@@ -18,12 +18,17 @@ final class BrowserPage<Dialog>: NSObject, WKScriptMessageHandlerWithReply {
 	}
 	var dialog: Dialog?
 	var dialogGeneration = UUID()
-	var presented = true
+	private(set) var hasPresented = false
+	private(set) var isClosed = false
+	var presented = true {
+		didSet { hasPresented = hasPresented || presented }
+	}
 	var pageChanged: (() -> Void)?
-	private var pinchZoom = true
+	private(set) var pinchZoom = true
+	private var suppressGeolocation = false
 	// WebKit owns its list. Exclude old items from the guest navigation stack
 	// by identity, not URL, so later visits to the same URL are independent.
-	private let clearedHistory = NSHashTable<WKBackForwardListItem>.weakObjects()
+	let clearedHistory = NSHashTable<WKBackForwardListItem>.weakObjects()
 	private var hasLoaded = false
 	private var interceptsFetch = false
 	private let resources = BrowserResourceInterception()
@@ -31,6 +36,13 @@ final class BrowserPage<Dialog>: NSObject, WKScriptMessageHandlerWithReply {
 	private let navigationPolicy: BrowserNavigationPolicy
 	private let controller: WKUserContentController
 	private let signal = RuntimeSignal()
+	func finishAlert(_ command: BrowserPayload) throws {
+		guard let token = command.id else {
+			throw BrowserRendererError.invalidCommand
+		}
+		navigationPolicy.finishAlert(token)
+	}
+
 	func waitForEvents(_ milliseconds: Int) async throws {
 		let revision = signal.revision
 		if events.isEmpty, !overflow, milliseconds > 0 {
@@ -62,26 +74,6 @@ final class BrowserPage<Dialog>: NSObject, WKScriptMessageHandlerWithReply {
 		rebuildScripts()
 	}
 
-	func clearHistory() {
-		clearedHistory.removeAllObjects()
-		for item in page.backForwardList.backList + page.backForwardList.forwardList {
-			clearedHistory.add(item)
-		}
-	}
-
-	var canGoBack: Bool {
-		guard let previous = page.backForwardList.backItem else {
-			return false
-		}
-		return page.canGoBack && !clearedHistory.contains(previous)
-	}
-
-	func goBack() {
-		if canGoBack {
-			page.goBack()
-		}
-	}
-
 	func load(_ request: URLRequest) {
 		hasLoaded = true
 		navigationPolicy.inlineDocument = nil
@@ -94,14 +86,25 @@ final class BrowserPage<Dialog>: NSObject, WKScriptMessageHandlerWithReply {
 		navigationPolicy.suppliedNavigation = page.loadHTMLString(html, baseURL: baseURL)
 	}
 
+	#if TV_PRIVATE_WEBKIT
+	private static func scriptError(_ error: any Error) -> WKErrorCode? {
+		let value = error as NSError
+		return value.domain == WKErrorDomain ? WKErrorCode(rawValue: value.code) : nil
+	}
+	#else
+	private static func scriptError(_ error: any Error) -> WKError.Code? {
+		(error as? WKError)?.code
+	}
+	#endif
+
 	func evaluate(_ script: String) async throws -> String {
 		if navigationPolicy.showingSuppliedHTML {
 			// Run the extension's script in its own document without asking page code to compile a string.
 			return try await withCheckedThrowingContinuation { continuation in
 				page.evaluateJavaScript(script) { value, error in
-					if let error = error as? WKError,
+					if let error, let code = Self.scriptError(error),
 					   [.javaScriptExceptionOccurred, .javaScriptResultTypeIsUnsupported, .javaScriptInvalidFrameTarget]
-					   .contains(error.code) {
+					   .contains(code) {
 						continuation.resume(returning: "null")
 					} else if let error {
 						continuation.resume(throwing: error)
@@ -130,7 +133,7 @@ final class BrowserPage<Dialog>: NSObject, WKScriptMessageHandlerWithReply {
 					}
 					continuation.resume(returning: text)
 
-				case let .failure(error as WKError) where error.code == .javaScriptInvalidFrameTarget:
+				case let .failure(error) where Self.scriptError(error) == .javaScriptInvalidFrameTarget:
 					continuation.resume(returning: "null")
 
 				case let .failure(error): continuation.resume(throwing: error)
@@ -139,9 +142,23 @@ final class BrowserPage<Dialog>: NSObject, WKScriptMessageHandlerWithReply {
 		}
 	}
 
+	/// A preference is not a location grant. Only opt out before navigation.
+	private func disableGeolocation(_ command: [String: Any]) throws {
+		guard command["enabled"] as? Bool == false, !hasLoaded || suppressGeolocation else {
+			throw BrowserRendererError.invalidCommand
+		}
+		if !suppressGeolocation {
+			suppressGeolocation = true
+			rebuildScripts()
+		}
+	}
+
 	func configure(_ command: [String: Any]) throws {
 		guard let name = command["name"] as? String else {
 			throw BrowserRendererError.invalidCommand
+		}
+		if name == "geolocation" {
+			return try disableGeolocation(command)
 		}
 		if name == "pinchZoom" {
 			guard let enabled = command["enabled"] as? Bool else {
@@ -191,6 +208,12 @@ final class BrowserPage<Dialog>: NSObject, WKScriptMessageHandlerWithReply {
 
 		default: throw BrowserRendererError.invalidCommand
 		}
+		#if (DEV || DEBUG) && os(iOS) && targetEnvironment(simulator)
+		let inspectable = page.isInspectable
+		setInspection(false)
+		#endif
+		navigationPolicy.finishAlert()
+		let hidden = page.isHidden
 		let zoom = page.pageZoom
 		let agent = page.customUserAgent
 		let frame = page.frame
@@ -198,18 +221,16 @@ final class BrowserPage<Dialog>: NSObject, WKScriptMessageHandlerWithReply {
 		page.navigationDelegate = nil
 		page.uiDelegate = nil
 		page = WKWebView(frame: frame, configuration: configuration)
+		#if (DEV || DEBUG) && os(iOS) && targetEnvironment(simulator)
+		setInspection(inspectable)
+		#endif
+		page.isHidden = hidden
 		page.pageZoom = zoom
 		applyPinchZoom()
 		page.customUserAgent = agent
 		page.navigationDelegate = navigationPolicy
 		page.uiDelegate = navigationPolicy
 		pageChanged?()
-	}
-
-	private func applyPinchZoom() {
-		#if os(iOS)
-		page.scrollView.pinchGestureRecognizer?.isEnabled = pinchZoom
-		#endif
 	}
 
 	func userContentController(
@@ -341,6 +362,9 @@ final class BrowserPage<Dialog>: NSObject, WKScriptMessageHandlerWithReply {
 	}
 
 	func close() {
+		isClosed = true
+		navigationPolicy.finishAlert()
+		setInspection(false)
 		signal.notify()
 		presented = false
 		dialog = nil
@@ -369,6 +393,13 @@ final class BrowserPage<Dialog>: NSObject, WKScriptMessageHandlerWithReply {
 			injectionTime: .atDocumentStart,
 			forMainFrameOnly: false
 		))
+		if suppressGeolocation {
+			controller.addUserScript(WKUserScript(
+				source: "Object.defineProperty(navigator, 'geolocation', {value: undefined, configurable: false});",
+				injectionTime: .atDocumentStart,
+				forMainFrameOnly: false
+			))
+		}
 		for script in scripts.values {
 			controller.addUserScript(WKUserScript(
 				source: script,

@@ -219,9 +219,9 @@ proves native playback. `--resolve-only` skips these prefix requests entirely.
 ## Public CI
 
 The [scheduled workflow](../../.github/workflows/public-compatibility.yml)
-uses the [Cs-Karma](https://raw.githubusercontent.com/Kraptor123/Cs-Karma/master/repo.json)
-and [Phisher98](https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/repo.json)
-manifests. Each job requires a SHA-256 from the catalog for every download,
+reads its matrix from the [reviewed catalog list](catalog/public.py), including
+FStream, Cs-Karma, Phisher98, GermanProviders, doGiorsHadEnough, recloudstream
+and Streamcraftlabs. Each job requires a SHA-256 from the catalog for every download,
 checks supplied sizes, and probes each distinct digest once. Matching a
 publisher's digest checks consistency, not trustworthiness.
 
@@ -229,9 +229,29 @@ Only the download stage needs access to the catalogs. The probe runs without
 network access in a disposable, unprivileged container with read-only inputs.
 The job summary shows each extension's version, verdict, provider count and
 phase results. Missing APIs are grouped by affected extension. Only direct
-offline linkage failures count; static candidates, placeholders and failures
-after simulated I/O are not proof of missing APIs. Ready means ready for live
+offline linkage failures count as observed. The separate direct-candidate list
+includes unresolved package instructions even if a placeholder or external I/O
+prevents execution. These are review targets, not confirmed runtime failures. Ready means ready for live
 testing, not verified playback.
+
+### Reviewing static references
+
+Even on a first scan or a reset, the public job fails for an unknown exact
+descriptor, receiver or feature path. See `unreviewed` in the report. Local
+`scan.json` includes the same lists in each package's `api_review.groups`
+and a distinct top-level `unreviewed` list. The host runner’s
+`--strict-preflight` gate also rejects unreviewed instructions with no mapped feature. A missing or incomplete probe is
+not evidence of coverage. The offline verdict and raw candidate counts are
+independent of this review.
+
+Inspect the preflight instruction sites and verify behavior in the right VM
+mode first. Implement and test portable methods, then remove resolved entries
+from [the inventory](reporting/reviewed.tsv). For an outstanding reference
+record its exact signature and set of observed features (`-` for no mapped
+feature) under a [specific action](reporting/review.py). No wildcards,
+provider exceptions or automatic snapshot refresh. A reviewed reference
+still counts as a gap and can still fail per-extension comparison or actual
+execution. An empty review queue does not mean every method works.
 
 ### Reading changes
 
@@ -241,13 +261,21 @@ testing, not verified playback.
 - The catalog's `internalName` identifies an extension. A new ID is **new**.
   Changed version or SHA-256 is **updated**, even for a same-version rebuild.
   Removed IDs are listed separately. Catalog changes alone do not fail CI.
+- Direct candidates are compared by extension, including on same-version
+  rebuilds. A new symbol fails the gate even without a feature attribution.
+  An existing dependency newly reached from another feature also fails it;
+  for example, moving a settings-only reference into playback needs review.
+  Existing candidates on unchanged paths and removals do not fail it. A new catalog or a baseline
+  without static fields starts tracking candidates on its first successful scan.
+  Missing or incomplete preflight results fail the scan.
 - A lost ready verdict, provider removal, rename or reorder, lost phase output
   or transport boundary, or new direct linkage failure fails the job. Changed
   packages are compared too: a regression can be upstream, not necessarily
   in the runtime. Recheck identical bytes locally before assigning cause.
 - Download, integrity, probe and incomplete coverage failures also fail CI.
-  Existing compatibility gaps alone do not. This workflow is separate from
-  required offline checks.
+  A confirmed linkage failure on a first scan or newly listed package fails
+  the job even without previous evidence. Static candidates alone on that
+  first scan do not. This workflow is separate from required offline checks.
 
 Download `compatibility-<catalog>` for `report.md` and `report.json`. The latter
 includes full package digests, provider fingerprints and per-provider states.

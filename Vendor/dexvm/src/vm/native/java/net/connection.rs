@@ -123,6 +123,8 @@ fn response(vm: &mut Vm, connection: JValue) -> Result<Rc<ConnectionResponse>, N
             proxy: route,
             follow_redirects: Some(*follow_redirects),
             use_caches: Some(*use_caches),
+            pool_epoch: 0,
+            client_identity: Vec::new(),
         },
         _ => return Err(npe(vm)),
     };

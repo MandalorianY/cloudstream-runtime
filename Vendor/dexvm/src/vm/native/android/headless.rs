@@ -71,8 +71,19 @@ pub(super) fn ui_empty_string(vm: &mut Vm, _args: &[JValue]) -> R {
 }
 
 /// `Toast.makeText(Context, CharSequence, int) -> Toast`.
-pub(super) fn toast_make_text(vm: &mut Vm, _args: &[JValue]) -> R {
-    opaque_object(vm, "Landroid/widget/Toast;")
+pub(super) fn toast_make_text(vm: &mut Vm, args: &[JValue]) -> R {
+    let toast = opaque_object(vm, "Landroid/widget/Toast;")?;
+    vm.instance_field_set(toast.as_obj(), "message", args[1]);
+    vm.instance_field_set(toast.as_obj(), "duration", args[2]);
+    Ok(toast)
+}
+
+// Headless hosts retain request state, never forward guest text to the OS.
+pub(super) fn toast_visibility<const SHOWN: bool>(vm: &mut Vm, a: &[JValue]) -> R {
+    if !vm.instance_field_set(a[0].as_obj(), "shown", JValue::Int(i32::from(SHOWN))) {
+        return Err(iae(vm, "unexpected toast receiver"));
+    }
+    Ok(JValue::Null)
 }
 
 // ---------------------------------------------------------------------------

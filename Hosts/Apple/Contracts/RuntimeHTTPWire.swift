@@ -9,7 +9,9 @@ nonisolated struct RuntimeNetworkRequest {
 	let readTimeoutMillis: UInt32?
 	let followRedirects: Bool
 	let useCaches: Bool
+	let poolEpoch: UInt32
 	let proxy: RuntimeProxyRoute?
+	let clientIdentity: [Data]
 }
 
 nonisolated struct RuntimeHTTPResponse {
@@ -112,6 +114,27 @@ nonisolated struct SocketEnvelope: Decodable {
 
 nonisolated extension SocketEnvelope.Command {
 	enum CodingKeys: String, CodingKey { case operation = "op", waitMillis, id, url, headers, text, bytes, code }
+}
+
+nonisolated extension RuntimeNetworkRequest {
+	static func validIdentityCount(_ count: Int) -> Bool {
+		count == 0 || (2 ... RuntimeLimits.identityParts).contains(count)
+	}
+
+	/// Both native callbacks and isolated helpers carry bounded binary parts.
+	static func identitySize(_ parts: [Data]) -> Int? {
+		guard validIdentityCount(parts.count) else {
+			return nil
+		}
+		var total = 0
+		for part in parts {
+			guard (1 ... RuntimeLimits.identityPartBytes).contains(part.count) else {
+				return nil
+			}
+			total += part.count
+		}
+		return total <= RuntimeLimits.identityBytes ? total : nil
+	}
 }
 
 nonisolated struct RuntimeSocketEvent: Codable {

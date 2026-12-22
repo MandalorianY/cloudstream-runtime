@@ -45,6 +45,10 @@ fn gzip_decompress(data: &[u8], expected: usize) -> Result<Vec<u8>, ()> {
 }
 
 fn gzip_input_stream_init(vm: &mut Vm, args: &[JValue]) -> R {
+    // The guest buffer size is a hint; decompression still uses the bounded eager path.
+    if args.get(2).is_some_and(|size| size.as_int() <= 0) {
+        return Err(iae(vm, "non-positive gzip buffer size"));
+    }
     let compressed = match payload(vm, args[1]) {
         Some(Native::ByteArrayInputStream { bytes, pos }) => bytes[*pos..].to_vec(),
         Some(Native::Str(s)) => s.as_bytes().to_vec(),
@@ -136,7 +140,7 @@ fn inflater_input_stream_init(vm: &mut Vm, args: &[JValue]) -> R {
 
 const GZIP_HEADER: [u8; 10] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
 
-fn crc32(bytes: &[u8]) -> u32 {
+fn crc32(previous: u32, bytes: &[u8]) -> u32 {
     const TABLE: [u32; 256] = {
         let mut table = [0; 256];
         let mut index = 0;
@@ -152,9 +156,37 @@ fn crc32(bytes: &[u8]) -> u32 {
         }
         table
     };
-    !bytes
-        .iter()
-        .fold(!0, |crc, &b| (crc >> 8) ^ TABLE[(crc as u8 ^ b) as usize])
+    !bytes.iter().fold(!previous, |crc, &b| {
+        (crc >> 8) ^ TABLE[(crc as u8 ^ b) as usize]
+    })
+}
+
+fn checksum(vm: &Vm, receiver: JValue) -> u32 {
+    vm.instance_field(receiver.as_obj(), "crc")
+        .unwrap_or(JValue::Int(0))
+        .as_int() as u32
+}
+
+fn crc_update(vm: &mut Vm, args: &[JValue]) -> R {
+    let previous = checksum(vm, args[0]);
+    let value = if let [_, JValue::Int(byte)] = args {
+        crc32(previous, &[*byte as u8])
+    } else {
+        let data = bytes_of(vm, args[1]).ok_or_else(|| npe(vm))?;
+        let bytes = if let [_, _, offset, len] = args {
+            let start = offset.as_int();
+            let end = start
+                .checked_add(len.as_int())
+                .ok_or_else(|| aioobe(vm, start, data.len() as i32))?;
+            data.get(start as usize..end as usize)
+                .ok_or_else(|| aioobe(vm, end, data.len() as i32))?
+        } else {
+            &data[..]
+        };
+        crc32(previous, bytes)
+    };
+    vm.instance_field_set(args[0].as_obj(), "crc", JValue::Int(value as i32));
+    Ok(JValue::Null)
 }
 
 fn gzip_write_target(vm: &mut Vm, target: JValue, bytes: Vec<u8>) -> R {
@@ -202,7 +234,7 @@ fn gzip_output_finish(vm: &mut Vm, args: &[JValue]) -> R {
         .check_allocation(bytes.len().saturating_mul(2).saturating_add(384 * 1024))
         .map_err(nat_fatal)?;
     let mut compressed = miniz_oxide::deflate::compress_to_vec(bytes, 6);
-    compressed.extend(crc32(bytes).to_le_bytes());
+    compressed.extend(crc32(0, bytes).to_le_bytes());
     compressed.extend((bytes.len() as u32).to_le_bytes());
     vm.execution.check().map_err(nat_fatal)?;
     // Mark before dispatch to avoid duplicate deflate data if a guest sink reenters.
@@ -244,11 +276,21 @@ fn gzip_output_close(vm: &mut Vm, args: &[JValue]) -> R {
     completed.and(close)
 }
 
+fn crc_reset(vm: &mut Vm, args: &[JValue]) -> R {
+    vm.instance_field_set(args[0].as_obj(), "crc", JValue::Int(0));
+    Ok(JValue::Null)
+}
+
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
+    ["Ljava/util/zip/CRC32;"]
+        instance "<init>" "()V" => crc_reset;
+        instance "reset" "()V" => crc_reset;
+        instance "update" ["([BII)V", "([B)V", "(I)V"] => crc_update;
+        instance "getValue" "()J" => |vm,args| Ok(JValue::Long(i64::from(checksum(vm,args[0]))));
     ["Ljava/util/zip/InflaterInputStream;"]
         instance "<init>" "(Ljava/io/InputStream;Ljava/util/zip/Inflater;)V" => inflater_input_stream_init;
         instance "<init>" "(Ljava/io/InputStream;)V" => inflater_input_stream_init;
-    ["Ljava/util/zip/GZIPInputStream;"] instance "<init>" "(Ljava/io/InputStream;)V" => gzip_input_stream_init;
+    ["Ljava/util/zip/GZIPInputStream;"] instance "<init>" ["(Ljava/io/InputStream;)V", "(Ljava/io/InputStream;I)V"] => gzip_input_stream_init;
     ["Ljava/util/zip/GZIPOutputStream;"]
         instance "<init>" "(Ljava/io/OutputStream;)V" => rooted_native!(gzip_output_init);
         instance "finish" "()V" => rooted_native!(gzip_output_finish);
@@ -259,6 +301,36 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crc32_incremental_windows_are_unsigned_and_reject_invalid_updates() {
+        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+        let class = vm.ensure_class_by_desc("Ljava/util/zip/CRC32;").unwrap();
+        let crc = JValue::Obj(vm.alloc_instance(class).unwrap());
+        inv_virt(&mut vm, crc, "<init>", "()V", &[]).unwrap();
+        let data = byte_array(&mut vm, b"x123456789y".to_vec()).unwrap();
+        let update = |vm: &mut Vm, off, len| {
+            inv_virt(
+                vm,
+                crc,
+                "update",
+                "([BII)V",
+                &[data, JValue::Int(off), JValue::Int(len)],
+            )
+        };
+        update(&mut vm, 1, 3).unwrap();
+        update(&mut vm, 4, 6).unwrap();
+        assert!(update(&mut vm, 10, 2).is_err());
+        assert_eq!(
+            inv_virt(&mut vm, crc, "getValue", "()J", &[]).unwrap(),
+            JValue::Long(0xcbf43926)
+        );
+        inv_virt(&mut vm, crc, "reset", "()V", &[]).unwrap();
+        assert_eq!(
+            inv_virt(&mut vm, crc, "getValue", "()J", &[]).unwrap(),
+            JValue::Long(0)
+        );
+    }
 
     #[test]
     fn gzip_output_round_trip_finishes_once_and_rejects_late_writes() {

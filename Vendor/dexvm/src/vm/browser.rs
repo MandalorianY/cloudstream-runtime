@@ -38,6 +38,22 @@ pub fn request(vm: &mut Vm, command: Value) -> Result<Value, NatErr> {
     capability(vm, "browser", command)
 }
 
+/// Environment commands share the wire envelope but never renderer permissions.
+pub fn is_environment_operation(op: Option<&str>) -> bool {
+    matches!(
+        op,
+        Some(
+            "displayMetrics"
+                | "networkPaths"
+                | "musicActive"
+                | "playerVolumeStep"
+                | "localNotification"
+                | "videoDecoders"
+                | "videoDecoderSize"
+        )
+    )
+}
+
 /// The broker transports versioned envelopes, not arbitrary synthetic HTTP requests.
 pub(crate) fn capability(
     vm: &mut Vm,
@@ -45,23 +61,20 @@ pub(crate) fn capability(
     command: Value,
 ) -> Result<Value, NatErr> {
     vm.check_coroutine_deadlines()?;
-    let (shared, local) = match (capability, command["op"].as_str()) {
-        ("websocket", _) => (vm.websocket.clone(), None),
-        ("browser", Some("displayMetrics" | "networkPaths")) => (vm.environment.clone(), None),
-        ("browser", _) => (vm.shared_browser.clone(), vm.browser.clone()),
+    let environment = capability == "browser" && is_environment_operation(command["op"].as_str());
+    let (shared, local) = match capability {
+        "websocket" => (vm.websocket.clone(), None),
+        "browser" if environment => (vm.environment.clone(), None),
+        "browser" => (vm.shared_browser.clone(), vm.browser.clone()),
         _ => (None, None),
     };
     use super::execution::Fault;
     if shared.is_none() && local.is_none() {
-        vm.execution
-            .failure
-            .set(Some(match (capability, command["op"].as_str()) {
-                ("websocket", _) => Fault::SocketUnavailable,
-                ("browser", Some("displayMetrics" | "networkPaths")) => {
-                    Fault::EnvironmentUnavailable
-                }
-                _ => Fault::BrowserUnavailable,
-            }));
+        vm.execution.failure.set(Some(match capability {
+            "websocket" => Fault::SocketUnavailable,
+            "browser" if environment => Fault::EnvironmentUnavailable,
+            _ => Fault::BrowserUnavailable,
+        }));
         return Err(NatErr::Fatal(JvmError::Resolution(
             "host capability unavailable".into(),
         )));
@@ -134,6 +147,12 @@ pub(crate) fn capability(
     };
     vm.check_coroutine_deadlines()?;
     let result = result.map_err(|_| {
+        if environment {
+            let err = NatErr::Throw(
+                vm.throwable_of("Ljava/io/IOException;", "environment operation unavailable"),
+            );
+            return vm.host_exception(err, Fault::EnvironmentUnavailable);
+        }
         let err = NatErr::Throw(
             vm.throwable_of("Ljava/io/IOException;", "browser host operation failed"),
         );
@@ -152,6 +171,13 @@ pub(crate) fn capability(
         )));
     }
     if result["error"].is_string() {
+        if environment {
+            let err = NatErr::Throw(vm.throwable_of(
+                "Ljava/lang/IllegalStateException;",
+                "environment operation rejected",
+            ));
+            return Err(vm.host_exception(err, Fault::EnvironmentUnavailable));
+        }
         return Err(NatErr::Throw(vm.throwable_of(
             "Ljava/lang/IllegalStateException;",
             "browser host rejected operation",

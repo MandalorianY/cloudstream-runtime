@@ -5,6 +5,11 @@ use crate::vm::native::*;
 #[cfg(feature = "java")]
 mod certificate;
 mod key_store;
+#[cfg(feature = "java")]
+mod client;
+pub(crate) use ssl_context::client_identity;
+#[cfg(all(test, feature = "java"))]
+pub(crate) use client::test_client_factory;
 mod message_digest;
 mod p256_keys;
 mod secure_random;
@@ -36,7 +41,10 @@ pub(crate) const SECURITY_TABLE: &[&[NativeEntry]] = &[
     #[cfg(feature = "java")]
     certificate::TABLE,
     key_store::TABLE,
+    #[cfg(feature = "java")]
+    client::TABLE,
     message_digest::TABLE,
+    p256_keys::agreement::TABLE,
     p256_keys::TABLE,
     p256_keys::specs::TABLE,
     secure_random::TABLE,

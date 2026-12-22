@@ -11,8 +11,84 @@ fn factory(vm: &mut Vm, _: &[JValue]) -> R {
     alloc(vm, FACTORY, Native::Opaque)
 }
 
+fn unconnected(vm: &mut Vm, a: &[JValue]) -> R {
+    let id = receiver_id(vm, a)?;
+    if matches!(payload(vm, a[0]), Some(Native::GuestSocket { .. })) {
+        return Err(ioe(vm, "socket already initialized"));
+    }
+    vm.arena.objects[id as usize].native = Some(Native::GuestSocket {
+        port: 0,
+        connect_timeout: 0,
+        timeout: 0,
+        origin: None,
+        keep_alive: false,
+        reuse_address: false,
+        tcp_no_delay: false,
+        input: JValue::Null,
+        output: JValue::Null,
+        closed: false,
+    });
+    Ok(JValue::Null)
+}
+
+fn connect_address(vm: &mut Vm, a: &[JValue]) -> R {
+    let (host, port) = super::proxy::endpoint(vm, a[1])?;
+    let timeout = a.get(2).map_or(0, JValue::as_int);
+    if timeout < 0 {
+        return Err(iae(vm, "negative connect timeout"));
+    }
+    if !matches!(
+        payload(vm, a[0]),
+        Some(Native::GuestSocket {
+            closed: false,
+            port: 0,
+            ..
+        })
+    ) {
+        return Err(ioe(vm, "closed or already connected"));
+    }
+    open::<false>(vm, a[0], host, port, timeout as u32)
+}
+
+fn keep_alive(vm: &mut Vm, a: &[JValue]) -> R {
+    // Like TcpNoDelay this is a per-socket preference. The host owns TCP;
+    // a guest cannot change kernel options on a shared connection.
+    require_payload!(mut vm,a[0]=>Native::GuestSocket{closed:false,keep_alive,..});
+    if let Some(value) = a.get(1) {
+        *keep_alive = value.as_int() != 0;
+        Ok(JValue::Null)
+    } else {
+        Ok(JValue::Int(i32::from(*keep_alive)))
+    }
+}
+
+fn peer(vm: &mut Vm, a: &[JValue]) -> R {
+    require_payload!(vm,a[0]=>Native::GuestSocket{origin,port,..});
+    if *port == 0 {
+        return Ok(JValue::Null);
+    }
+    let host = origin
+        .as_deref()
+        .and_then(|v| v.split_once("://"))
+        .and_then(|(_, v)| v.split(':').next())
+        .unwrap_or("127.0.0.1");
+    let name = host.to_owned();
+    let value = new_str(vm, &name);
+    super::inet_address::get_by_name(vm, &[value])
+}
+
 fn connect<const TLS: bool>(vm: &mut Vm, a: &[JValue]) -> R {
     let host = jstr(vm, a[1])?;
+    open::<TLS>(vm, a[0], host, a[2].as_int(), 0)
+}
+
+fn open<const TLS: bool>(
+    vm: &mut Vm,
+    receiver: JValue,
+    host: String,
+    port: i32,
+    connect_timeout: u32,
+) -> R {
     if host.len() > 253
         || host.split('.').any(|label| {
             label.is_empty()
@@ -26,7 +102,7 @@ fn connect<const TLS: bool>(vm: &mut Vm, a: &[JValue]) -> R {
     {
         return Err(ioe(vm, "invalid HTTP endpoint"));
     }
-    let port = u16::try_from(a[2].as_int())
+    let port = u16::try_from(port)
         .ok()
         .filter(|p| *p != 0)
         .ok_or_else(|| iae(vm, "invalid socket port"))?;
@@ -44,19 +120,35 @@ fn connect<const TLS: bool>(vm: &mut Vm, a: &[JValue]) -> R {
             limit: LIMIT,
         },
     )?;
+    let (timeout, tcp_no_delay, keep_alive, reuse_address) = match payload(vm, receiver) {
+        Some(Native::GuestSocket {
+            port: 0,
+            closed: false,
+            timeout,
+            tcp_no_delay,
+            keep_alive,
+            reuse_address,
+            ..
+        }) => (*timeout, *tcp_no_delay, *keep_alive, *reuse_address),
+        Some(Native::GuestSocket { .. }) => return Err(ioe(vm, "socket already initialized")),
+        _ => (0, false, false, false),
+    };
     let state = Native::GuestSocket {
         origin: Some(origin),
-        timeout: 0,
+        timeout,
+        connect_timeout,
+        keep_alive,
+        reuse_address,
         port,
         input: JValue::Null,
         output,
         closed: false,
-        tcp_no_delay: false,
+        tcp_no_delay,
     };
     if TLS {
         return alloc(vm, SOCKET, state);
     }
-    vm.arena.objects[a[0].as_obj() as usize].native = Some(state);
+    vm.arena.objects[receiver.as_obj() as usize].native = Some(state);
     Ok(JValue::Null)
 }
 
@@ -140,6 +232,8 @@ fn request(origin: &str, data: &[u8], timeout: u32) -> Option<HttpData> {
         proxy: None,
         follow_redirects: Some(false),
         use_caches: Some(false),
+        pool_epoch: 0,
+        client_identity: Vec::new(),
     })
 }
 
@@ -198,6 +292,7 @@ pub(super) fn exchange(vm: &mut Vm, socket: JValue) -> R {
         origin: Some(origin),
         output,
         timeout,
+        connect_timeout,
         ..
     }) = payload(vm, socket)
     else {
@@ -211,8 +306,10 @@ pub(super) fn exchange(vm: &mut Vm, socket: JValue) -> R {
     else {
         return Err(ioe(vm, "socket exchange already started"));
     };
-    let req =
-        request(origin, bytes, *timeout).ok_or_else(|| ioe(vm, "expected one HTTP GET or HEAD"))?;
+    let Some(mut req) = request(origin, bytes, *timeout) else {
+        return Err(ioe(vm, "expected one HTTP GET or HEAD"));
+    };
+    req.connect_timeout_ms = (*connect_timeout > 0).then_some(*connect_timeout);
     let head = req.method == "HEAD";
     // Seal before yielding to the broker; other fibers cannot replay this operation.
     seal(vm, output);
@@ -238,7 +335,17 @@ pub(super) fn seal(vm: &mut Vm, output: JValue) {
 }
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
-    [SOCKET] instance "<init>" "(Ljava/lang/String;I)V" => connect::<false>;
+    [SOCKET]
+        instance "<init>" "()V" => unconnected;
+        instance "connect" ["(Ljava/net/SocketAddress;I)V","(Ljava/net/SocketAddress;)V"] => connect_address;
+        instance "setKeepAlive" "(Z)V" => keep_alive;
+        instance "getKeepAlive" "()Z" => keep_alive;
+        instance "getInetAddress" "()Ljava/net/InetAddress;" => peer;
+        instance "isConnected" "()Z" => |vm,a| {
+            require_payload!(vm,a[0]=>Native::GuestSocket{port,..});
+            Ok(JValue::Int(i32::from(*port!=0)))
+        };
+        instance "<init>" "(Ljava/lang/String;I)V" => connect::<false>;
     ["Ljavax/net/ssl/HttpsURLConnection;"] static "getDefaultSSLSocketFactory" "()Ljavax/net/ssl/SSLSocketFactory;" => factory;
     [FACTORY] instance "createSocket" "(Ljava/lang/String;I)Ljava/net/Socket;" => connect::<true>;
 };

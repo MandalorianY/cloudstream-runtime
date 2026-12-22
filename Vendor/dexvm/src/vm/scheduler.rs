@@ -107,6 +107,7 @@ enum Event {
     Notify(Option<u32>),
     Sleep(Instant),
     Finish,
+    StartPending(u32),
     Cancel(u32, JValue),
     CancelChildren(u32, JValue),
 }
@@ -292,6 +293,10 @@ pub(crate) fn cancel_job(vm: &mut Vm, id: u32, cause: JValue) -> Result<(), NatE
 }
 pub(crate) fn cancel_children(vm: &mut Vm, id: u32, cause: JValue) -> Result<(), NatErr> {
     suspend(vm, Event::CancelChildren(id, cause)).map(|_| ())
+}
+/// Give a queued child one turn without joining it or waiting for timers.
+pub fn start_pending(vm: &mut Vm, job: u32) -> Result<(), NatErr> {
+    suspend(vm, Event::StartPending(job)).map(|_| ())
 }
 pub fn finish(vm: &mut Vm) -> Result<(), NatErr> {
     suspend(vm, Event::Finish).map(|_| ())

@@ -10,6 +10,9 @@ extension RuntimeRequest.Kind {
 	static var execute: Self {
 		Self(rawValue: "cloudstream.execute")
 	}
+	static var updateRequirements: Self {
+		Self(rawValue: "cloudstream.updateRequirements")
+	}
 	static var inspect: Self {
 		Self(rawValue: "cloudstream.inspect")
 	}

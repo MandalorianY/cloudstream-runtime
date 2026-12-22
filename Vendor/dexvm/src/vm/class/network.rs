@@ -5,6 +5,9 @@ use super::*;
 pub(super) const HTTP: &[ShimDef] = shim_classes! {
     feature = "okhttp" => {
         // okhttp host shims
+        shim!(class "Lokhttp3/internal/proxy/NullProxySelector;" extends "Ljava/net/ProxySelector;" flags (ACC_FINAL) statics {
+            "INSTANCE" => Opaque();
+        }),
         shim!(interface "Lokhttp3/Interceptor;"),
         shim!(interface "Lokhttp3/Interceptor$Chain;"),
         shim!(class "Lokhttp3/OkHttpClient;" implements ["Ljava/io/Closeable;", "Ljava/lang/Cloneable;"]),
@@ -93,10 +96,10 @@ pub(super) const HTTP: &[ShimDef] = shim_classes! {
         shim!(class "Lokhttp3/Request$Builder;"),
         shim!(class "Lokhttp3/Request;"),
         shim!(class "Lokhttp3/Call;"),
-        shim!(class "Lokhttp3/Response;" implements ["Ljava/io/Closeable;"]),
+        shim!(class "Lokhttp3/Response;" implements ["Ljava/io/Closeable;"] fields { guestBody: "Lokhttp3/ResponseBody;"; }),
         shim!(class "Lokhttp3/ResponseBody;" implements ["Ljava/io/Closeable;"] statics {
             "Companion": "Lokhttp3/ResponseBody$Companion;" => Opaque();
-        }),
+        } fields { guestBodyState: int; }),
     }
 };
 
@@ -124,7 +127,9 @@ pub(super) const HTTP_BUILDERS: &[ShimDef] = shim_classes! {
         shim!(class "Lokhttp3/WebSocketListener;" flags (ACC_PUBLIC | ACC_ABSTRACT)),
         shim!(class "Ldexvm/internal/HostWebSocket;" implements ["Lokhttp3/WebSocket;", "Ljava/lang/Runnable;"] flags (ACC_FINAL)),
         shim!(class "Lokhttp3/Dispatcher;"),
-        shim!(interface "Lokhttp3/Dns;"),
+        shim!("Lokhttp3/Dns;", None, &[], ACC_INTERFACE | ACC_ABSTRACT, [
+            sdef!("SYSTEM", "Lokhttp3/Dns;", ShimValue::Lazy(|vm| native::opaque_inst(vm, "Lokhttp3/Dns;")))
+        ]),
         shim!(class "Lokhttp3/Headers$Companion;"),
         shim!(class "Lokhttp3/MultipartBody$Builder;"),
         shim!(class "Lokhttp3/MultipartBody;" extends "Lokhttp3/RequestBody;" flags (ACC_FINAL) statics {

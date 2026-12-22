@@ -4,6 +4,7 @@
 use super::*;
 pub(crate) mod raster;
 
+mod drawable;
 mod image_io;
 
 #[cfg(test)]
@@ -155,25 +156,42 @@ pub(crate) fn canvas_init(vm: &mut Vm, args: &[JValue]) -> R {
         Native::Canvas {
             bitmap,
             transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            clip: None,
             stack: Vec::new(),
         }
     )
 }
 
-pub(crate) fn canvas_save(_vm: &mut Vm, _args: &[JValue]) -> R {
-    let vm = _vm;
-    require_payload!(mut vm, _args[0] => Native::Canvas { transform, stack, .. });
+pub(crate) fn canvas_save(vm: &mut Vm, args: &[JValue]) -> R {
+    require_payload!(mut vm, args[0] => Native::Canvas { transform, clip, stack, .. });
     if stack.len() >= 1024 {
         return Err(iae(vm, "canvas save stack exhausted"));
     }
-    stack.push(*transform);
-    Ok(JValue::Int(stack.len() as i32))
+    stack.push((*transform, *clip));
+    let depth = stack.len();
+    vm.arena.update_payload_size(args[0].as_obj());
+    Ok(JValue::Int(depth as i32))
 }
 
 pub(crate) fn canvas_restore(vm: &mut Vm, args: &[JValue]) -> R {
-    require_payload!(mut vm, args[0] => Native::Canvas { transform, stack, .. });
-    if let Some(saved) = stack.pop() {
-        *transform = saved;
+    require_payload!(mut vm, args[0] => Native::Canvas { transform, clip, stack, .. });
+    let count = args.get(1).map_or(stack.len() as i32, |v| v.as_int());
+    if count < 1 {
+        return Err(if args.len() == 1 {
+            guest_exception(
+                vm,
+                "Ljava/lang/IllegalStateException;",
+                "canvas restore underflow",
+            )
+        } else {
+            iae(vm, "invalid canvas save count")
+        });
+    }
+    // A save returns the depth before the push, including the base frame.
+    let index = count as usize - 1;
+    if let Some(saved) = stack.get(index) {
+        (*transform, *clip) = *saved;
+        stack.truncate(index);
     }
     Ok(JValue::Null)
 }
@@ -262,34 +280,32 @@ pub(crate) fn paint_get_style(vm: &mut Vm, args: &[JValue]) -> R {
     .map_err(nat_fatal)
 }
 
-pub(crate) fn rect_init(vm: &mut Vm, args: &[JValue]) -> R {
-    vm.arena.objects[args[0].as_obj() as usize].native = Some(Native::Rect {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    });
-    Ok(JValue::Null)
-}
-
-pub(crate) fn rect_init_4(vm: &mut Vm, args: &[JValue]) -> R {
-    rect_init(vm, args)?;
-    let (l, t, r, b) = (
-        int_of(vm, args[1]),
-        int_of(vm, args[2]),
-        int_of(vm, args[3]),
-        int_of(vm, args[4]),
-    );
-    require_payload!(mut vm, args[0] => Native::Rect { left, top, right, bottom });
-    *left = l;
-    *top = t;
-    *right = r;
-    *bottom = b;
-    Ok(JValue::Null)
-}
-
 pub(crate) fn rect_set(vm: &mut Vm, args: &[JValue]) -> R {
-    rect_init_4(vm, args)
+    if !matches!(args[0], JValue::Obj(_)) || (args.len() == 2 && !matches!(args[1], JValue::Obj(_)))
+    {
+        return Err(npe(vm));
+    }
+    for (i, key) in raster::SIDES.iter().enumerate() {
+        let value = match args.len() {
+            1 => JValue::Int(0),
+            2 => vm
+                .instance_field(args[1].as_obj(), key)
+                .ok_or_else(|| npe(vm))?,
+            _ => JValue::Int(int_of(vm, args[i + 1])),
+        };
+        if !vm.instance_field_set(args[0].as_obj(), key, value) {
+            return Err(npe(vm));
+        }
+    }
+    Ok(JValue::Null)
+}
+
+fn rect_values(vm: &Vm, rect: JValue) -> [i32; 4] {
+    raster::SIDES.map(|name| {
+        vm.instance_field(rect.as_obj(), name)
+            .unwrap_or(JValue::Int(0))
+            .as_int()
+    })
 }
 
 pub(crate) const GRAPHICS_TABLE: &[NativeEntry] = binding_table! {
@@ -320,6 +336,7 @@ pub(crate) const GRAPHICS_TABLE: &[NativeEntry] = binding_table! {
         instance "drawColor" "(I)V" => raster::draw_color;
         instance "save" "()I" => canvas_save;
         instance "restore" "()V" => canvas_restore;
+        instance "restoreToCount" "(I)V" => canvas_restore;
         instance "translate" "(FF)V" => canvas_translate;
         instance "rotate" "(F)V" => canvas_rotate;
     ["Landroid/graphics/Paint;"]
@@ -339,11 +356,33 @@ pub(crate) const GRAPHICS_TABLE: &[NativeEntry] = binding_table! {
         instance "getStyle" "()Landroid/graphics/Paint$Style;" => paint_get_style;
         instance "getTextSize" "()F" => getter!(Paint { text_size, .. } => JValue::Float(*text_size));
     ["Landroid/graphics/Rect;"]
-        instance "<init>" "()V" => rect_init;
-        instance "<init>" "(IIII)V" => rect_init_4;
-        instance "set" "(IIII)V" => rect_set;
-        instance "width" "()I" => getter!(Rect { left, right, .. } => JValue::Int(*right - *left));
-        instance "height" "()I" => getter!(Rect { top, bottom, .. } => JValue::Int(*bottom - *top));
+        instance "<init>" ["()V", "(IIII)V", "(Landroid/graphics/Rect;)V"] => rect_set;
+        instance "set" ["(IIII)V", "(Landroid/graphics/Rect;)V"] => rect_set;
+        instance "width" "()I" => |vm,a| {let [l,_,r,_]=rect_values(vm,a[0]);Ok(JValue::Int(r.wrapping_sub(l)))};
+        instance "height" "()I" => |vm,a| {let [_,t,_,b]=rect_values(vm,a[0]);Ok(JValue::Int(b.wrapping_sub(t)))};
+        instance "isEmpty" "()Z" => |vm,a| {let [l,t,r,b]=rect_values(vm,a[0]);Ok(JValue::Int(i32::from(l>=r || t>=b)))};
+    ["Landroid/graphics/drawable/Drawable;"]
+        instance "getBounds" "()Landroid/graphics/Rect;" => rooted_native!(drawable::bounds);
+        instance "setBounds" ["(IIII)V", "(Landroid/graphics/Rect;)V"] => rooted_native!(drawable::set_bounds);
+        // The base callback is empty; setBounds dispatches overrides virtually.
+        instance "onBoundsChange" "(Landroid/graphics/Rect;)V" => return_void;
+        instance "getConstantState" "()Landroid/graphics/drawable/Drawable$ConstantState;" => |vm,a| super::widget_state::read(vm,a,"constantState");
+        instance "mutate" "()Landroid/graphics/drawable/Drawable;" => rooted_native!(drawable::mutate);
+    [drawable::BITMAP]
+        instance "<init>" ["(Landroid/graphics/Bitmap;)V", "(Landroid/content/res/Resources;Landroid/graphics/Bitmap;)V"] => rooted_native!(drawable::init);
+        instance "getBitmap" "()Landroid/graphics/Bitmap;" => |vm,a|super::widget_state::read(vm,a,"bitmap");
+    ["Landroid/graphics/drawable/StateListDrawable;"]
+        instance "<init>" "()V" => rooted_native!(drawable::init_states);
+        instance "addState" "([ILandroid/graphics/drawable/Drawable;)V" => rooted_native!(drawable::add_state);
+        instance "setState" "([I)Z" => rooted_native!(drawable::select);
+        instance "getCurrent" "()Landroid/graphics/drawable/Drawable;" => |vm,a| super::widget_state::read(vm,a,"selectedDrawable");
+        instance "onBoundsChange" "(Landroid/graphics/Rect;)V" => rooted_native!(drawable::state_bounds);
+    ["Landroid/graphics/drawable/InsetDrawable;"]
+        instance "<init>" "(Landroid/graphics/drawable/Drawable;IIII)V" => rooted_native!(drawable::inset);
+        instance "getDrawable" "()Landroid/graphics/drawable/Drawable;" => |vm,a| super::widget_state::read(vm,a,"child");
+        instance "onBoundsChange" "(Landroid/graphics/Rect;)V" => rooted_native!(drawable::inset_bounds);
+    ["Landroid/graphics/drawable/Drawable$ConstantState;"]
+        instance "newDrawable" ["()Landroid/graphics/drawable/Drawable;", "(Landroid/content/res/Resources;)Landroid/graphics/drawable/Drawable;"] => rooted_native!(drawable::new_drawable);
     ["Landroid/graphics/ImageDecoder;"]
         static "decodeBitmap" "(Landroid/graphics/ImageDecoder$Source;Landroid/graphics/ImageDecoder$OnHeaderDecodedListener;)Landroid/graphics/Bitmap;" =>
             |vm, _args| bitmap_alloc(vm, 0, 0, Vec::new());

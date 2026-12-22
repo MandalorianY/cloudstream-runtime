@@ -25,7 +25,22 @@ fn span(bytes: &[u8]) -> RuntimeBuffer {
     }
 }
 
-use crate::status::{EVENTS, HTTP};
+use crate::status::{
+    EVENTS, HTTP, MAX_HTTP_REQUEST_BYTES, MAX_IDENTITY_BYTES, MAX_IDENTITY_PARTS,
+    MAX_IDENTITY_PART_BYTES,
+};
+
+fn identity_size(parts: &[Vec<u8>]) -> Option<usize> {
+    if !parts.is_empty() && !(2..=MAX_IDENTITY_PARTS).contains(&parts.len()) {
+        return None;
+    }
+    parts.iter().try_fold(0, |total, part| {
+        let n = part.len();
+        ((1..=MAX_IDENTITY_PART_BYTES).contains(&n) && total + n <= MAX_IDENTITY_BYTES)
+            .then(|| total + n)
+    })
+}
+
 pub(super) fn install(
     host: &mut super::host::HostCapabilities,
     start: Start,
@@ -63,11 +78,15 @@ fn transport_enabled(start: Start, user: usize, services: u32) -> Submit {
             }
             let body = request.body.as_deref();
             let proxy = request.proxy.as_ref();
+            let Some(identity_bytes) = identity_size(&request.client_identity) else {
+                return finish(Reply::Http(Err(TransportFailure::Limit)));
+            };
             let size = request.headers.iter().fold(
                 request.url.len() + request.method.len() + body.map_or(0, <[u8]>::len),
                 |n, (key, value)| n.saturating_add(key.len() + value.len()),
             );
-            if size.saturating_add(proxy.map_or(0, |p| p.host.len() + p.kind.len())) > 512 * 1024
+            if size.saturating_add(proxy.map_or(0, |p| p.host.len() + p.kind.len()))
+                > MAX_HTTP_REQUEST_BYTES - identity_bytes
                 || request.headers.len() > 128
             {
                 return finish(Reply::Http(Err(TransportFailure::Limit)));
@@ -77,7 +96,14 @@ fn transport_enabled(start: Start, user: usize, services: u32) -> Submit {
                 .iter()
                 .flat_map(|(key, value)| [span(key.as_bytes()), span(value.as_bytes())])
                 .collect();
+            let identity: Vec<_> = request
+                .client_identity
+                .iter()
+                .map(|part| span(part))
+                .collect();
             let input = HttpRequest {
+                client_identity: identity.as_ptr(),
+                client_identity_count: identity.len(),
                 proxy_kind: span(proxy.map_or("", |p| p.kind).as_bytes()),
                 proxy_host: span(proxy.map_or("", |p| p.host.as_str()).as_bytes()),
                 proxy_port: proxy.map_or(0, |p| p.port),
@@ -93,6 +119,7 @@ fn transport_enabled(start: Start, user: usize, services: u32) -> Submit {
                 read_millis: request.read_timeout_ms.map_or(-1, i64::from),
                 follow_redirects: request.follow_redirects.unwrap_or(true).into(),
                 use_caches: request.use_caches.unwrap_or(true).into(),
+                pool_epoch: request.pool_epoch,
             };
             let ticket = Box::into_raw(Box::new(Ticket::Http(finish, Arc::downgrade(&owner))));
             unsafe { start(&input, ptr::null(), ticket.cast(), user as *mut _) };

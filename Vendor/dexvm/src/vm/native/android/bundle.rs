@@ -1,4 +1,4 @@
-//! Per-instance Bundle values for saved state and plugin arguments.
+//! Per-instance string-keyed Android containers. No external storage access.
 use super::*;
 
 fn store(vm: &mut Vm, args: &[JValue], value: JValue) -> R {
@@ -7,7 +7,12 @@ fn store(vm: &mut Vm, args: &[JValue], value: JValue) -> R {
     Ok(JValue::Null)
 }
 
-fn put_string(vm: &mut Vm, args: &[JValue]) -> R {
+fn remove(vm: &mut Vm, args: &[JValue]) -> R {
+    map_remove(vm, args)?;
+    Ok(JValue::Null)
+}
+
+fn put_reference(vm: &mut Vm, args: &[JValue]) -> R {
     store(
         vm,
         args,
@@ -43,13 +48,22 @@ fn get<T: Operand + Default>(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
+    ["Landroid/content/ContentValues;"]
+        instance "<init>" "()V" => map_init;
+        instance "size" "()I" => map_size;
+        instance "clear" "()V" => map_clear;
+        instance "containsKey" "(Ljava/lang/String;)Z" => rooted_native!(map_contains_key);
+        instance "remove" "(Ljava/lang/String;)V" => rooted_native!(remove);
+        instance "get" "(Ljava/lang/String;)Ljava/lang/Object;" => rooted_native!(map_get);
+        instance "put" ["(Ljava/lang/String;Ljava/lang/String;)V", "(Ljava/lang/String;Ljava/lang/Integer;)V"] => rooted_native!(put_reference);
     ["Landroid/os/Bundle;"]
         instance "<init>" ["()V", "(Landroid/os/Bundle;)V"] => map_init;
         instance "size" "()I" => map_size;
         instance "clear" "()V" => map_clear;
         instance "containsKey" "(Ljava/lang/String;)Z" => rooted_native!(map_contains_key);
         instance "get" "(Ljava/lang/String;)Ljava/lang/Object;" => rooted_native!(map_get);
-        instance "putString" "(Ljava/lang/String;Ljava/lang/String;)V" => rooted_native!(put_string);
+        instance "remove" "(Ljava/lang/String;)V" => rooted_native!(remove);
+        instance "putString" "(Ljava/lang/String;Ljava/lang/String;)V" => rooted_native!(put_reference);
         instance "getString" "(Ljava/lang/String;)Ljava/lang/String;" => rooted_native!(get_string);
         instance "getString" "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;" => rooted_native!(get_string);
         instance "putBoolean" "(Ljava/lang/String;Z)V" => rooted_native!(put::<bool>);
@@ -65,3 +79,39 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "getLong" "(Ljava/lang/String;)J" => rooted_native!(get::<i64>);
         instance "getLong" "(Ljava/lang/String;J)J" => rooted_native!(get::<i64>);
 };
+
+#[test]
+fn content_values_preserve_boxed_values_until_replaced_or_cleared() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let class = vm
+        .ensure_class_by_desc("Landroid/content/ContentValues;")
+        .unwrap();
+    let values = JValue::Obj(vm.alloc_instance(class).unwrap());
+    vm.invoke_virtual(values, "<init>", "()V").unwrap();
+    let key = vm.alloc_string("key");
+    let number = box_value(&mut vm, 7i32).unwrap();
+    let text = vm.alloc_string("seven");
+    for (ty, value) in [("Integer", number), ("String", text)] {
+        let sig = format!("(Ljava/lang/String;Ljava/lang/{ty};)V");
+        vm.invoke_virtual_args(values, "put", &sig, vec![key, value])
+            .unwrap();
+        let read = vm
+            .invoke_virtual_args(
+                values,
+                "get",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                vec![key],
+            )
+            .unwrap();
+        assert_eq!(read, value);
+        assert_eq!(
+            vm.invoke_virtual(values, "size", "()I").unwrap(),
+            JValue::Int(1)
+        );
+    }
+    vm.invoke_virtual(values, "clear", "()V").unwrap();
+    assert_eq!(
+        vm.invoke_virtual(values, "size", "()I").unwrap(),
+        JValue::Int(0)
+    );
+}

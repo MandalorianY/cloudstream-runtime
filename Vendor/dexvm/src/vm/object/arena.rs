@@ -269,11 +269,15 @@ impl Arena {
                         .max(std::mem::size_of::<p256::SecretKey>())
             }
             #[cfg(feature = "java")]
+            Some(Native::ClientManager(Some(identity))) => identity.size(),
+            #[cfg(feature = "java")]
+            Some(Native::RsaPrivate(key)) => key.capacity(),
+            #[cfg(feature = "java")]
             Some(Native::CertificateKeyStore(Some(entries))) => {
                 entries.capacity() * std::mem::size_of::<CertificateEntry>()
                     + entries
                         .iter()
-                        .map(|(alias, der)| alias.capacity() + der.len())
+                        .map(|(alias, der, key)| alias.capacity() + der.len() + key.as_ref().map_or(0, |k| k.size()))
                         .sum::<usize>()
             }
             #[cfg(feature = "java")]
@@ -295,8 +299,12 @@ impl Arena {
                         GraphicsShader::Image { .. } => 0,
                     }
             }
-            Some(Native::GraphicsPath(commands)) => commands.capacity() * std::mem::size_of::<[f32; 7]>(),
-            Some(Native::Canvas { stack, .. }) => stack.capacity() * 24,
+            Some(Native::GraphicsPath(commands)) => {
+                commands.capacity() * std::mem::size_of::<[f32; 7]>()
+            }
+            Some(Native::Canvas { stack, .. }) => {
+                stack.capacity() * std::mem::size_of::<([f32; 6], Option<u32>)>()
+            }
             Some(Native::Bitmap { pixels, .. }) => pixels.capacity() * 4,
             #[cfg(feature = "quickjs")]
             Some(Native::QuickJs(engine)) => {

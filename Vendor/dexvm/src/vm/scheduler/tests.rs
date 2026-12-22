@@ -90,6 +90,8 @@ fn asynchronous_replies_resume_their_own_jobs_without_transport_threads() {
                         proxy: None,
                         follow_redirects: None,
                         use_caches: None,
+                        pool_epoch: 0,
+                        client_identity: Vec::new(),
                     },
                 )?;
                 assert_eq!(reply.body.as_deref(), Some(url.as_bytes()));
@@ -158,6 +160,8 @@ fn check(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
             proxy: None,
             follow_redirects: None,
             use_caches: None,
+            pool_epoch: 0,
+            client_identity: Vec::new(),
         },
     )?;
     RECLAIMED.fetch_add(
@@ -445,6 +449,8 @@ fn failed_entry_cancels_pending_siblings_and_restores_vm() {
                         proxy: None,
                         follow_redirects: None,
                         use_caches: None,
+                        pool_epoch: 0,
+                        client_identity: Vec::new(),
                     },
                 )?;
                 if index == 0 {
@@ -494,6 +500,8 @@ fn a_waiting_browser_does_not_block_an_independent_http_job() {
                     proxy: None,
                     follow_redirects: None,
                     use_caches: None,
+                    pool_epoch: 0,
+                    client_identity: Vec::new(),
                 },
             )?;
             Ok(JValue::Null)

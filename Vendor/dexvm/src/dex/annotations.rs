@@ -224,8 +224,24 @@ impl DexFile {
         class: &ClassDef,
         method: u32,
     ) -> Result<Vec<Annotation>, DexError> {
+        let offset = self.method_annotation_offset(class, method)?;
+        self.annotations_in_set(offset, None, 1)
+    }
+
+    pub(crate) fn method_annotation(
+        &self,
+        class: &ClassDef,
+        method: u32,
+        descriptor: &str,
+        visibility: u8,
+    ) -> Result<Option<Annotation>, DexError> {
+        let offset = self.method_annotation_offset(class, method)?;
+        self.annotation_in_set(offset, descriptor, visibility)
+    }
+
+    fn method_annotation_offset(&self, class: &ClassDef, method: u32) -> Result<u32, DexError> {
         if class.annotations_off == 0 {
-            return Ok(Vec::new());
+            return Ok(0);
         }
         let mut directory = Cursor::new(&self.data);
         directory.seek(class.annotations_off + 4)?;
@@ -239,10 +255,10 @@ impl DexFile {
             let index = directory.u32()?;
             let offset = directory.u32()?;
             if index == method {
-                return self.annotations_in_set(offset, None, 1);
+                return Ok(offset);
             }
         }
-        Ok(Vec::new())
+        Ok(0)
     }
 
     fn field_annotation_offset(&self, class: &ClassDef, field: u32) -> Result<u32, DexError> {

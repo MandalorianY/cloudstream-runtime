@@ -80,6 +80,9 @@ fn typeface(vm: &mut crate::vm::Vm, style: i32) -> JValue {
 }
 
 #[cfg(feature = "android")]
+pub(crate) const PRIVATE_IMAGES: &str = "content://dexvm.private/images";
+
+#[cfg(feature = "android")]
 fn graphics_enum(vm: &mut crate::vm::Vm, class: &str, name: &str, ordinal: i32) -> JValue {
     let class = vm
         .ensure_class_by_desc(class)
@@ -240,6 +243,21 @@ macro_rules! charset_constants {
                     "UTF_8",
                     "Ljava/nio/charset/Charset;",
                     ShimValue::Lazy(native::lazy_charset_utf8)
+                ),
+                sdef!(
+                    "UTF_16",
+                    "Ljava/nio/charset/Charset;",
+                    ShimValue::Lazy(|vm| native::lazy_charset(vm, "UTF-16"))
+                ),
+                sdef!(
+                    "UTF_16LE",
+                    "Ljava/nio/charset/Charset;",
+                    ShimValue::Lazy(|vm| native::lazy_charset(vm, "UTF-16LE"))
+                ),
+                sdef!(
+                    "UTF_16BE",
+                    "Ljava/nio/charset/Charset;",
+                    ShimValue::Lazy(|vm| native::lazy_charset(vm, "UTF-16BE"))
                 ),
                 sdef!(
                     "ISO_8859_1",

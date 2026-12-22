@@ -1,4 +1,4 @@
-//! Conservative, probe-only reachability. An edge is not evidence of execution.
+//! Conservative feature reachability. An edge is not evidence of execution.
 use super::{ReferenceId, Sites};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -14,6 +14,7 @@ pub(super) struct Graph {
     pub methods: HashSet<Method>,
     // Concrete objects used for Kotlin callbacks and Android lifecycle dispatch.
     pub objects: HashMap<Method, HashSet<String>>,
+    pub initializes: HashMap<Method, HashSet<String>>,
 }
 
 impl Graph {
@@ -78,12 +79,16 @@ impl Graph {
     }
 
     pub fn trace(&self, references: &HashMap<ReferenceId, Sites>) -> HashMap<Method, Labels> {
+        let mut initializers = HashMap::new();
         let mut callbacks: HashMap<&str, Vec<&Method>> = HashMap::new();
         let mut queue = VecDeque::new();
         for method in &self.methods {
             let Some((owner, member)) = method.split_once("->") else {
                 continue;
             };
+            if member == "<clinit>()V" {
+                initializers.insert(owner, method);
+            }
             if let Some(feature) = self.root(owner, member) {
                 queue.push_back((method, feature));
             }
@@ -118,12 +123,24 @@ impl Graph {
             }
         }
         let mut labels: HashMap<Method, Labels> = HashMap::new();
+        let mut initialized = HashSet::new();
         while let Some((method, feature)) = queue.pop_front() {
             if !labels.entry(method.clone()).or_default().insert(feature) {
                 continue;
             }
             for callee in calls.get(method.as_ref()).into_iter().flatten() {
                 queue.push_back((*callee, feature));
+            }
+            // A static access may run class initialization without an explicit
+            // invocation. Do not treat it as construction of a callback object.
+            for owner in self.initializes.get(method).into_iter().flatten() {
+                if initialized.insert((owner.as_str(), feature)) {
+                    for class in std::iter::once(owner.as_str()).chain(self.ancestors(owner)) {
+                        if let Some(initializer) = initializers.get(class) {
+                            queue.push_back((*initializer, feature));
+                        }
+                    }
+                }
             }
             for object in self.objects.get(method).into_iter().flatten() {
                 // Registering the settings callback does not execute its body.
@@ -192,6 +209,31 @@ mod tests {
             labels[inner],
             BTreeSet::from(["home", "search", "playback"])
         );
+        assert!(!labels.contains_key(unrelated));
+    }
+
+    #[test]
+    fn static_use_reaches_initializer_and_parent_but_not_unrelated_callbacks() {
+        let mut graph = Graph::default();
+        graph
+            .parents
+            .insert("LP;".into(), "Lcom/lagradost/cloudstream3/MainAPI;".into());
+        graph.parents.insert("LChild;".into(), "LBase;".into());
+        let home = "LP;->getMainPage()Ljava/util/List;";
+        let child = "LChild;-><clinit>()V";
+        let parent = "LBase;-><clinit>()V";
+        let unrelated = "LChild;->run()V";
+        graph
+            .methods
+            .extend([home, child, parent, unrelated].map(Arc::from));
+        graph
+            .initializes
+            .entry(home.into())
+            .or_default()
+            .insert("LChild;".into());
+        let labels = graph.trace(&HashMap::new());
+        assert_eq!(labels.get(child), Some(&BTreeSet::from(["home"])));
+        assert_eq!(labels.get(parent), Some(&BTreeSet::from(["home"])));
         assert!(!labels.contains_key(unrelated));
     }
 

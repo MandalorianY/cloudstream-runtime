@@ -41,6 +41,27 @@ struct CloudstreamRuntimeExecution: RuntimeHostExecuting {
 				throw failure.failure
 			}
 
+		case .updateRequirements:
+			data = try await executor.admission.withPermit(phase: .nativeGate) {
+				guard !isCancelled() else {
+					throw CancellationError()
+				}
+				guard let expected = request.fingerprint, try fingerprint(request.package) == expected else {
+					throw RuntimeReply.Failure.invalidManifest
+				}
+				guard CS3MappedSDK.shared != nil else {
+					throw RuntimeReply.Failure.unavailable
+				}
+				let output = request.package.withUnsafeBytes { bytes in
+					cs_runtime_update_requirements(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+				}
+				let result = try RuntimeNativeOutput.consume(output)
+				guard !isCancelled() else {
+					throw CancellationError()
+				}
+				return result
+			}
+
 		case .inspect: data = try inspect(request)
 
 		default: throw RuntimeReply.Failure.unavailable

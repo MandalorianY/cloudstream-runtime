@@ -385,11 +385,15 @@ def main(
     )
     parity = playback_parity(android_cases, parity_rows, phone_fallback)
     review_counts = Counter()
+    unreviewed = set()
     for row in rows:
         review = preflight_review(
             row, {"discover", "home", "search", "playback", "settings"}, {}
         )
+        groups = review["groups"]
+        unreviewed.update(groups.get("unreviewed", ()))
         row["api_review"] = {
+            "groups": groups,
             "status": review["status"],
             "candidate_counts": Counter(
                 feature
@@ -449,6 +453,7 @@ def main(
         "live_matrix": live,
         "android_playback_parity": parity,
         "api_review_counts": review_counts,
+        "unreviewed": sorted(unreviewed),
         "serial_retries": len(retry),
         "download_failures_before_probe": sum(
             row["status"] != "downloaded" for row in archive_rows
@@ -490,6 +495,7 @@ def main(
     emit(
         {
             "api_review_counts": report["api_review_counts"],
+            "unreviewed": len(unreviewed),
             "feature_requirements": requirements["features"],
             "registered_providers": coverage["registered_providers"],
             "live_sample_requests": len(requirements["live_sample_requests"]),
@@ -540,7 +546,7 @@ def main(
     if (
         args.strict_preflight
         and not live_cases
-        and (review_counts["REVIEW"] or review_counts["INCOMPLETE"])
+        and (unreviewed or review_counts["REVIEW"] or review_counts["INCOMPLETE"])
     ):
         raise SystemExit("Review the API candidates or incomplete checks in the audit.")
     if (

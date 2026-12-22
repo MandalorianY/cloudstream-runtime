@@ -4,8 +4,8 @@ import XPC
 /// Validate untrusted helper data before exposing it to Foundation or decoding JSON.
 enum RuntimeHelperPackets {
 	enum Kind: Int64 { case http = 1, completed, httpResponse }
-	// XPC v2 requires the invoking broker's capabilities. The generic request stays v1.
-	private static let requestVersion: Int64 = 2
+	// XPC v3 requires explicit HTTP identity framing. The generic request stays v1.
+	private static let requestVersion: Int64 = 3
 	private static let failures: [RuntimeReply.Failure] = [
 		.invalidArchive,
 		.unsupportedArchive,
@@ -41,13 +41,15 @@ enum RuntimeHelperPackets {
 			result["type"] = Int64(2)
 
 		case let .http(request):
-			guard request.headers.count <= 128,
+			guard let identitySize = RuntimeNetworkRequest.identitySize(request.clientIdentity),
+			      request.headers.count <= 128,
 			      request.headers.allSatisfy({ $0.count == 2 }) else {
 				throw RuntimeHostError.tooLarge
 			}
 			let fields = [request.url, request.method, request.proxy?.kind.rawValue ?? "", request.proxy?.host ?? ""] +
 				request.headers.flatMap(\.self)
-			guard fields.reduce(request.body?.count ?? 0, { $0 + $1.utf8.count }) <= 524_288
+			guard fields.reduce(request.body?.count ?? 0, { $0 + $1.utf8.count }) <= RuntimeLimits
+				.httpRequestBytes - identitySize
 			else {
 				throw RuntimeHostError.tooLarge
 			}
@@ -59,7 +61,15 @@ enum RuntimeHelperPackets {
 			result["read"] = request.readTimeoutMillis.map(Int64.init) ?? -1
 			result["follow"] = request.followRedirects
 			result["cache"] = request.useCaches
+			result["poolEpoch"] = Int64(request.poolEpoch)
 			result.withUnsafeUnderlyingDictionary { dictionary in
+				let identity = xpc_array_create(nil, 0)
+				for part in request.clientIdentity {
+					part.withUnsafeBytes { bytes in
+						xpc_array_set_data(identity, XPC_ARRAY_APPEND, bytes.baseAddress, bytes.count)
+					}
+				}
+				xpc_dictionary_set_value(dictionary, "clientIdentity", identity)
 				let values = xpc_array_create(nil, 0)
 				for field in fields {
 					Data(field.utf8).withUnsafeBytes { bytes in
@@ -95,11 +105,12 @@ enum RuntimeHelperPackets {
 	}
 
 	private static func requestFields(_ packet: XPCDictionary) -> RuntimeNetworkRequest? {
-		guard let data = bytes(packet, maximum: 524_288, maximumFields: 11),
+		guard let data = bytes(packet, maximum: RuntimeLimits.httpRequestBytes, maximumFields: 13),
 		      let present: Bool = packet["present"], present || data.isEmpty,
 		      let connect: Int64 = packet["connect"], (-1 ... Int64(UInt32.max)).contains(connect),
 		      let read: Int64 = packet["read"], (-1 ... Int64(UInt32.max)).contains(read),
 		      let follow: Bool = packet["follow"], let cache: Bool = packet["cache"],
+		      let epoch: Int64 = packet["poolEpoch"], let poolEpoch = UInt32(exactly: epoch),
 		      let port: Int64 = packet["port"] else {
 			return nil
 		}
@@ -112,7 +123,10 @@ enum RuntimeHelperPackets {
 			guard (4 ... 260).contains(count), count.isMultiple(of: 2) else {
 				return nil
 			}
-			var remaining = 524_288 - data.count
+			var remaining = RuntimeLimits.httpRequestBytes - data.count
+			guard let identity = identityParts(dictionary, remaining: &remaining) else {
+				return nil
+			}
 			var values = [String]()
 			for index in 0 ..< count {
 				guard let field = bytes(xpc_array_get_value(fields, index), maximum: remaining),
@@ -141,10 +155,35 @@ enum RuntimeHelperPackets {
 				readTimeoutMillis: UInt32(exactly: read),
 				followRedirects: follow,
 				useCaches: cache,
-				proxy: proxy
+				poolEpoch: poolEpoch,
+				proxy: proxy,
+				clientIdentity: identity
 			)
 		}
 	}
+
+	private static func identityParts(_ dictionary: xpc_object_t, remaining: inout Int) -> [Data]? {
+		guard let parts = xpc_dictionary_get_value(dictionary, "clientIdentity"),
+		      xpc_get_type(parts) == XPC_TYPE_ARRAY,
+		      RuntimeNetworkRequest.validIdentityCount(xpc_array_get_count(parts)) else {
+			return nil
+		}
+		var budget = min(remaining, RuntimeLimits.identityBytes)
+		var identity = [Data]()
+		for index in 0 ..< xpc_array_get_count(parts) {
+			guard let part = bytes(
+				xpc_array_get_value(parts, index),
+				maximum: min(budget, RuntimeLimits.identityPartBytes)
+			), !part.isEmpty else {
+				return nil
+			}
+			budget -= part.count
+			remaining -= part.count
+			identity.append(part)
+		}
+		return identity
+	}
+
 	static func httpResponse(_ reply: RuntimeTransportReply) -> XPCDictionary {
 		guard reply.header.count <= 1024 * 1024,
 		      (reply.body?.count ?? 0) <= RuntimeLimits.callbackBody else {

@@ -466,6 +466,22 @@ impl Jobs {
     ) -> Result<std::ops::ControlFlow<()>, JvmError> {
         match event {
             Event::Quantum => unreachable!("handled by job"),
+            Event::StartPending(id) => {
+                if let Some(index) = self
+                    .cold
+                    .iter()
+                    .position(|child| child.deferred == Some(id))
+                {
+                    if self.running_count() + 2 > RUNNING_TASK_LIMIT {
+                        self.waiting.push(task);
+                        return Err(JvmError::Fatal("guest running task limit".into()));
+                    }
+                    if let Some(child) = self.cold.remove(index) {
+                        self.ready.push_back((child, None));
+                    }
+                }
+                self.ready.push_back((task, None));
+            }
             Event::Cancel(id, cause) | Event::CancelChildren(id, cause) => {
                 let targets = match event {
                     Event::CancelChildren(..) => self.children(id),

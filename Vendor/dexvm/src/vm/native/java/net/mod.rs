@@ -7,6 +7,8 @@ mod cookie_manager;
 mod guest_listener;
 mod http_socket;
 mod inet_address;
+#[cfg(feature = "okhttp")]
+pub(crate) use inet_address::get_by_name as resolve_inet_address;
 pub(crate) mod proxy;
 mod uri;
 mod url;

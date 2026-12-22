@@ -2,10 +2,15 @@
 
 use crate::vm::native::*;
 
+pub(crate) fn lazy_file_separator(vm: &mut Vm) -> JValue {
+    new_str(vm, "/")
+}
+
 mod buffered_output_stream;
 mod buffered_reader;
 mod byte_array_input_stream;
 mod byte_array_output_stream;
+mod data_stream;
 #[cfg(feature = "android")]
 mod file;
 #[cfg(feature = "android")]
@@ -33,6 +38,7 @@ pub(crate) const IO_TABLE: &[&[NativeEntry]] = &[
     buffered_reader::TABLE,
     byte_array_input_stream::TABLE,
     byte_array_output_stream::TABLE,
+    data_stream::TABLE,
     gzip::TABLE,
     input_stream_reader::TABLE,
     output_stream::TABLE,

@@ -86,15 +86,31 @@ pub(crate) const JSOUP_TABLE: &[NativeEntry] = binding_table! {
         static "parse$default" "(Lcom/fleeksoft/ksoup/Ksoup;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/fleeksoft/ksoup/nodes/Document;" => ksoup_parse;
         instance "parse" "(Ljava/lang/String;Ljava/lang/String;)Lcom/fleeksoft/ksoup/nodes/Document;" => ksoup_parse;
     ["Lcom/fleeksoft/ksoup/nodes/Document;"] instance "selectFirst" "(Ljava/lang/String;)Lcom/fleeksoft/ksoup/nodes/Element;" => ksoup_first;
+        instance "title" "()Ljava/lang/String;" => document_title;
     ["Lcom/fleeksoft/ksoup/nodes/Element;"]
+        instance "selectFirst" "(Ljava/lang/String;)Lcom/fleeksoft/ksoup/nodes/Element;" => ksoup_first;
+        instance "select" "(Ljava/lang/String;)Lcom/fleeksoft/ksoup/select/Elements;" => ksoup_select;
+        instance "ownText" "()Ljava/lang/String;" => element_own_text;
+        instance "outerHtml" "()Ljava/lang/String;" => element_outer_html;
+        instance "nextElementSibling" "()Lcom/fleeksoft/ksoup/nodes/Element;" => |vm, args| sibling_as(vm, args, false, "Lcom/fleeksoft/ksoup/nodes/Element;");
         instance "attr" "(Ljava/lang/String;)Ljava/lang/String;" => element_attr;
         instance "text" "()Ljava/lang/String;" => element_text;
     ["Lcom/fleeksoft/ksoup/select/Elements;"]
+        instance "isEmpty" "()Z" => elements_is_empty;
         instance "iterator" "()Ljava/util/Iterator;" => ksoup_iterator;
         instance "size" "()I" => elements_size;
     ["Lcom/fleeksoft/ksoup/nodes/Document;"] instance "select" "(Ljava/lang/String;)Lcom/fleeksoft/ksoup/select/Elements;" => ksoup_select;
     ["Lcom/fleeksoft/ksoup/select/Elements;"] instance "attr" "(Ljava/lang/String;)Ljava/lang/String;" => elements_attr;
+    ["Lorg/jsoup/nodes/Document;"]
+        instance "getElementsByAttribute" "(Ljava/lang/String;)Lorg/jsoup/select/Elements;" => document_by_attribute;
+    ["Lorg/jsoup/Connection$Response;"]
+        instance "body" "()Ljava/lang/String;" => |vm,a| connection::field(vm,a[0],"body");
+        instance "statusCode" "()I" => |vm,a| connection::field(vm,a[0],"status");
+        instance "parse" "()Lorg/jsoup/nodes/Document;" => connection::parse;
     ["Lorg/jsoup/Connection;"]
+        instance "execute" "()Lorg/jsoup/Connection$Response;" => connection::execute;
+        instance "header" "(Ljava/lang/String;Ljava/lang/String;)Lorg/jsoup/Connection;" => connection::header;
+        instance "ignoreContentType" "(Z)Lorg/jsoup/Connection;" => |vm,a| connection::option(vm,a,"anyContent");
         instance "userAgent" "(Ljava/lang/String;)Lorg/jsoup/Connection;" => connection::agent;
         instance "timeout" "(I)Lorg/jsoup/Connection;" => |vm,a| connection::option(vm,a,"timeout");
         instance "maxBodySize" "(I)Lorg/jsoup/Connection;" => |vm,a| connection::option(vm,a,"limit");
@@ -335,6 +351,62 @@ mod tests;
 #[cfg(test)]
 mod ksoup_tests {
     use super::*;
+
+    #[test]
+    fn ksoup_element_selection_stays_scoped_and_preserves_receiver_types() {
+        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+        let receiver = alloc(&mut vm, "Lcom/fleeksoft/ksoup/Ksoup;", Native::Opaque).unwrap();
+        let html = new_str(
+            &mut vm,
+            "<title>Fixture</title><b>outside</b><div><b>inside</b><i>next</i></div>",
+        );
+        let base = new_str(&mut vm, "");
+        let doc = ksoup_parse(&mut vm, &[receiver, html, base]).unwrap();
+        let title = vm
+            .invoke_virtual_args(doc, "title", "()Ljava/lang/String;", vec![])
+            .unwrap();
+        assert_eq!(jstr(&mut vm, title).unwrap(), "Fixture");
+        let selector = new_str(&mut vm, "div");
+        let div = ksoup_first(&mut vm, &[doc, selector]).unwrap();
+        let bold = new_str(&mut vm, "b");
+        let first = vm
+            .invoke_virtual_args(
+                div,
+                "selectFirst",
+                "(Ljava/lang/String;)Lcom/fleeksoft/ksoup/nodes/Element;",
+                vec![bold],
+            )
+            .unwrap();
+        let text = vm
+            .invoke_virtual_args(first, "ownText", "()Ljava/lang/String;", vec![])
+            .unwrap();
+        assert_eq!(jstr(&mut vm, text).unwrap(), "inside");
+        let next = vm
+            .invoke_virtual_args(
+                first,
+                "nextElementSibling",
+                "()Lcom/fleeksoft/ksoup/nodes/Element;",
+                vec![],
+            )
+            .unwrap();
+        let html = vm
+            .invoke_virtual_args(next, "outerHtml", "()Ljava/lang/String;", vec![])
+            .unwrap();
+        assert_eq!(jstr(&mut vm, html).unwrap(), "<i>next</i>");
+        let empty = vm
+            .invoke_virtual_args(
+                next,
+                "select",
+                "(Ljava/lang/String;)Lcom/fleeksoft/ksoup/select/Elements;",
+                vec![bold],
+            )
+            .unwrap();
+        assert_eq!(
+            vm.invoke_virtual_args(empty, "isEmpty", "()Z", vec![])
+                .unwrap(),
+            JValue::Int(1)
+        );
+    }
 
     #[test]
     fn append_updates_every_selected_node_in_the_original_document() {

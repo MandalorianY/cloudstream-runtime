@@ -157,14 +157,18 @@ pub(crate) fn default_native_for(vm: &mut Vm, id: u32) -> Option<Native> {
             }
             "Ljava/util/ArrayDeque;" => Some(Native::ArrayDeque(Vec::new())),
             "Ljava/util/concurrent/ConcurrentLinkedQueue;"
+            | "Ljava/util/concurrent/ArrayBlockingQueue;"
+            | "Ljava/util/concurrent/SynchronousQueue;"
             | "Ljava/util/concurrent/LinkedBlockingQueue;" => Some(Native::BlockingQueue {
                 items: Default::default(),
                 capacity: usize::MAX,
             }),
-            "Ljava/util/PriorityQueue;" => Some(Native::PriorityQueue {
-                comparator: JValue::Null,
-                items: Vec::new(),
-            }),
+            "Ljava/util/concurrent/PriorityBlockingQueue;" | "Ljava/util/PriorityQueue;" => {
+                Some(Native::PriorityQueue {
+                    comparator: JValue::Null,
+                    items: Vec::new(),
+                })
+            }
             "Ljava/util/concurrent/atomic/AtomicReference;" => Some(Native::Lazy(JValue::Null)),
             "Lkotlin/ranges/IntRange;" => Some(Native::IntRange(0, 0)),
             "Lkotlin/ranges/IntProgression;" => Some(Native::IntProgression(0, 0, 1)),
@@ -190,7 +194,9 @@ pub(crate) fn default_native_for(vm: &mut Vm, id: u32) -> Option<Native> {
                 headers: Vec::new(),
                 body: None,
             }),
-            "Landroid/os/Bundle;" => Some(Native::Map(Vec::new())),
+            "Landroid/os/Bundle;"
+            | "Landroid/content/ContentValues;"
+            | "Landroid/util/SparseArray;" => Some(Native::Map(Vec::new())),
             "Ljava/util/EnumMap;"
             | "Ljava/util/HashMap;"
             | "Ljava/util/LinkedHashMap;"

@@ -85,7 +85,7 @@ impl Bytecode {
 
 impl Scan<'_> {
     pub(super) fn inspect_package_code(&mut self, dex_index: u32) -> Result<(), String> {
-        let dex = Arc::clone(&self.vm.dexes[dex_index as usize]);
+        let dex = Arc::clone(self.vm.dex_arc(dex_index));
         for index in 0..dex.classes.len() {
             let class = &dex.classes[index];
             if class.superclass_idx != u32::MAX {
@@ -159,7 +159,7 @@ impl Scan<'_> {
                 return;
             }
         };
-        let dex = Arc::clone(&self.vm.dexes[dex_index as usize]);
+        let dex = Arc::clone(self.vm.dex_arc(dex_index));
         let mut block_targets = HashSet::new();
         for item in code.tries.iter().flat_map(|tries| tries.iter()) {
             for &(ty, offset) in &item.handlers {
@@ -218,6 +218,15 @@ impl Scan<'_> {
             }
             if let Some(reference) = bytecode_reference(instruction) {
                 self.reference_site(dex_index, reference, site_at(offset));
+            }
+            if dex_index < self.package_dexes {
+                if let Some(owner) = initialized_class(&dex, instruction) {
+                    self.graph
+                        .initializes
+                        .entry(method.clone())
+                        .or_default()
+                        .insert(dex.type_descriptor(owner).into());
+                }
             }
             let previous = result.take();
             match *instruction {
@@ -531,6 +540,20 @@ fn unsupported_opcode(opcode: u8) -> Option<&'static str> {
         0xff => "const-method-type",
         _ => return None,
     })
+}
+
+fn initialized_class(dex: &DexFile, instruction: &Insn) -> Option<u32> {
+    match *instruction {
+        Insn::NewInstance(_, ty) => Some(ty),
+        Insn::Invoke(InvokeKind::Static, index, _) => dex.method_key(index).map(|key| key.0),
+        Insn::SGet(_, index)
+        | Insn::SGetWide(_, index)
+        | Insn::SGetObj(_, index)
+        | Insn::SPut(_, index)
+        | Insn::SPutWide(_, index)
+        | Insn::SPutObj(_, index) => dex.fields.get(index as usize).map(|field| field.class),
+        _ => None,
+    }
 }
 
 fn bytecode_reference(instruction: &Insn) -> Option<Reference> {

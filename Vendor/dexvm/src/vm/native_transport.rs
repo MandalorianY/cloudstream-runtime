@@ -146,6 +146,8 @@ fn suspended_host_is_woken_by_completion() {
                     proxy: None,
                     follow_redirects: None,
                     use_caches: None,
+                    pool_epoch: 0,
+                    client_identity: Vec::new(),
                 },
             )?;
             assert_eq!(reply.body.unwrap(), b"done");

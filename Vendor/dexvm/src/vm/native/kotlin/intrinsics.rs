@@ -30,6 +30,20 @@ pub(super) fn throw_uninitialized(vm: &mut Vm, args: &[JValue]) -> R {
         format!("lateinit property {name} has not been initialized"),
     )))
 }
+fn legacy_parameter_check(vm: &mut Vm, args: &[JValue]) -> R {
+    if args[0].is_null_ref() {
+        let parameter = jstr(vm, args[1])?;
+        return Err(iae(vm, format!("{parameter} must not be null")));
+    }
+    Ok(JValue::Null)
+}
+
+// These compiler intrinsics are reachable only when a caller failed to inline
+// a reified generic operation. A direct JVM call throws rather than continuing.
+fn require_reification(vm: &mut Vm, _: &[JValue]) -> R {
+    Err(uoe(vm, "Reified type parameter requires an inline call"))
+}
+
 fn double_equal(vm: &mut Vm, args: &[JValue]) -> R {
     let equal = if args[0].is_null_ref() || args[1].is_null_ref() {
         args[0].is_null_ref() && args[1].is_null_ref()
@@ -46,6 +60,9 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         static "checkNotNullExpressionValue" "(Ljava/lang/Object;Ljava/lang/String;)V" => check_not_null_parameter;
         static "checkNotNull" ["(Ljava/lang/Object;)V", "(Ljava/lang/Object;Ljava/lang/String;)V"] => check_not_null_parameter;
         static "areEqual" "(Ljava/lang/Object;Ljava/lang/Object;)Z" => |vm, args| Ok(JValue::Int(i32::from(java_equals(vm, args[0], args[1])?)));
+        static "needClassReification" "()V" => require_reification;
+        static "reifiedOperationMarker" "(ILjava/lang/String;)V" => require_reification;
+        static "checkParameterIsNotNull" "(Ljava/lang/Object;Ljava/lang/String;)V" => legacy_parameter_check;
         static "checkNotNullParameter" "(Ljava/lang/Object;Ljava/lang/String;)V" => check_not_null_parameter;
         static "throwUninitializedPropertyAccessException" "(Ljava/lang/String;)V" => throw_uninitialized;
 };

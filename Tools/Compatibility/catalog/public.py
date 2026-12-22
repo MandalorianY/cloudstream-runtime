@@ -3,6 +3,11 @@
 from catalog.artifacts import archive_for, read_json
 
 REPOSITORIES = {
+    "fstream": "https://codeberg.org/Hannibal/cloudstream-fstream/raw/branch/builds/repo.json",
+    "german-providers": "https://raw.githubusercontent.com/Bnyro/GermanProviders/refs/heads/master/repo.json",
+    "dogior": "https://raw.githubusercontent.com/doGior/doGiorsHadEnough/refs/heads/builds/repo.json",
+    "recloudstream": "https://raw.githubusercontent.com/recloudstream/extensions/master/repo.json",
+    "streamcraftlabs": "https://raw.githubusercontent.com/streamcraftlabs/cloudstream-plugin/builds/repo.json",
     "cs-karma": "https://raw.githubusercontent.com/Kraptor123/Cs-Karma/master/repo.json",
     "phisher98": "https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/repo.json",
 }

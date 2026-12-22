@@ -52,6 +52,11 @@ fn replace(vm: &mut Vm, a: &[JValue]) -> R {
     notify_editor(vm, a[0])
 }
 
+fn delete(vm: &mut Vm, a: &[JValue]) -> R {
+    let empty = vm.alloc_string("");
+    replace(vm, &[a[0], a[1], a[2], empty])
+}
+
 fn clear(vm: &mut Vm, a: &[JValue]) -> R {
     require_payload!(mut vm, a[0] => Native::StyledText { text, spans });
     text.clear();
@@ -232,6 +237,7 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     [FIXED] instance "<init>" "(Ljava/lang/CharSequence;)V" => fixed_init;
     [BUILDER]
         instance "clear" "()V" => rooted_native!(clear);
+        instance "delete" ["(II)Landroid/text/SpannableStringBuilder;", "(II)Landroid/text/Editable;"] => rooted_native!(delete);
         instance "replace" "(IILjava/lang/CharSequence;)Landroid/text/Editable;" => rooted_native!(replace);
         instance "replace" "(IILjava/lang/CharSequence;)Landroid/text/SpannableStringBuilder;" => rooted_native!(replace);
         instance "<init>" ["()V", "(Ljava/lang/CharSequence;)V"] => init;
@@ -270,6 +276,17 @@ fn span_positions_are_utf16_and_track_inclusive_ends() {
     append(&mut vm, &[builder, text]).unwrap();
     assert_eq!(span_info(&mut vm, &[builder, span], 1).unwrap(), int(6));
     assert_eq!(charseq_of(&mut vm, builder).unwrap(), "x😀x😀");
+    let delete = "(II)Landroid/text/SpannableStringBuilder;";
+    assert_eq!(
+        vm.invoke_virtual_args(builder, "delete", delete, vec![int(1), int(3)])
+            .unwrap(),
+        builder
+    );
+    assert_eq!(charseq_of(&mut vm, builder).unwrap(), "xx😀");
+    assert_eq!(span_info(&mut vm, &[builder, span], 1).unwrap(), int(4));
+    assert!(vm
+        .invoke_virtual_args(builder, "delete", delete, vec![int(2), int(1)])
+        .is_err());
     assert!(set_span(&mut vm, &[builder, span, int(-1), int(3), int(0)]).is_err());
 }
 

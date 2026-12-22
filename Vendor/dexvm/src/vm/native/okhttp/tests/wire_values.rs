@@ -267,3 +267,62 @@ fn nullable_query_values_preserve_bare_keys_and_empty_strings() {
         assert!(okhttp_http_url_builder_add_query(vm, &[builder, JValue::Int(0), key]).is_err());
     });
 }
+
+#[test]
+fn fresh_builders_and_http_dates_use_guest_receivers() {
+    with_vm(|vm| {
+        let make = |vm: &mut Vm, class: &str| {
+            let cid = vm.ensure_class_by_desc(class).unwrap();
+            let value = JValue::Obj(vm.alloc_instance(cid).unwrap());
+            vm.invoke_virtual_args(value, "<init>", "()V", vec![])
+                .unwrap();
+            value
+        };
+        let response = make(vm, "Lokhttp3/Response$Builder;");
+        assert!(response_builder_build(vm, &[response]).is_err());
+        let request = request_of(vm, "https://example.test/", "GET");
+        vm.invoke_virtual_args(
+            response,
+            "request",
+            "(Lokhttp3/Request;)Lokhttp3/Response$Builder;",
+            vec![request],
+        )
+        .unwrap();
+        response_builder_code(vm, &[response, JValue::Int(429)]).unwrap();
+        let built = response_builder_build(vm, &[response]).unwrap();
+        assert_eq!(response_code(vm, &[built]).unwrap(), JValue::Int(429));
+        let url = make(vm, "Lokhttp3/HttpUrl$Builder;");
+        assert!(okhttp_http_url_builder_build(vm, &[url]).is_err());
+        let host = s(vm, "example.test");
+        let scheme = s(vm, "https");
+        http_url_builder_host(vm, &[url, host]).unwrap();
+        http_url_builder_scheme(vm, &[url, scheme]).unwrap();
+        let built = okhttp_http_url_builder_build(vm, &[url]).unwrap();
+        assert_eq!(
+            s_of!(vm, http_url_to_string(vm, &[built])),
+            "https://example.test/"
+        );
+        let headers = alloc(
+            vm,
+            HEADERS,
+            Native::Headers(vec![(
+                "Retry-After".into(),
+                "Sun, 06 Nov 1994 08:49:37 GMT".into(),
+            )]),
+        )
+        .unwrap();
+        let name = s(vm, "retry-after");
+        let date = vm
+            .invoke_virtual_args(
+                headers,
+                "getDate",
+                "(Ljava/lang/String;)Ljava/util/Date;",
+                vec![name],
+            )
+            .unwrap();
+        assert!(matches!(
+            payload(vm, date),
+            Some(Native::Date(784111777000))
+        ));
+    })
+}

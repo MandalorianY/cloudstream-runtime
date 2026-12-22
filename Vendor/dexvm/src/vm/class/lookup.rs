@@ -3,18 +3,40 @@ use crate::vm::*;
 impl Vm {
     /// The dex file whose id tables the given index refers to.
     pub fn dex_at(&self, dex_idx: u32) -> &DexFile {
-        &self.dexes[dex_idx as usize]
+        self.dex_arc(dex_idx)
+    }
+
+    /// Only indices returned by successful resolution may be used here.
+    pub fn dex_arc(&self, dex_idx: u32) -> &Arc<DexFile> {
+        let i = dex_idx as usize;
+        self.dexes.get(i).unwrap_or_else(|| {
+            self.deferred_libraries
+                .as_ref()
+                .expect("invalid DEX index")
+                .get(i - self.dexes.len())
+                .expect("DEX already resolved")
+        })
     }
 
     /// Locates a class descriptor across all dex files, earlier dexes win.
     pub fn class_location(&self, desc: &str) -> Option<(u32, usize)> {
+        self.resolve_location(desc).ok().flatten()
+    }
+
+    fn resolve_location(&self, desc: &str) -> Result<Option<(u32, usize)>, JvmError> {
         let key = DexFile::descriptor_key(desc);
         for (i, dex) in self.dexes.iter().enumerate() {
             if let Some(def_idx) = dex.lookup_class(desc, key) {
-                return Some((i as u32, def_idx));
+                return Ok(Some((i as u32, def_idx)));
             }
         }
-        None
+        let Some(libraries) = &self.deferred_libraries else {
+            return Ok(None);
+        };
+        libraries
+            .lookup(desc, key)
+            .map(|pair| pair.map(|(slot, index)| (self.dexes.len() as u32 + slot, index)))
+            .map_err(|error| JvmError::Resolution(format!("SDK DEX: {error}")))
     }
 
     pub(in crate::vm) fn class_source_file(&self, desc: &str) -> Option<&str> {
@@ -147,7 +169,7 @@ impl Vm {
         if Self::host_browser_class(desc) {
             return self.load_shim_class(desc_id);
         }
-        if let Some((dx, def_idx)) = self.class_location(desc) {
+        if let Some((dx, def_idx)) = self.resolve_location(desc)? {
             return self.load_dex_class(dx, def_idx);
         }
         if self.shim_or_native(desc) {

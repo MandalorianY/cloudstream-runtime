@@ -22,7 +22,7 @@ impl Vm {
         if let Some(mr) = self.method_refs.get(&(dex_idx, method_idx)) {
             return Ok(mr.clone());
         }
-        let dex = self.dexes[dex_idx as usize].clone();
+        let dex = self.dex_arc(dex_idx).clone();
         let m = dex
             .methods
             .get(method_idx as usize)

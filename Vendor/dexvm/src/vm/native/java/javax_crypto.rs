@@ -34,8 +34,8 @@ pub(crate) const JAVAX_CRYPTO_TABLE: &[NativeEntry] = binding_table! {
         instance "updateAAD" "([B)V" => cipher_update_aad;
         instance "doFinal" "([BII)[B" => cipher_do_final;
         instance "doFinal" "([B)[B" => cipher_do_final_all;
-    ["Ljavax/crypto/spec/SecretKeySpec;"] instance "<init>" "([BLjava/lang/String;)V" => secret_key_spec_init;
-    ["Ljavax/crypto/spec/GCMParameterSpec;"] instance "<init>" "(I[B)V" => gcm_parameter_spec_init;
+    ["Ljavax/crypto/spec/SecretKeySpec;"] instance "<init>" ["([BLjava/lang/String;)V", "([BIILjava/lang/String;)V"] => secret_key_spec_init;
+    ["Ljavax/crypto/spec/GCMParameterSpec;"] instance "<init>" ["(I[B)V", "(I[BII)V"] => gcm_parameter_spec_init;
     ["Ljavax/crypto/spec/IvParameterSpec;"] instance "<init>" "([B)V" => iv_parameter_spec_init;
     ["Ljavax/crypto/spec/PBEKeySpec;"] instance "<init>" "([C[BII)V" => pbe_key_spec_init;
     ["Ljavax/crypto/SecretKeyFactory;"]

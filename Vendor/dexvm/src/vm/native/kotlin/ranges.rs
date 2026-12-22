@@ -303,6 +303,7 @@ fn random_long_range(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Long(long_of(vm, result).wrapping_add(shift)))
 }
 
+const FLOAT_RANGE: &str = "Lkotlin/ranges/ClosedFloatRange;";
 const DOUBLE_RANGE: &str = "Lkotlin/ranges/ClosedDoubleRange;";
 fn bounds(vm: &mut Vm, v: JValue) -> Result<(f64, f64), NatErr> {
     if let Some(Native::List(values)) = payload(vm, v) {
@@ -320,26 +321,47 @@ fn contains_double(vm: &mut Vm, a: &[JValue]) -> R {
     let value = double_of(vm, a[1]);
     Ok(JValue::Int(i32::from(start <= value && value <= end)))
 }
-fn double_endpoint(vm: &mut Vm, v: JValue, first: bool) -> R {
+fn endpoint<const FLOAT: bool>(vm: &mut Vm, v: JValue, first: bool) -> R {
     let (start, end) = bounds(vm, v)?;
-    box_value::<f64>(vm, if first { start } else { end })
+    let value = if first { start } else { end };
+    if FLOAT {
+        box_value::<f32>(vm, value as f32)
+    } else {
+        box_value::<f64>(vm, value)
+    }
 }
+fn floating_range(vm: &mut Vm, a: &[JValue], class: &str) -> R {
+    let bounds = vec![
+        JValue::Double(double_of(vm, a[0])),
+        JValue::Double(double_of(vm, a[1])),
+    ];
+    alloc(vm, class, Native::List(bounds))
+}
+
+fn range_is_empty(vm: &mut Vm, a: &[JValue]) -> R {
+    let (start, end) = bounds(vm, a[0])?;
+    Ok(JValue::Int(i32::from(
+        start.is_nan() || end.is_nan() || start > end,
+    )))
+}
+
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     ["Lkotlin/ranges/RangesKt;"]
-        static "rangeTo" "(DD)Lkotlin/ranges/ClosedFloatingPointRange;" => |vm, a| {
-            let bounds = vec![JValue::Double(double_of(vm,a[0])), JValue::Double(double_of(vm,a[1]))];
-            alloc(vm, DOUBLE_RANGE, Native::List(bounds))
-        };
+        static "rangeTo" "(FF)Lkotlin/ranges/ClosedFloatingPointRange;" => |vm, a| floating_range(vm,a,FLOAT_RANGE);
+        static "rangeTo" "(DD)Lkotlin/ranges/ClosedFloatingPointRange;" => |vm, a| floating_range(vm,a,DOUBLE_RANGE);
     ["Lkotlin/ranges/ClosedFloatingPointRange;"] instance "contains" "(Ljava/lang/Comparable;)Z" => contains_double;
     [DOUBLE_RANGE]
         instance "contains" ["(Ljava/lang/Comparable;)Z", "(D)Z"] => contains_double;
-        instance "getStart" "()Ljava/lang/Comparable;" => |vm,a|double_endpoint(vm,a[0],true);
-        instance "getEndInclusive" "()Ljava/lang/Comparable;" => |vm,a|double_endpoint(vm,a[0],false);
+        instance "getStart" "()Ljava/lang/Comparable;" => |vm,a|endpoint::<false>(vm,a[0],true);
+        instance "getEndInclusive" "()Ljava/lang/Comparable;" => |vm,a|endpoint::<false>(vm,a[0],false);
         instance "lessThanOrEquals" "(Ljava/lang/Comparable;Ljava/lang/Comparable;)Z" => |vm,a|Ok(JValue::Int(i32::from(double_of(vm,a[1])<=double_of(vm,a[2]))));
-        instance "isEmpty" "()Z" => |vm,a|{
-            let (start,end)=bounds(vm,a[0])?;
-            Ok(JValue::Int(i32::from(start.is_nan() || end.is_nan() || start>end)))
-        };
+        instance "isEmpty" "()Z" => range_is_empty;
+    [FLOAT_RANGE]
+        instance "contains" ["(Ljava/lang/Comparable;)Z", "(F)Z"] => contains_double;
+        instance "getStart" "()Ljava/lang/Comparable;" => |vm,a|endpoint::<true>(vm,a[0],true);
+        instance "getEndInclusive" "()Ljava/lang/Comparable;" => |vm,a|endpoint::<true>(vm,a[0],false);
+        instance "lessThanOrEquals" "(Ljava/lang/Comparable;Ljava/lang/Comparable;)Z" => |vm,a|Ok(JValue::Int(i32::from(double_of(vm,a[1])<=double_of(vm,a[2]))));
+        instance "isEmpty" "()Z" => range_is_empty;
     ["Lkotlin/ranges/RangesKt;"] static "random" "(Lkotlin/ranges/LongRange;Lkotlin/random/Random;)J" => random_long_range;
     ["Lkotlin/ranges/LongRange;"]
         instance "contains" "(J)Z" => |vm, args| {
@@ -349,6 +371,7 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         };
     ["Lkotlin/ranges/RangesKt;"]
         static "until" "(IJ)Lkotlin/ranges/LongRange;" => rangeskt_until_long;
+        static "until" "(JI)Lkotlin/ranges/LongRange;" => rangeskt_until_long;
         static "coerceAtLeast" "(FF)F" => |vm, args| {
             let value = float_of(vm, args[0]);
             let low = float_of(vm, args[1]);
@@ -459,4 +482,21 @@ fn closed_double_range_includes_endpoints_and_excludes_nan() {
             JValue::Int(expected)
         );
     }
+}
+
+#[test]
+fn long_until_int_widens_before_subtracting() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let range = vm
+        .invoke_static(
+            "Lkotlin/ranges/RangesKt;",
+            "until",
+            "(JI)Lkotlin/ranges/LongRange;",
+            vec![JValue::Long(i64::MIN), JValue::Int(i32::MIN)],
+        )
+        .unwrap();
+    assert!(matches!(
+        payload(&vm, range),
+        Some(Native::LongRange(i64::MIN, -2147483649))
+    ));
 }

@@ -259,6 +259,23 @@ pub(super) fn jsoup_clean(vm: &mut Vm, args: &[JValue]) -> R {
     ))
 }
 
+pub(super) fn document_by_attribute(vm: &mut Vm, args: &[JValue]) -> R {
+    let doc = doc_of(vm, args[0])?;
+    let name = jstr(vm, args[1])?.trim().to_ascii_lowercase();
+    if name.is_empty() {
+        return Err(iae(vm, "empty attribute name"));
+    }
+    let ids = doc
+        .document()
+        .root()
+        .descendants()
+        .into_iter()
+        .filter(|node| node.is_element() && node.has_attr(&name))
+        .map(|node| node.id)
+        .collect();
+    jsoup_elements(vm, doc, ids)
+}
+
 pub(super) fn document_get_element_by_id(vm: &mut Vm, args: &[JValue]) -> R {
     let doc = doc_of(vm, args[0])?;
     let want = jstr(vm, args[1])?;

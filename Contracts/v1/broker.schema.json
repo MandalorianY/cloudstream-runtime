@@ -43,14 +43,21 @@
             "finished",
             "message",
             "request",
+            "download",
+            "jsAlert",
             "dialogAction",
             "cancel"
           ]
         },
         "url": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
         "method": { "type": "string" },
+        "mime": { "type": "string" },
+        "length": { "type": "integer", "minimum": -1 },
+        "disposition": { "type": "string" },
         "nativeMedia": { "type": "boolean" },
         "headers": { "$ref": "#/$defs/pairs" },
+        "message": { "type": "string", "maxLength": 8192 },
+        "id": { "type": "string", "maxLength": 128 },
         "requestID": { "type": "string" },
         "args": { "type": "array", "items": {} },
         "mainFrame": { "type": "boolean" },
@@ -123,6 +130,11 @@
         },
         {
           "type": "object",
+          "required": ["op", "enabled"],
+          "properties": { "op": { "const": "webContentsDebugging" } }
+        },
+        {
+          "type": "object",
           "required": ["op"],
           "properties": { "op": { "const": "defaultUserAgent" } }
         },
@@ -145,6 +157,43 @@
           "type": "object",
           "required": ["op", "session"],
           "properties": { "op": { "const": "currentURL" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session"],
+          "properties": { "op": { "const": "pagePixels" }, "session": { "type": "string" } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["op", "session", "id"],
+          "properties": {
+            "op": { "const": "finishAlert" },
+            "id": { "type": "string", "minLength": 1, "maxLength": 128 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session", "visible"],
+          "properties": {
+            "op": { "const": "windowVisibility" },
+            "visible": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session"],
+          "dependentRequired": { "dx": ["dy"], "dy": ["dx"] },
+          "properties": {
+            "op": { "const": "viewport" },
+            "dx": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+            "dy": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["op", "session"],
+          "properties": { "op": { "const": "progress" } }
         },
         {
           "type": "object",
@@ -259,6 +308,21 @@
         {
           "type": "object",
           "required": ["op"],
+          "properties": { "op": { "const": "clearWebStorage" } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["op", "url"],
+          "properties": {
+            "op": { "const": "deleteWebSQLOrigin" },
+            "url": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["op"],
           "properties": { "op": { "const": "syncCookies" } }
         },
         {
@@ -270,6 +334,51 @@
           "type": "object",
           "required": ["op"],
           "properties": { "op": { "const": "networkPaths" } }
+        },
+        {
+          "type": "object",
+          "required": ["op"],
+          "properties": { "op": { "const": "videoDecoders" } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["op", "mime", "width", "height"],
+          "properties": {
+            "op": { "const": "videoDecoderSize" },
+            "mime": { "type": "string", "maxLength": 64 },
+            "width": { "type": "integer", "minimum": 1, "maximum": 16384 },
+            "height": { "type": "integer", "minimum": 1, "maximum": 16384 }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["op", "step"],
+          "properties": {
+            "op": { "const": "playerVolumeStep" },
+            "step": { "type": "integer", "enum": [-1, 1] }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["op"],
+          "properties": { "op": { "const": "musicActive" } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["op", "id", "channel", "title", "body", "sound"],
+          "properties": {
+            "op": { "const": "localNotification" },
+            "id": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+            "channel": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "title": { "type": "string", "maxLength": 160 },
+            "body": { "type": "string", "maxLength": 1024 },
+            "sound": { "type": "boolean" }
+          },
+          "additionalProperties": false
         }
       ]
     },

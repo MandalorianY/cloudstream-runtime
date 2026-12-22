@@ -4,8 +4,10 @@
 //! that the VM can resolve lazily. Follows the DEX format specification
 //! (<https://source.android.com/docs/core/runtime/dex-format>).
 
+mod deferred;
 pub mod insn;
 pub mod read;
+pub use deferred::DeferredLibraries;
 mod tables;
 pub use tables::IdTable;
 mod strings;
@@ -78,21 +80,24 @@ impl std::ops::Deref for DexBytes {
     }
 }
 
-impl DexFile {
-    pub fn parse(data: &[u8]) -> Result<DexFile, DexError> {
-        Self::parse_bytes(data, || DexBytes::Owned(Arc::new(data.to_vec())))
-    }
+struct Header {
+    map_off: u32,
+    string_ids_size: usize,
+    string_ids_off: usize,
+    type_ids_size: usize,
+    type_ids_off: usize,
+    proto_ids_size: usize,
+    proto_ids_off: usize,
+    field_ids_size: usize,
+    field_ids_off: usize,
+    method_ids_size: usize,
+    method_ids_off: usize,
+    class_defs_size: usize,
+    class_defs_off: usize,
+}
 
-    pub(crate) fn parse_owned(data: Vec<u8>) -> Result<DexFile, DexError> {
-        let data = Arc::new(data);
-        Self::parse_bytes(&data, || DexBytes::Owned(Arc::clone(&data)))
-    }
-
-    pub fn parse_static(data: &'static [u8]) -> Result<DexFile, DexError> {
-        Self::parse_bytes(data, || DexBytes::Static(data))
-    }
-
-    fn parse_bytes(data: &[u8], backing: impl FnOnce() -> DexBytes) -> Result<DexFile, DexError> {
+impl Header {
+    fn read(data: &[u8]) -> Result<Self, DexError> {
         let mut c = Cursor::new(data);
         let magic = c.bytes(8)?;
         if !magic.starts_with(b"dex\n") {
@@ -153,6 +158,55 @@ impl DexFile {
             table.seek(offset)?;
             table.check_count(count, width)?;
         }
+        Ok(Self {
+            map_off,
+            string_ids_size,
+            string_ids_off,
+            type_ids_size,
+            type_ids_off,
+            proto_ids_size,
+            proto_ids_off,
+            field_ids_size,
+            field_ids_off,
+            method_ids_size,
+            method_ids_off,
+            class_defs_size,
+            class_defs_off,
+        })
+    }
+}
+
+impl DexFile {
+    pub fn parse(data: &[u8]) -> Result<DexFile, DexError> {
+        Self::parse_bytes(data, || DexBytes::Owned(Arc::new(data.to_vec())))
+    }
+
+    pub(crate) fn parse_owned(data: Vec<u8>) -> Result<DexFile, DexError> {
+        let data = Arc::new(data);
+        Self::parse_bytes(&data, || DexBytes::Owned(Arc::clone(&data)))
+    }
+
+    pub fn parse_static(data: &'static [u8]) -> Result<DexFile, DexError> {
+        Self::parse_bytes(data, || DexBytes::Static(data))
+    }
+
+    fn parse_bytes(data: &[u8], backing: impl FnOnce() -> DexBytes) -> Result<DexFile, DexError> {
+        let Header {
+            map_off,
+            string_ids_size,
+            string_ids_off,
+            type_ids_size,
+            type_ids_off,
+            proto_ids_size,
+            proto_ids_off,
+            field_ids_size,
+            field_ids_off,
+            method_ids_size,
+            method_ids_off,
+            class_defs_size,
+            class_defs_off,
+        } = Header::read(data)?;
+        let c = Cursor::new(data);
         let mut code_units = 0usize;
         let mut members = 0usize;
         let backing = backing();

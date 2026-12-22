@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from catalog.artifacts import sha256, write_report
 
 from evidence.linkage import metadata_reference
+from reporting.review import candidate_keys, classify
 from scanner.package import run_package
 
 
@@ -123,6 +124,7 @@ def preflight_review(row, features, previous):
     result.update(
         features=sorted(features),
         candidates=candidates,
+        groups=classify(candidate_keys(calls)),
         feature_risks={} if error else feature_risks(current["gaps"], features),
         receiver_dispatch=current.get("receiver_dispatch"),
         settings_receiver_dispatch=current.get("settings_receiver_dispatch"),
@@ -288,6 +290,9 @@ def before_live(
     )
     report = dict(
         listener_packages=listeners,
+        unreviewed=sorted(
+            {key for row in reviews for key in row["groups"].get("unreviewed", ())}
+        ),
         probe_sha256=digest,
         counts=counts,
         packages=reviews,
@@ -312,10 +317,12 @@ def before_live(
     )
     print(
         f"Static only: direct {dict(counts)}, {reused} decodes reused, {len(symbols)} candidate APIs, "
-        f"{unmapped} unmapped package references → {output}",
+        f"{unmapped} unmapped package references, {len(report['unreviewed'])} unreviewed → {output}",
         flush=True,
     )
-    if strict and (flagged_packages or symbols or counts["INCOMPLETE"]):
+    if strict and (
+        flagged_packages or symbols or report["unreviewed"] or counts["INCOMPLETE"]
+    ):
         raise SystemExit(
             "Stopped before native tests: review the API candidates or incomplete checks."
         )

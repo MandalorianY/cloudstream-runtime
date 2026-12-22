@@ -30,13 +30,31 @@ fn set_max(vm: &mut Vm, a: &[JValue]) -> R {
     let limit = a[1].as_int().max(0);
     store(vm, &[a[0], JValue::Int(limit)], "maximum")?;
     store(vm, &[a[0], JValue::Int(1)], "maxSet")?;
-    let value = read(vm, a, "progress")?.as_int().min(limit);
-    store(vm, &[a[0], JValue::Int(value)], "progress")
+    let current = read(vm, a, "progress")?;
+    set_progress(vm, &[a[0], current])
 }
 
 fn set_progress(vm: &mut Vm, a: &[JValue]) -> R {
     let value = a[1].as_int().clamp(0, max(vm, a)?.as_int());
-    store(vm, &[a[0], JValue::Int(value)], "progress")
+    let value = JValue::Int(value);
+    if read(vm, a, "progress")? == value {
+        return Ok(JValue::Null);
+    }
+    store(vm, &[a[0], value], "progress")?;
+    // Only SeekBar declares this listener. Programmatic updates are not touches.
+    if let Some(listener) = vm
+        .instance_field(a[0].as_obj(), "seekListener")
+        .filter(|v| !v.is_null_ref())
+    {
+        inv_virt(
+            vm,
+            listener,
+            "onProgressChanged",
+            "(Landroid/widget/SeekBar;IZ)V",
+            &[a[0], value, JValue::Int(0)],
+        )?;
+    }
+    Ok(JValue::Null)
 }
 
 fn layer_init(vm: &mut Vm, a: &[JValue]) -> R {
@@ -85,16 +103,49 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         family widget_field ("setOnFocusChangeListener", "getOnFocusChangeListener", "Landroid/view/View$OnFocusChangeListener;", "focusListener");
     [WINDOW]
         family widget_field ("setElevation", "getElevation", "F", "elevation");
+    ["Lcom/google/android/material/button/MaterialButton;"]
+        instance "setInsetTop" "(I)V" => |vm,a| store(vm,a,"materialInsetTop");
+        instance "getInsetTop" "()I" => |vm,a| read(vm,a,"materialInsetTop");
+        instance "setInsetBottom" "(I)V" => |vm,a| store(vm,a,"materialInsetBottom");
+        instance "getInsetBottom" "()I" => |vm,a| read(vm,a,"materialInsetBottom");
+        instance "setCornerRadius" "(I)V" => |vm,a| store(vm,a,"materialCornerRadius");
+        instance "getCornerRadius" "()I" => |vm,a| read(vm,a,"materialCornerRadius");
+        instance "setStrokeWidth" "(I)V" => |vm,a| store(vm,a,"materialStrokeWidth");
+        instance "getStrokeWidth" "()I" => |vm,a| read(vm,a,"materialStrokeWidth");
+        instance "setBackgroundTintList" "(Landroid/content/res/ColorStateList;)V" => |vm,a| store(vm,a,"materialBackgroundTintList");
+        instance "getBackgroundTintList" "()Landroid/content/res/ColorStateList;" => |vm,a| read(vm,a,"materialBackgroundTintList");
+        instance "setRippleColor" "(Landroid/content/res/ColorStateList;)V" => |vm,a| store(vm,a,"materialRippleColor");
+        instance "getRippleColor" "()Landroid/content/res/ColorStateList;" => |vm,a| read(vm,a,"materialRippleColor");
+        instance "setStrokeColor" "(Landroid/content/res/ColorStateList;)V" => |vm,a| store(vm,a,"materialStrokeColor");
+        instance "getStrokeColor" "()Landroid/content/res/ColorStateList;" => |vm,a| read(vm,a,"materialStrokeColor");
+    ["Landroidx/appcompat/widget/ButtonBarLayout;"]
+        instance "setAllowStacking" "(Z)V" => |vm,a| {
+            store(vm,a,"allowStacking")?;
+            if a[1].is_zero() && !read(vm,a,"barOrientation")?.is_zero() {
+                inv_virt(vm,a[0],"setOrientation","(I)V",&[JValue::Int(0)])?;
+            }
+            inv_virt(vm,a[0],"requestLayout","()V",&[])
+        };
+        instance "setGravity" "(I)V" => |vm,a| store(vm,a,"barGravity");
+        instance "getGravity" "()I" => |vm,a| read(vm,a,"barGravity");
+        instance "setOrientation" "(I)V" => |vm,a| store(vm,a,"barOrientation");
+        instance "getOrientation" "()I" => |vm,a| read(vm,a,"barOrientation");
+    ["Landroidx/core/view/accessibility/AccessibilityViewCommand$CommandArguments;"]
+        instance "setBundle" "(Landroid/os/Bundle;)V" => |vm,a| store(vm,a,"argumentBundle");
+    ["Landroid/widget/CompoundButton;"]
+        family widget_field ("setButtonTintList", "getButtonTintList", "Landroid/content/res/ColorStateList;", "buttonTint");
     [TEXT]
+        family widget_field ("setTextIsSelectable", "isTextSelectable", "Z", "textSelectable");
+        family widget_field ("setMinHeight", "getMinHeight", "I", "minHeight");
         family widget_field ("setLetterSpacing", "getLetterSpacing", "F", "letterSpacing");
         family widget_field ("setEllipsize", "getEllipsize", "Landroid/text/TextUtils$TruncateAt;", "ellipsize");
     [STYLE]
         family widget_field ("<init>", "getStyle", "I", "style");
     [BAR]
         instance "getMax" "()I" => max;
-        instance "setMax" "(I)V" => set_max;
+        instance "setMax" "(I)V" => rooted_native!(set_max);
         instance "getProgress" "()I" => |vm, a| read(vm, a, "progress");
-        instance "setProgress" "(I)V" => set_progress;
+        instance "setProgress" "(I)V" => rooted_native!(set_progress);
         family widget_field ("setProgressDrawable", "getProgressDrawable", "Landroid/graphics/drawable/Drawable;", "progressDrawable");
     [LAYERS]
         instance "<init>" "([Landroid/graphics/drawable/Drawable;)V" => layer_init;

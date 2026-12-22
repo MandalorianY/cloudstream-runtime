@@ -8,7 +8,7 @@ pub(super) fn list_value(vm: &mut Vm, values: Vec<JValue>) -> R {
     vm.arena.objects[id as usize].native = Some(Native::List(values));
     Ok(JValue::Obj(id))
 }
-fn path(vm: &Vm, c: JValue) -> String {
+pub(super) fn path(vm: &Vm, c: JValue) -> String {
     list(vm, get(vm, c, "groups"))
         .last()
         .map(|value| text(vm, *value))
@@ -25,6 +25,7 @@ pub(super) fn reset(vm: &mut Vm, c: JValue) -> R {
     let active = opaque(vm, "Ljava/lang/Object;")?;
     set(vm, c, "counters", counters);
     set(vm, c, "activeSlots", active);
+    set(vm, c, "markers", JValue::Null);
     set(vm, c, "groups", JValue::Null);
     set(vm, c, "dirty", JValue::Int(0));
     Ok(JValue::Null)
@@ -125,4 +126,43 @@ pub(super) fn changed(vm: &mut Vm, c: JValue, value: JValue, identity: bool) -> 
     };
     set(vm, c, &key, value);
     Ok(JValue::Int(i32::from(!equal)))
+}
+
+/// Host composables use the same group path and slot lifetime as guest remember.
+pub(super) fn remember(vm: &mut Vm, c: JValue, kind: &str, create: impl FnOnce(&mut Vm) -> R) -> R {
+    if c.is_null_ref() {
+        return Err(failure(vm, "missing composer"));
+    }
+    let prefix = format!("slot:{}/{kind}", path(vm, c));
+    let index = counter(vm, c, &prefix);
+    let key = format!("{prefix}:{index}");
+    let active = get(vm, c, "activeSlots");
+    set(vm, active, &key, JValue::Int(1));
+    let previous = get(vm, c, &key);
+    if !previous.is_null_ref() {
+        return Ok(previous);
+    }
+    let value = create(vm)?;
+    set(vm, c, &key, value);
+    Ok(value)
+}
+pub(super) fn skip(vm: &mut Vm, c: JValue) -> R {
+    let prefix = format!("{}/", path(vm, c));
+    let active = get(vm, c, "activeSlots");
+    let keys = match &vm.arena.objects[c.as_obj() as usize].native {
+        Some(Native::Map(entries)) => entries
+            .iter()
+            .map(|(key, _)| text(vm, *key))
+            .filter(|k| {
+                k.strip_prefix("slot:")
+                    .or_else(|| k.strip_prefix("changed:"))
+                    .is_some_and(|s| s.starts_with(&prefix))
+            })
+            .collect::<Vec<_>>(),
+        _ => return Err(failure(vm, "invalid composer")),
+    };
+    for key in keys {
+        set(vm, active, &key, JValue::Int(1))
+    }
+    Ok(JValue::Null)
 }

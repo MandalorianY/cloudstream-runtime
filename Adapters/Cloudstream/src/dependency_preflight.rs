@@ -1,7 +1,7 @@
 //! Offline symbolic linkage through the production VM and adapter registrations.
 #[cfg(test)]
 use super::bundled_sdk::BUNDLED_SDK;
-use super::{operations::sdk_libraries, Runtime};
+use super::{operations::inspection_program, Runtime};
 use dexvm::vm::{error::JvmError, Vm};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -25,6 +25,47 @@ struct Gap {
     package: bool,
     refs: HashSet<ReferenceId>,
     sites: Sites,
+}
+
+/// Only direct instructions on traced feature paths can hold an update.
+/// The catalog audit still reports unscoped candidates for manual review.
+pub fn update_requirements(package: &[u8]) -> Result<Vec<String>, String> {
+    update_risks(&scan(package)?)
+}
+
+fn update_risks(report: &Value) -> Result<Vec<String>, String> {
+    if report["package_decode_errors"] != 0 || report["shared_decode_errors"] != 0 {
+        return Err("incomplete instruction decoding".into());
+    }
+    let gaps = report["gaps"].as_array().ok_or("missing gap inventory")?;
+    let mut keys = std::collections::BTreeSet::new();
+    let mut bytes = 0usize;
+    for gap in gaps {
+        if gap["scope"] != "package"
+            || gap["instruction_references"].as_u64().unwrap_or_default() == 0
+        {
+            continue;
+        }
+        let kind = gap["kind"].as_str().ok_or("missing gap kind")?;
+        if matches!(kind, "interface_method" | "reflective_class") {
+            continue;
+        }
+        let symbol = gap["symbol"].as_str().ok_or("missing gap symbol")?;
+        for feature in gap["possible_features"]
+            .as_array()
+            .ok_or("missing feature attribution")?
+        {
+            let feature = feature.as_str().ok_or("invalid feature attribution")?;
+            // Include the path: an existing settings gap newly used by playback is a regression.
+            let key = format!("{feature}:{kind}:{symbol}");
+            bytes = bytes.saturating_add(key.len());
+            if bytes > 512 * 1024 || keys.len() >= 4096 {
+                return Err("update requirements exceed host limit".into());
+            }
+            keys.insert(key);
+        }
+    }
+    Ok(keys.into_iter().collect())
 }
 
 pub fn scan(package: &[u8]) -> Result<Value, String> {
@@ -106,15 +147,15 @@ fn scanner(vm: &mut Vm, package_dexes: u32) -> Scan<'_> {
 }
 
 fn scan_context(package: &[u8], settings: bool) -> Result<Value, String> {
-    let libraries = sdk_libraries()?;
-    let mut runtime = Runtime::prepare(package, libraries)?;
+    let program = inspection_program(package)?;
+    let mut runtime = Runtime::prepare_program(&program)?;
     let vm = runtime.context.vm();
     if settings {
         super::custom_settings::install(vm)?;
     } else {
         super::custom_settings::install_prompt_styles(vm)?;
     }
-    let package_dexes = (vm.dexes.len() - libraries.len()) as u32;
+    let package_dexes = vm.application_dexes().count() as u32;
     let mut scan = scanner(vm, package_dexes);
     for dex_index in 0..package_dexes {
         scan.inspect_package_code(dex_index)?;
@@ -435,6 +476,33 @@ impl Scan<'_> {
 mod tests {
     use super::*;
     use dexvm::vm::{value::JValue, FieldRef};
+
+    #[test]
+    fn update_risks_compare_feature_specific_direct_instructions_only() {
+        let mut report = json!({"package_decode_errors":0,"shared_decode_errors":0,"gaps":[]});
+        for (kind, scope, uses, features) in [
+            ("method", "package", 1, vec!["settings", "playback"]),
+            ("class", "package", 0, vec!["home"]),
+            ("field", "shared_dependency", 2, vec!["home"]),
+            ("interface_method", "package", 1, vec!["search"]),
+            ("reflective_class", "package", 1, vec!["search"]),
+            ("method", "package", 1, vec![]),
+        ] {
+            report["gaps"].as_array_mut().unwrap().push(json!({
+                "kind":kind,"scope":scope,"instruction_references":uses,
+                "possible_features":features,"symbol":"LTest;->missing()V"
+            }));
+        }
+        assert_eq!(
+            update_risks(&report).unwrap(),
+            [
+                "playback:method:LTest;->missing()V",
+                "settings:method:LTest;->missing()V"
+            ]
+        );
+        report["package_decode_errors"] = json!(1);
+        assert!(update_risks(&report).is_err());
+    }
 
     #[test]
     fn settings_registration_does_not_hide_playback_or_new_member_gaps() {

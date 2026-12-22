@@ -167,3 +167,33 @@ fn response_body_snapshots_only_the_unread_buffer() {
         assert_eq!(unread_bytes(&vm, source), Some(&[1, 2, 3, 4][pos..]));
     }
 }
+
+#[test]
+fn buffer_transfers_drain_the_source_only_after_accepting_the_unread_prefix() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let source = buffered_source(&mut vm, "Lokio/Buffer;", b"abcdef".to_vec()).unwrap();
+    let sink = buffered_source(&mut vm, "Lokio/Buffer;", b"0".to_vec()).unwrap();
+    okio_buffer_read_byte(&mut vm, &[source]).unwrap();
+    let write = "(Lokio/Buffer;J)V";
+    let read = "(Lokio/Buffer;J)J";
+    for (from, n) in [(sink, 1), (source, -1), (source, 6), (source, i64::MAX)] {
+        assert!(vm
+            .invoke_virtual_args(sink, "write", write, vec![from, JValue::Long(n)])
+            .is_err());
+    }
+    assert_eq!(unread_bytes(&vm, source), Some(b"bcdef".as_slice()));
+    assert_eq!(unread_bytes(&vm, sink), Some(b"0".as_slice()));
+    vm.invoke_virtual_args(sink, "write", write, vec![source, JValue::Long(2)])
+        .unwrap();
+    assert_eq!(unread_bytes(&vm, source), Some(b"def".as_slice()));
+    assert_eq!(unread_bytes(&vm, sink), Some(b"0bc".as_slice()));
+    for (count, expected) in [(0, 0), (7, 3), (1, -1)] {
+        assert_eq!(
+            vm.invoke_virtual_args(source, "read", read, vec![sink, JValue::Long(count)])
+                .unwrap(),
+            JValue::Long(expected)
+        );
+    }
+    assert_eq!(unread_bytes(&vm, source), Some(b"".as_slice()));
+    assert_eq!(unread_bytes(&vm, sink), Some(b"0bcdef".as_slice()));
+}

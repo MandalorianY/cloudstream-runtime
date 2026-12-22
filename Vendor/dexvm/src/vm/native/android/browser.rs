@@ -6,6 +6,9 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 
 mod events;
+mod rendering;
+pub(super) use rendering::{draw_page, finish_alert};
+pub(super) mod find;
 mod resources;
 #[cfg(test)]
 mod tests;
@@ -13,7 +16,8 @@ mod tests;
 pub(crate) use events::poll;
 pub(super) use resources::{
     cookie_manager_get, cookie_manager_remove_all, cookie_manager_set, web_request_headers,
-    web_request_main, web_request_method, web_request_url,
+    web_request_main, web_request_method, web_request_url, web_storage_clear,
+    web_storage_delete_origin, web_storage_instance,
 };
 
 fn session(vm: &mut Vm, value: JValue) -> Result<String, NatErr> {
@@ -90,6 +94,9 @@ pub(super) fn webview_init(vm: &mut Vm, args: &[JValue]) -> R {
             parent: JValue::Null,
             settings,
             client: JValue::Null,
+            find_listener: JValue::Null,
+            find_query: None,
+            chrome_client: JValue::Null,
             intercepts_requests: false,
             interfaces: vec![],
         })));
@@ -136,6 +143,8 @@ pub(super) fn webview_destroy(vm: &mut Vm, args: &[JValue]) -> R {
         let view = args[0].as_obj();
         vm.arena.objects[view as usize].native = Some(Native::Opaque);
         vm.browser_views.retain(|v| *v != view);
+        vm.instance_field_set(view, "downloadListener", JValue::Null);
+        vm.instance_field_set(view, "windowToken", JValue::Null);
         result?;
     }
     Ok(JValue::Null)
@@ -211,6 +220,26 @@ pub(super) fn intercept_request(vm: &mut Vm, args: &[JValue]) -> R {
         "shouldInterceptRequest",
         INTERCEPT_URL,
         &[args[1], text],
+    )
+}
+
+pub(super) fn set_chrome(vm: &mut Vm, a: &[JValue]) -> R {
+    require_payload!(mut vm,a[0]=>Native::BrowserView(view));
+    view.chrome_client = a[1];
+    Ok(JValue::Null)
+}
+
+// WebViewClient's request overload delegates to the legacy virtual method.
+pub(super) fn override_request(vm: &mut Vm, a: &[JValue]) -> R {
+    require_payload!(vm,a[2]=>Native::BrowserRequest{url,..});
+    let url = url.clone();
+    let text = new_str(vm, &url);
+    inv_virt(
+        vm,
+        a[0],
+        "shouldOverrideUrlLoading",
+        "(Landroid/webkit/WebView;Ljava/lang/String;)Z",
+        &[a[1], text],
     )
 }
 
@@ -416,7 +445,7 @@ fn exposed_methods(
             continue;
         }
         let name = vm.str_of(method.name);
-        let dex = &vm.dexes[method.dex_idx as usize];
+        let dex = vm.dex_at(method.dex_idx);
         let annotated = dex
             .has_method_annotation(
                 desc,
@@ -472,6 +501,31 @@ fn settings_boolean(vm: &mut Vm, args: &[JValue], name: &str) -> R {
     )?;
     Ok(JValue::Null)
 }
+pub(super) fn web_contents_debugging(vm: &mut Vm, args: &[JValue]) -> R {
+    let reply = request(
+        vm,
+        json!({"op":"webContentsDebugging","enabled":args[0].as_int()!=0}),
+    )?;
+    if reply["accepted"] != true {
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/SecurityException;",
+            "host declined browser inspection",
+        ));
+    }
+    Ok(JValue::Null)
+}
+
+pub(super) fn web_settings_geolocation(vm: &mut Vm, args: &[JValue]) -> R {
+    if args[1].as_int() != 0 {
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/SecurityException;",
+            "guest location is unavailable",
+        ));
+    }
+    settings_boolean(vm, args, "geolocation")
+}
 pub(super) fn web_settings_media(vm: &mut Vm, args: &[JValue]) -> R {
     settings_boolean(vm, args, "mediaGesture")
 }
@@ -500,6 +554,71 @@ pub(super) fn webview_title(vm: &mut Vm, args: &[JValue]) -> R {
         .as_str()
         .and_then(|v| serde_json::from_str::<String>(v).ok());
     Ok(title.map_or(JValue::Null, |v| new_str(vm, &v)))
+}
+
+pub(super) fn webview_window_visibility(vm: &mut Vm, args: &[JValue]) -> R {
+    let visible = match args[1].as_int() {
+        0 => true,
+        4 | 8 => false,
+        _ => return Err(iae(vm, "invalid window visibility")),
+    };
+    let id = session(vm, args[0])?;
+    request(
+        vm,
+        json!({"op":"windowVisibility", "session":id, "visible":visible}),
+    )?;
+    Ok(JValue::Null)
+}
+
+pub(super) fn webview_viewport<const ACTION: u8>(vm: &mut Vm, args: &[JValue]) -> R {
+    let id = session(vm, args[0])?;
+    let mut command = json!({"op":"viewport", "session":id});
+    if ACTION == 3 {
+        command["dx"] = json!(args[1].as_int());
+        command["dy"] = json!(args[2].as_int());
+    }
+    let reply = request(vm, command)?;
+    let pixels = |key: &str| {
+        let n = reply[key].as_u64()?;
+        i32::try_from(n).ok()
+    };
+    let scale = reply["scale"].as_f64().map(|n| n as f32);
+    match (pixels("y"), pixels("maxY"), scale) {
+        (Some(y), Some(limit), Some(scale)) if y <= limit && scale.is_finite() && scale > 0.0 => {
+            Ok(match ACTION {
+                0 => JValue::Int(y),
+                1 => JValue::Int(i32::from(if args[1].as_int() < 0 {
+                    y > 0
+                } else {
+                    y < limit
+                })),
+                2 => JValue::Float(scale),
+                _ => JValue::Null,
+            })
+        }
+        _ => Err(guest_exception(
+            vm,
+            "Ljava/lang/IllegalStateException;",
+            "invalid browser viewport",
+        )),
+    }
+}
+
+pub(super) fn webview_progress(vm: &mut Vm, args: &[JValue]) -> R {
+    let id = session(vm, args[0])?;
+    let reply = request(vm, json!({"op":"progress","session":id}))?;
+    let estimate = reply["value"]
+        .as_f64()
+        .filter(|value| (0.0..=1.0).contains(value))
+        .ok_or_else(|| {
+            guest_exception(
+                vm,
+                "Ljava/lang/IllegalStateException;",
+                "invalid browser navigation progress",
+            )
+        })?;
+    // Truncate rather than round: only a complete navigation may report 100.
+    Ok(JValue::Int((estimate * 100.0) as i32))
 }
 
 pub(super) fn webview_url(vm: &mut Vm, args: &[JValue]) -> R {

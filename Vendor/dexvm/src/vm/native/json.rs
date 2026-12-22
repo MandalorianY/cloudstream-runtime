@@ -7,7 +7,7 @@
 
 use super::*;
 
-use serde_json::{Map as JsonMap, Value as Json};
+use serde_json::Value as Json;
 
 mod values;
 pub(crate) use values::*;
@@ -184,8 +184,8 @@ fn opt_container(vm: &mut Vm, args: &[JValue], lookup: NativeFn, array: bool) ->
     })
 }
 
-fn json_integral(vm: &Vm, value: JValue, fallback: JValue) -> JValue {
-    let number = match value {
+fn json_number(vm: &Vm, value: JValue) -> Option<JValue> {
+    Some(match value {
         JValue::Int(_) | JValue::Long(_) | JValue::Float(_) | JValue::Double(_) => value,
         _ => match payload(vm, value) {
             Some(
@@ -196,12 +196,15 @@ fn json_integral(vm: &Vm, value: JValue, fallback: JValue) -> JValue {
                 | Native::ByteBox(_)
                 | Native::ShortBox(_),
             ) => value,
-            Some(Native::Str(text)) => match text.trim().parse::<f64>() {
-                Ok(number) => JValue::Double(number),
-                Err(_) => return fallback,
-            },
-            _ => return fallback,
+            Some(Native::Str(text)) => JValue::Double(text.trim().parse::<f64>().ok()?),
+            _ => return None,
         },
+    })
+}
+
+fn json_integral(vm: &Vm, value: JValue, fallback: JValue) -> JValue {
+    let Some(number) = json_number(vm, value) else {
+        return fallback;
     };
     match fallback {
         JValue::Long(_) => JValue::Long(long_of(vm, number)),
@@ -209,22 +212,26 @@ fn json_integral(vm: &Vm, value: JValue, fallback: JValue) -> JValue {
     }
 }
 
-fn json_opt_double(vm: &mut Vm, args: &[JValue]) -> R {
-    let key = jstr(vm, args[1])?;
-    let default = args
-        .get(2)
-        .map(|value| double_of(vm, *value))
-        .unwrap_or(f64::NAN);
-    let value = json_find(vm, args[0], &key)?.unwrap_or(JValue::Null);
+fn json_double<const REQUIRED: bool>(vm: &mut Vm, args: &[JValue]) -> R {
+    let value = json_get(vm, args)?;
     let number = match payload(vm, value) {
-        Some(Native::IntBox(value)) => Some(f64::from(*value)),
-        Some(Native::LongBox(value)) => Some(*value as f64),
-        Some(Native::FloatBox(value)) => Some(f64::from(*value)),
-        Some(Native::DoubleBox(value)) => Some(*value),
-        Some(Native::Str(value)) => value.parse::<f64>().ok(),
-        _ => None,
+        Some(Native::ByteBox(n)) => Some(f64::from(*n)),
+        Some(Native::ShortBox(n)) => Some(f64::from(*n)),
+        _ => json_number(vm, value).map(|v| double_of(vm, v)),
     };
-    Ok(JValue::Double(number.unwrap_or(default)))
+    if let Some(n) = number {
+        return Ok(JValue::Double(n));
+    }
+    if REQUIRED {
+        return Err(guest_exception(
+            vm,
+            "Lorg/json/JSONException;",
+            "JSONObject value cannot be converted to double",
+        ));
+    }
+    Ok(JValue::Double(
+        args.get(2).map(|v| double_of(vm, *v)).unwrap_or(f64::NAN),
+    ))
 }
 
 fn json_opt_bool(vm: &mut Vm, args: &[JValue]) -> R {
@@ -319,9 +326,10 @@ fn json_array_put(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(args[0])
 }
 
-fn json_array_to_string(vm: &mut Vm, args: &[JValue]) -> R {
-    let text = serialize_value(vm, &args[0])?;
-    Ok(new_str(vm, &text))
+fn json_to_string(vm: &mut Vm, args: &[JValue]) -> R {
+    let indent = args.get(1).map(|n| n.as_int() as usize);
+    let text = serialize_value(vm, args[0], indent)?;
+    Ok(vm.alloc_owned_string(text))
 }
 
 // ---------------------------------------------------------------------------
@@ -417,6 +425,10 @@ pub(crate) const JSON_TABLE: &[NativeEntry] = binding_table! {
         instance "length" "()I" => |vm, args| Ok(JValue::Int(json_obj(vm, args[0])?.len() as i32));
         instance "names" "()Lorg/json/JSONArray;" => json_names;
         instance "put" "(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;" => json_put_obj;
+        instance "putOpt" "(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;" => |vm,args| {
+            if args[1].is_null_ref() || args[2].is_null_ref() { return Ok(args[0]); }
+            json_put_obj(vm,args)
+        };
         instance "put" "(Ljava/lang/String;I)Lorg/json/JSONObject;" => json_put_prim;
         instance "put" "(Ljava/lang/String;J)Lorg/json/JSONObject;" => json_put_prim;
         instance "put" "(Ljava/lang/String;D)Lorg/json/JSONObject;" => json_put_prim;
@@ -427,16 +439,14 @@ pub(crate) const JSON_TABLE: &[NativeEntry] = binding_table! {
         };
         instance "optString" "(Ljava/lang/String;)Ljava/lang/String;" => json_opt_string;
         instance "optString" "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;" => json_opt_string;
-        instance "optDouble" ["(Ljava/lang/String;)D", "(Ljava/lang/String;D)D"] => json_opt_double;
+        instance "optDouble" ["(Ljava/lang/String;)D", "(Ljava/lang/String;D)D"] => json_double::<false>;
+        instance "getDouble" "(Ljava/lang/String;)D" => json_double::<true>;
         instance "optLong" ["(Ljava/lang/String;)J", "(Ljava/lang/String;J)J"] => |vm, args| opt_integer::<i64>(vm, args, json_get);
         instance "optInt" ["(Ljava/lang/String;)I", "(Ljava/lang/String;I)I"] => |vm, args| opt_integer::<i32>(vm, args, json_get);
         instance "optJSONObject" "(Ljava/lang/String;)Lorg/json/JSONObject;" => |vm, args| opt_container(vm, args, json_get, false);
         instance "optJSONArray" "(Ljava/lang/String;)Lorg/json/JSONArray;" => |vm, args| opt_container(vm, args, json_get, true);
         instance "remove" "(Ljava/lang/String;)Ljava/lang/Object;" => json_get;
-        instance "toString" "()Ljava/lang/String;" => |vm, args| {
-            let text = serialize_value(vm, &args[0])?;
-            Ok(new_str(vm, &text))
-        };
+        instance "toString" ["()Ljava/lang/String;", "(I)Ljava/lang/String;"] => json_to_string;
         static "quote" "(Ljava/lang/String;)Ljava/lang/String;" => |vm, args| {
             let s = opt_jstr(vm, args[0])?.unwrap_or_default();
             Ok(new_str(vm, &quote_string(&s)))
@@ -457,7 +467,7 @@ pub(crate) const JSON_TABLE: &[NativeEntry] = binding_table! {
         instance "getJSONArray" "(I)Lorg/json/JSONArray;" => json_array_get;
         instance "put" ["(Ljava/lang/Object;)Lorg/json/JSONArray;", "(I)Lorg/json/JSONArray;"] => json_array_put;
         instance "opt" "(I)Ljava/lang/Object;" => json_array_get;
-        instance "toString" "()Ljava/lang/String;" => json_array_to_string;
+        instance "toString" ["()Ljava/lang/String;", "(I)Ljava/lang/String;"] => json_to_string;
 };
 
 #[test]
@@ -559,6 +569,6 @@ fn array_primitive_put_preserves_types_and_rejects_nonfinite_values() {
     )
     .unwrap();
     assert!(json_array_put_double(&mut vm, &[array, JValue::Double(f64::NAN)]).is_err());
-    let encoded = json_array_to_string(&mut vm, &[array]).unwrap();
+    let encoded = json_to_string(&mut vm, &[array]).unwrap();
     assert_eq!(jstr(&mut vm, encoded).unwrap(), "[true,1.25]");
 }

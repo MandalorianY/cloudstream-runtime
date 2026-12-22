@@ -154,11 +154,12 @@ pub struct Vm {
     pub guest_identity: GuestIdentity,
     pub(crate) guest_interfaces: Vec<(String, Vec<(std::net::IpAddr, u8)>)>,
     pub(crate) guest_listeners: Option<HashMap<u16, u32>>,
-    /// All dex files of the loaded program. Ids in dex tables (strings,
+    /// Eager prefix of the program, followed by stable deferred SDK slots. Ids in dex tables (strings,
     /// types, methods, fields) are relative to the file that defines the
     /// referencing class; the class namespace is shared across dexes with
     /// earlier files winning on duplicates.
     pub dexes: Vec<Arc<DexFile>>,
+    deferred_libraries: Option<Arc<crate::dex::DeferredLibraries>>,
     pub(crate) application_dex_count: usize,
     /// Non-DEX entries retained from the application and library APKs.
     /// These are package resources, not guest filesystem paths.
@@ -169,6 +170,8 @@ pub struct Vm {
     pub classes: Vec<Class>,
     // Direct-mapped, VM-local cache of positive class hierarchy hits only.
     dispatch_cache: Vec<Option<DispatchHit>>,
+    /// Generated proxy class -> ordered interface hierarchy, scoped to this VM.
+    proxy_interfaces: HashMap<u32, Vec<u32>>,
     pub class_by_desc: HashMap<u32, u32>,
     primitive_class_objects: HashMap<u8, u32>,
     /// (dex index, dex type id) -> loaded class id.
@@ -213,6 +216,7 @@ pub struct Vm {
     job_roots: Vec<u64>,
     /// Host-registered natives (see [`Vm::register_native`]).
     pub host_natives: Vec<NativeEntry>,
+    native_overrides: Vec<(u32, u32, u32)>,
     /// Sandbox capability grants checked by host natives.
     pub perms: crate::permission::Permissions,
     pub http: Option<native::http::HttpCall>,
@@ -241,6 +245,7 @@ pub struct Vm {
     /// Real host directory backing `Context.getCacheDir()` (created on first
     /// use so extension cache logic runs against a genuine filesystem).
     pub cache_root: Option<String>,
+    pub(crate) private_tree_open: bool,
     pub(crate) private_files_root: Option<String>,
     /// Per-context Android SharedPreferences store.
     pub preferences_dirty: bool,
@@ -375,7 +380,16 @@ impl Vm {
 
     /// Only immutable bytecode is shared. Heap, class state and capabilities belong to this VM.
     pub fn new_shared(dexes: Vec<Arc<DexFile>>, out: Box<dyn Write>) -> Result<Vm, JvmError> {
+        Self::new_with_libraries(dexes, None, out)
+    }
+
+    pub(crate) fn new_with_libraries(
+        dexes: Vec<Arc<DexFile>>,
+        deferred_libraries: Option<Arc<crate::dex::DeferredLibraries>>,
+        out: Box<dyn Write>,
+    ) -> Result<Vm, JvmError> {
         let mut vm = Self::shell(dexes, out);
+        vm.deferred_libraries = deferred_libraries;
         vm.trace_enabled = std::env::var("DEXVM_TRACE").is_ok();
         vm.hot.clinit = vm.intern("<clinit>");
         vm.hot.init = vm.intern("<init>");
@@ -402,6 +416,7 @@ impl Vm {
     fn shell(dexes: Vec<Arc<DexFile>>, out: Box<dyn Write>) -> Vm {
         Vm {
             application_dex_count: dexes.len(),
+            deferred_libraries: None,
             dexes,
             resources: Arc::default(),
             resource_table: OnceCell::new(),
@@ -409,6 +424,7 @@ impl Vm {
             intern_map: HashMap::new(),
             classes: Vec::new(),
             dispatch_cache: Vec::new(),
+            proxy_interfaces: HashMap::new(),
             class_by_desc: HashMap::new(),
             primitive_class_objects: HashMap::new(),
             class_by_type: HashMap::new(),
@@ -476,6 +492,7 @@ impl Vm {
             injekt_type_by_subclass: HashMap::new(),
             injekt_scanned_classes: 0,
             cache_root: None,
+            private_tree_open: false,
             private_files_root: None,
             preferences_dirty: false,
             shared_preferences: HashMap::new(),
@@ -501,6 +518,7 @@ impl Vm {
             host_headers: None,
             activity_launcher: None,
             host_natives: Vec::new(),
+            native_overrides: Vec::new(),
             perms: crate::permission::Permissions::new(),
         }
     }

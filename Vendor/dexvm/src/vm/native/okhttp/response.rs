@@ -30,6 +30,9 @@ pub(super) fn response_header(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn response_body(vm: &mut Vm, args: &[JValue]) -> R {
+    if let Some(body) = guest_body::from_response(vm, args[0]) {
+        return Ok(body);
+    }
     require_payload!(vm, args[0] => Native::Response { body, .. });
     let body = body
         .clone()
@@ -38,6 +41,9 @@ pub(super) fn response_body(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn response_body_bytes_stream(vm: &mut Vm, args: &[JValue]) -> R {
+    if guest_body::is_guest(vm, args[0]) {
+        return guest_body::stream(vm, args[0]);
+    }
     if let Some(Native::RespBody(body)) = payload(vm, args[0]) {
         if let Some(bytes) = body.take_prefix() {
             return alloc(
@@ -52,6 +58,9 @@ pub(super) fn response_body_bytes_stream(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn response_body_bytes_arr(vm: &mut Vm, args: &[JValue]) -> R {
+    if guest_body::is_guest(vm, args[0]) {
+        return guest_body::bytes(vm, args[0]);
+    }
     let bytes = match payload(vm, args[0]) {
         Some(Native::RespBody(body)) => body
             .take_bytes()
@@ -78,6 +87,12 @@ pub(super) fn response_request(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn response_close(vm: &mut Vm, args: &[JValue]) -> R {
+    if let Some(body) = guest_body::from_response(vm, args[0]) {
+        return inv_virt(vm, body, "close", "()V", &[]);
+    }
+    if guest_body::is_guest(vm, args[0]) {
+        return guest_body::close(vm, args[0]);
+    }
     match args.first().and_then(|&arg| payload(vm, arg)) {
         Some(
             Native::Response {
@@ -106,6 +121,9 @@ pub(super) fn response_body_len(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn response_body_string(vm: &mut Vm, args: &[JValue]) -> R {
+    if guest_body::is_guest(vm, args[0]) {
+        return guest_body::string(vm, args[0]);
+    }
     let s = match payload(vm, args[0]) {
         Some(Native::RespBody(body)) => {
             let charset = declared_charset(body.media_type().unwrap_or("")).unwrap_or("UTF-8");
@@ -171,6 +189,9 @@ pub(super) fn response_body_content_type(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(super) fn response_peek_body(vm: &mut Vm, args: &[JValue]) -> R {
     let limit = usize::try_from(args[1].as_long()).map_err(|_| iae(vm, "negative byte count"))?;
+    if let Some(body) = guest_body::from_response(vm, args[0]) {
+        return guest_body::peek(vm, body, limit);
+    }
     let content = match payload(vm, args[0]) {
         Some(Native::Response {
             body: Some(body), ..
@@ -209,6 +230,18 @@ pub(super) fn response_builder_headers(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(args[0])
 }
 
+pub(super) fn response_builder_init(vm: &mut Vm, args: &[JValue]) -> R {
+    vm.arena.objects[args[0].as_obj() as usize].native = Some(Native::ResponseBuilder {
+        code: -1,
+        message: String::new(),
+        headers: Vec::new(),
+        body: None,
+        request: None,
+        prior: None,
+    });
+    Ok(JValue::Null)
+}
+
 pub(super) fn response_new_builder(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::Response { code, message, headers, body, request, prior });
     let (code, request, prior) = (*code, *request, *prior);
@@ -219,7 +252,7 @@ pub(super) fn response_new_builder(vm: &mut Vm, args: &[JValue]) -> R {
             "Lokhttp3/ResponseBody;",
             Native::RespBody(bytes),
         )?),
-        None => None,
+        None => guest_body::from_response(vm, args[0]),
     };
     alloc(
         vm,
@@ -256,8 +289,16 @@ pub(super) fn response_builder_message(vm: &mut Vm, args: &[JValue]) -> R {
 pub(super) fn response_builder_build(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::ResponseBuilder { code, message, headers, body, request, prior });
     let (code, request, prior) = (*code, *request, *prior);
+    if code < 0 || request.is_none_or(|value| value.is_null_ref()) {
+        return Err(NatErr::Throw(vm.throwable_of(
+            "Ljava/lang/IllegalStateException;",
+            "missing response code or request",
+        )));
+    }
     let (message, headers, body) = (message.clone(), headers.clone(), *body);
+    let guest = body.filter(|b| guest_body::is_guest(vm, *b));
     let body = match body {
+        Some(_) if guest.is_some() => None,
         Some(b) => match payload(vm, b) {
             Some(Native::RespBody(bs)) => Some(bs.clone()),
             Some(Native::Str(s)) => Some(s.as_bytes().to_vec().into()),
@@ -265,7 +306,7 @@ pub(super) fn response_builder_build(vm: &mut Vm, args: &[JValue]) -> R {
         },
         None => None,
     };
-    alloc(
+    let response = alloc(
         vm,
         RESPONSE,
         Native::Response {
@@ -276,5 +317,11 @@ pub(super) fn response_builder_build(vm: &mut Vm, args: &[JValue]) -> R {
             request: request.unwrap_or(JValue::Null),
             prior: prior.unwrap_or(JValue::Null),
         },
-    )
+    )?;
+    if let Some(guest) = guest {
+        if !vm.instance_field_set(response.as_obj(), "guestBody", guest) {
+            return Err(iae(vm, "missing guest response storage"));
+        }
+    }
+    Ok(response)
 }

@@ -408,6 +408,30 @@ fn private_files_survive_vm_recreation_and_stay_scoped_and_bounded() {
         file_length(fresh.vm(), &[guest_file]).unwrap(),
         JValue::Long(3)
     );
+    let timestamp = JValue::Long(1_600_000_000_000);
+    assert_eq!(
+        inv_virt(
+            fresh.vm(),
+            guest_file,
+            "setLastModified",
+            "(J)Z",
+            &[timestamp]
+        )
+        .unwrap(),
+        JValue::Int(1)
+    );
+    assert!(inv_virt(
+        fresh.vm(),
+        guest_file,
+        "setLastModified",
+        "(J)Z",
+        &[JValue::Long(-1)]
+    )
+    .is_err());
+    assert_eq!(
+        file_last_modified(fresh.vm(), &[guest_file]).unwrap(),
+        timestamp
+    );
     assert_eq!(std::fs::read(&file).unwrap(), b"one");
 
     let text = new_str(fresh.vm(), "é");
@@ -426,6 +450,14 @@ fn private_files_survive_vm_recreation_and_stay_scoped_and_bounded() {
     fresh
         .set_private_files_directory(other.to_str().unwrap())
         .unwrap();
+    assert!(inv_virt(
+        fresh.vm(),
+        guest_file,
+        "setLastModified",
+        "(J)Z",
+        &[timestamp]
+    )
+    .is_err());
     assert!(write(fresh.vm()).is_err());
     assert!(matches!(
         file_exists(fresh.vm(), &[guest_file]),
@@ -525,6 +557,14 @@ fn bundle_arguments_preserve_type_and_are_scoped_to_the_instance() {
                 .unwrap(),
             JValue::Int(1)
         );
+        for target in [second, first, first] {
+            vm.invoke_virtual_args(target, "remove", "(Ljava/lang/String;)V", vec![equal_key])
+                .unwrap();
+            assert_eq!(
+                vm.invoke_virtual(first, "size", "()I").unwrap(),
+                JValue::Int(i32::from(target == second))
+            );
+        }
     });
 }
 
@@ -561,4 +601,55 @@ fn android_base64_matches_device_for_both_inputs() {
             }
         }
     });
+}
+
+#[test]
+fn key_authentication_requirement_is_snapshotted_and_enforced() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let builder = opaque_object(
+        &mut vm,
+        "Landroid/security/keystore/KeyGenParameterSpec$Builder;",
+    )
+    .unwrap();
+    let generator = opaque_object(&mut vm, "Ljava/security/KeyPairGenerator;").unwrap();
+    let build = |vm: &mut Vm, flag| {
+        assert_eq!(
+            inv_virt(
+                vm,
+                builder,
+                "setUserAuthenticationRequired",
+                "(Z)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
+                &[JValue::Int(flag)]
+            )
+            .unwrap(),
+            builder
+        );
+        inv_virt(
+            vm,
+            builder,
+            "build",
+            "()Landroid/security/keystore/KeyGenParameterSpec;",
+            &[],
+        )
+        .unwrap()
+    };
+    let required = build(&mut vm, 1);
+    let optional = build(&mut vm, 0);
+    for (spec, flag) in [(required, 1), (optional, 0)] {
+        assert_eq!(
+            inv_virt(&mut vm, spec, "isUserAuthenticationRequired", "()Z", &[]).unwrap(),
+            JValue::Int(flag)
+        );
+        assert_eq!(
+            inv_virt(
+                &mut vm,
+                generator,
+                "initialize",
+                "(Ljava/security/spec/AlgorithmParameterSpec;)V",
+                &[spec]
+            )
+            .is_err(),
+            flag != 0
+        );
+    }
 }

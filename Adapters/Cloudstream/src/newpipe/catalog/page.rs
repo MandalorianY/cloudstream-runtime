@@ -345,6 +345,8 @@ pub(super) fn request(vm: &mut Vm, e: JValue, k: Kind, next: bool) -> ResultValu
             proxy: None,
             follow_redirects: Some(true),
             use_caches: Some(false),
+            pool_epoch: 0,
+            client_identity: Vec::new(),
         },
     )?;
     let bytes = resp.body.unwrap_or_default();

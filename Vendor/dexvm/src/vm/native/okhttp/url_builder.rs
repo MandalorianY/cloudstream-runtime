@@ -2,6 +2,12 @@
 
 use super::*;
 
+pub(super) fn http_url_builder_init(vm: &mut Vm, args: &[JValue]) -> R {
+    // Keep an empty scheme and authority until the caller supplies both.
+    vm.arena.objects[args[0].as_obj() as usize].native = Some(Native::HttpUrl(":///".into()));
+    Ok(JValue::Null)
+}
+
 pub(super) fn okhttp_http_url_new_builder(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::HttpUrl(url));
     alloc(
@@ -117,6 +123,12 @@ pub(super) fn okhttp_http_url_builder_fragment(vm: &mut Vm, args: &[JValue]) -> 
 
 pub(super) fn okhttp_http_url_builder_build(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::HttpUrl(url));
+    if !valid_http_url(url) {
+        return Err(NatErr::Throw(vm.throwable_of(
+            "Ljava/lang/IllegalStateException;",
+            "invalid or incomplete HTTP URL",
+        )));
+    }
     alloc(vm, "Lokhttp3/HttpUrl;", Native::HttpUrl(url.clone()))
 }
 

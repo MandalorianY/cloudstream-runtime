@@ -60,15 +60,80 @@ pub(crate) fn cipher_get_instance(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(crate) fn secret_key_spec_init(vm: &mut Vm, args: &[JValue]) -> R {
-    let bytes = bytes_of(vm, args[1]).ok_or_else(|| iae(vm, "secret key bytes missing"))?;
-    let _algo = jstr(vm, args[2])?;
+    let (offset, length, algorithm) = match args {
+        [_, _, algorithm] => (0, None, *algorithm),
+        [_, _, offset, len, algorithm] => (offset.as_int(), Some(len.as_int()), *algorithm),
+        _ => return Err(iae(vm, "invalid key arguments")),
+    };
+    if algorithm.is_null_ref() {
+        return Err(iae(vm, "missing key algorithm"));
+    }
+    jstr(vm, algorithm)?;
+    let Some(Native::Array(ArrayData::Byte(source))) = payload(vm, args[1]) else {
+        return Err(iae(vm, "secret key bytes missing"));
+    };
+    let size = source.len() as i32;
+    let length = length.unwrap_or(size);
+    if size == 0 || i64::from(offset) + i64::from(length) > i64::from(size) {
+        return Err(iae(vm, "secret key missing or too short"));
+    }
+    if offset < 0 || length < 0 {
+        return Err(aioobe(vm, offset.min(length), size));
+    }
+    let bytes = source[offset as usize..(offset + length) as usize]
+        .iter()
+        .map(|&b| b as u8)
+        .collect();
     initialize_receiver!(vm, args, Native::Key(bytes))
 }
 
 pub(crate) fn gcm_parameter_spec_init(vm: &mut Vm, args: &[JValue]) -> R {
     let tag_bits = int_of(vm, args[1]);
-    let iv = bytes_of(vm, args[2]).ok_or_else(|| iae(vm, "GCM IV bytes missing"))?;
+    if tag_bits < 0 {
+        return Err(iae(vm, "negative tag length"));
+    }
+    let mut iv = bytes_of(vm, args[2]).ok_or_else(|| iae(vm, "GCM IV bytes missing"))?;
+    if let [_, _, _, offset, length] = args {
+        let start = usize::try_from(offset.as_int()).map_err(|_| iae(vm, "invalid IV offset"))?;
+        let size = usize::try_from(length.as_int()).map_err(|_| iae(vm, "invalid IV length"))?;
+        let Some(end) = start.checked_add(size).filter(|end| *end <= iv.len()) else {
+            return Err(iae(vm, "IV range out of bounds"));
+        };
+        iv.copy_within(start..end, 0);
+        iv.truncate(size);
+    }
     initialize_receiver!(vm, args, Native::GcmSpec { tag_bits, iv })
+}
+
+#[test]
+fn parameter_window_copies_only_selected_bytes_and_rejects_bad_bounds() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let class = vm
+        .ensure_class_by_desc("Ljavax/crypto/spec/GCMParameterSpec;")
+        .unwrap();
+    let receiver = JValue::Obj(vm.alloc_instance(class).unwrap());
+    let bytes = byte_array(&mut vm, vec![0, 1, 2, 3]).unwrap();
+    let init = |vm: &mut Vm, offset, len| {
+        inv_virt(
+            vm,
+            receiver,
+            "<init>",
+            "(I[BII)V",
+            &[
+                JValue::Int(128),
+                bytes,
+                JValue::Int(offset),
+                JValue::Int(len),
+            ],
+        )
+    };
+    init(&mut vm, 1, 2).unwrap();
+    assert!(
+        matches!(payload(&vm,receiver),Some(Native::GcmSpec {tag_bits:128,iv}) if iv == &[1,2])
+    );
+    for (offset, len) in [(-1, 1), (1, -1), (3, 2), (i32::MAX, 1)] {
+        assert!(init(&mut vm, offset, len).is_err());
+    }
 }
 
 pub(super) fn iv_parameter_spec_init(vm: &mut Vm, args: &[JValue]) -> R {
@@ -448,3 +513,25 @@ pub(super) fn cipher_do_final_all(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 // ---- javax.crypto.spec.PBEKeySpec / SecretKeyFactory ----
+
+#[test]
+fn shared_api_secret_key_window_owns_a_bounded_copy() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let spec = opaque_object(&mut vm, "Ljavax/crypto/spec/SecretKeySpec;").unwrap();
+    let data = byte_array(&mut vm, vec![0, 255, 1, 2]).unwrap();
+    let alg = vm.alloc_string("AES");
+    let init = |vm: &mut Vm, off, len| {
+        inv_virt(
+            vm,
+            spec,
+            "<init>",
+            "([BIILjava/lang/String;)V",
+            &[data, JValue::Int(off), JValue::Int(len), alg],
+        )
+    };
+    init(&mut vm, 1, 2).unwrap();
+    for (off, len) in [(-1, 1), (3, 2), (0, -1), (i32::MAX, 1)] {
+        assert!(init(&mut vm, off, len).is_err());
+    }
+    assert!(matches!(payload(&vm,spec),Some(Native::Key(bytes)) if bytes==&[255,1]));
+}

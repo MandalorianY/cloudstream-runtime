@@ -49,24 +49,27 @@ fn zip_input_stream_init(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn zip_input_stream_get_next_entry(vm: &mut Vm, args: &[JValue]) -> R {
-    let (name, done) = match payload_mut(vm, args[0]) {
+    let (name, size) = match payload_mut(vm, args[0]) {
         Some(Native::ZipReader { entries, idx }) => {
             *idx += 1;
             match entries.get(*idx as usize) {
-                Some((name, _)) => (name.clone(), false),
-                None => (String::new(), true),
+                Some((name, bytes)) => (name.clone(), bytes.len() as i64),
+                None => return Ok(JValue::Null),
             }
         }
         _ => return Err(npe(vm)),
     };
-    if done {
-        return Ok(JValue::Null);
-    }
-    alloc(vm, "Ljava/util/zip/ZipEntry;", Native::ZipEntryName(name))
+    alloc(
+        vm,
+        "Ljava/util/zip/ZipEntry;",
+        Native::ZipEntry { name, size },
+    )
 }
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
-    ["Ljava/util/zip/ZipEntry;"] instance "isDirectory" "()Z" => getter!(ZipEntryName(name) => JValue::Int(i32::from(name.ends_with('/'))));
+    ["Ljava/util/zip/ZipEntry;"]
+        instance "getSize" "()J" => getter!(ZipEntry { size, .. } => JValue::Long(*size));
+        instance "isDirectory" "()Z" => getter!(ZipEntry { name, .. } => JValue::Int(i32::from(name.ends_with('/'))));
     ["Ljava/util/zip/ZipInputStream;"]
         instance "<init>" "(Ljava/io/InputStream;)V" => zip_input_stream_init;
         instance "getNextEntry" "()Ljava/util/zip/ZipEntry;" => zip_input_stream_get_next_entry;
@@ -74,7 +77,7 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "close" "()V" => return_void;
     ["Ljava/util/zip/ZipEntry;"]
         instance "getName" "()Ljava/lang/String;" => |vm, args| {
-            require_payload!(vm, args[0] => Native::ZipEntryName(name));
+            require_payload!(vm, args[0] => Native::ZipEntry { name, .. });
             let name = name.clone();
             Ok(new_str(vm, &name))
         };

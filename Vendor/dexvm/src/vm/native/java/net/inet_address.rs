@@ -49,8 +49,26 @@ fn address_object(vm: &mut Vm, address: IpAddr) -> R {
     alloc(vm, class, Native::Str(address.to_string()))
 }
 
-fn get_by_name(vm: &mut Vm, args: &[JValue]) -> R {
-    let host = jstr(vm, args[0])?;
+pub(crate) fn get_by_name(vm: &mut Vm, args: &[JValue]) -> R {
+    let host = if args[0].is_null_ref() {
+        String::new()
+    } else {
+        jstr(vm, args[0])?
+    };
+    if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
+        return address_object(vm, IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    }
+    if host.len() > 255
+        || host
+            .bytes()
+            .any(|b| b <= b' ' || matches!(b, b'/' | b'@' | b'#' | b'?'))
+    {
+        return Err(guest_exception(
+            vm,
+            "Ljava/net/UnknownHostException;",
+            "invalid host",
+        ));
+    }
     match parse_literal(&host) {
         Some(address) => address_object(vm, address),
         None => alloc(vm, INET_ADDRESS, Native::Str(host)),
@@ -182,7 +200,51 @@ fn get_address(vm: &mut Vm, args: &[JValue]) -> R {
     alloc_arr(vm, "B", bytes.len(), move || ArrayData::Byte(bytes))
 }
 
+// DatagramPacket describes a slice and optional endpoint; no transport is opened.
+fn packet_init(vm: &mut Vm, a: &[JValue]) -> R {
+    let Some(Native::Array(ArrayData::Byte(bytes))) = payload(vm, a[1]) else {
+        return Err(npe(vm));
+    };
+    let has_offset = matches!(a.len(), 4 | 6);
+    let offset = if has_offset { a[2].as_int() } else { 0 };
+    let length = a[2 + usize::from(has_offset)].as_int();
+    if offset < 0 || length < 0 || offset as usize + length as usize > bytes.len() {
+        return Err(iae(vm, "invalid packet slice"));
+    }
+    let (address, port) = if a.len() >= 5 {
+        let port = a[a.len() - 1].as_int();
+        if !(0..=65535).contains(&port) {
+            return Err(iae(vm, "invalid port"));
+        }
+        (a[a.len() - 2], port)
+    } else {
+        (JValue::Null, 0)
+    };
+    for (field, v) in [
+        ("data", a[1]),
+        ("offset", JValue::Int(offset)),
+        ("length", JValue::Int(length)),
+        ("address", address),
+        ("port", JValue::Int(port)),
+    ] {
+        if !vm.instance_field_set(a[0].as_obj(), field, v) {
+            return Err(npe(vm));
+        }
+    }
+    Ok(JValue::Null)
+}
+fn packet(vm: &mut Vm, a: &[JValue], name: &str) -> R {
+    vm.instance_field(a[0].as_obj(), name)
+        .ok_or_else(|| npe(vm))
+}
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
+    ["Ljava/net/DatagramPacket;"]
+        instance "<init>" ["([BI)V","([BII)V","([BILjava/net/InetAddress;I)V","([BIILjava/net/InetAddress;I)V"] => packet_init;
+        instance "getAddress" "()Ljava/net/InetAddress;" => |vm,a|packet(vm,a,"address");
+        instance "getOffset" "()I" => |vm,a|packet(vm,a,"offset");
+        instance "getLength" "()I" => |vm,a|packet(vm,a,"length");
+        instance "getPort" "()I" => |vm,a|packet(vm,a,"port");
+        instance "getData" "()[B" => |vm,a|packet(vm,a,"data");
     [INET_ADDRESS] static "getByAddress" "([B)Ljava/net/InetAddress;" => get_by_address;
     [INTERFACE]
         instance "getDisplayName" "()Ljava/lang/String;" => get_host_name;
@@ -222,6 +284,12 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
             ))
         };
     ["Ljava/net/InetAddress;"]
+        // Preserve the symbolic address for host DNS at connection time. Never
+        // expose system DNS results or invent IPs for an unresolved name.
+        static "getAllByName" "(Ljava/lang/String;)[Ljava/net/InetAddress;" => |vm,a|{
+            let item=get_by_name(vm,a)?;
+            object_array(vm,INET_ADDRESS,vec![item])
+        };
         static "getByName" "(Ljava/lang/String;)Ljava/net/InetAddress;" => get_by_name;
         instance "getHostName" "()Ljava/lang/String;" => get_host_name;
         instance "getHostAddress" "()Ljava/lang/String;" => get_host_name;

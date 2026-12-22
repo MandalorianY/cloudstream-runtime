@@ -15,14 +15,62 @@ fn denied(vm: &mut Vm, reason: &str) -> NatErr {
     guest_exception(vm, "Ljava/net/BindException;", reason)
 }
 
+fn unbound(vm: &mut Vm, a: &[JValue]) -> R {
+    let id = receiver_id(vm, a)?;
+    if matches!(payload(vm, a[0]), Some(Native::GuestListener { .. })) {
+        return Err(denied(vm, "listener already initialized"));
+    }
+    vm.arena.objects[id as usize].native = Some(Native::GuestListener {
+        port: 0,
+        timeout: 0,
+        reuse_address: false,
+        pending: Default::default(),
+        capacity: 0,
+        closed: false,
+    });
+    Ok(JValue::Null)
+}
+
+fn bind_address(vm: &mut Vm, a: &[JValue]) -> R {
+    let port = if a[1].is_null_ref() {
+        0
+    } else {
+        let (host, port) = super::proxy::endpoint(vm, a[1])?;
+        if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "0.0.0.0") {
+            return Err(denied(vm, "guest listeners must bind to loopback"));
+        }
+        port
+    };
+    bind(
+        vm,
+        &[
+            a[0],
+            JValue::Int(port),
+            a.get(2).copied().unwrap_or(JValue::Int(50)),
+        ],
+    )
+}
+
 fn bind(vm: &mut Vm, args: &[JValue]) -> R {
-    let address = args.get(3).and_then(|value| payload(vm, *value));
-    // Port-only constructors have no address argument. Their entire network
-    // namespace is the VM's private loopback map, never a wildcard OS bind.
-    if args.len() > 3
-        && !matches!(address, Some(Native::Str(host)) if host == "127.0.0.1" || host == "localhost")
-    {
-        return Err(denied(vm, "guest listeners must bind to loopback"));
+    let (timeout, reuse_address) = match payload(vm, args[0]) {
+        Some(Native::GuestListener {
+            port: 0,
+            closed: false,
+            timeout,
+            reuse_address,
+            ..
+        }) => (*timeout, *reuse_address),
+        Some(Native::GuestListener { .. }) => {
+            return Err(denied(vm, "guest listener closed or already bound"))
+        }
+        _ => (0, false),
+    };
+    // Wildcard addresses name only this VM's private loopback namespace.
+    if let Some(address) = args.get(3).filter(|v| !v.is_null_ref()) {
+        if !matches!(payload(vm,*address), Some(Native::Str(host)) if matches!(host.as_str(),"127.0.0.1"|"localhost"|"0.0.0.0"))
+        {
+            return Err(denied(vm, "guest listeners must bind to loopback"));
+        }
     }
     let Some(listeners) = vm.guest_listeners.as_ref() else {
         return Err(denied(
@@ -47,6 +95,8 @@ fn bind(vm: &mut Vm, args: &[JValue]) -> R {
     let id = args[0].as_obj();
     vm.arena.objects[id as usize].native = Some(Native::GuestListener {
         port,
+        timeout,
+        reuse_address,
         pending: Default::default(),
         capacity,
         closed: false,
@@ -56,6 +106,15 @@ fn bind(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn accept(vm: &mut Vm, args: &[JValue]) -> R {
+    let until = match payload(vm, args[0]) {
+        Some(Native::GuestListener { port: 0, .. }) => {
+            return Err(ioe(vm, "guest listener not bound"))
+        }
+        Some(Native::GuestListener { timeout, .. }) if *timeout > 0 => {
+            Some(Instant::now() + Duration::from_millis(u64::from(*timeout)))
+        }
+        _ => None,
+    };
     loop {
         match payload_mut(vm, args[0]) {
             Some(Native::GuestListener {
@@ -69,14 +128,29 @@ fn accept(vm: &mut Vm, args: &[JValue]) -> R {
             }
             _ => return Err(ioe(vm, "guest listener closed")),
         }
-        scheduler::wait_on(vm, args[0].as_obj())?;
+        if let Some(deadline) = until {
+            if Instant::now() >= deadline {
+                return Err(guest_exception(
+                    vm,
+                    "Ljava/net/SocketTimeoutException;",
+                    "accept timed out",
+                ));
+            }
+            scheduler::wait_on_until(vm, args[0].as_obj(), deadline)?;
+        } else {
+            scheduler::wait_on(vm, args[0].as_obj())?;
+        }
     }
 }
 
 fn port(vm: &mut Vm, args: &[JValue]) -> R {
     let port = match payload(vm, args[0]) {
         Some(Native::GuestListener { port, .. } | Native::GuestSocket { port, .. }) => {
-            i32::from(*port)
+            if *port == 0 {
+                -1
+            } else {
+                i32::from(*port)
+            }
         }
         _ => -1,
     };
@@ -122,8 +196,60 @@ fn close(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Null)
 }
 
+fn reuse(vm: &mut Vm, a: &[JValue]) -> R {
+    let flag = match payload_mut(vm, a[0]) {
+        Some(
+            Native::GuestListener {
+                closed: false,
+                reuse_address,
+                ..
+            }
+            | Native::GuestSocket {
+                closed: false,
+                reuse_address,
+                ..
+            },
+        ) => reuse_address,
+        _ => return Err(ioe(vm, "guest socket closed")),
+    };
+    if let Some(value) = a.get(1) {
+        *flag = value.as_int() != 0;
+        Ok(JValue::Null)
+    } else {
+        Ok(JValue::Int(i32::from(*flag)))
+    }
+}
+
+fn read_timeout(vm: &mut Vm, a: &[JValue]) -> R {
+    let slot = match payload_mut(vm, a[0]) {
+        Some(
+            Native::GuestListener {
+                closed: false,
+                timeout,
+                ..
+            }
+            | Native::GuestSocket {
+                closed: false,
+                timeout,
+                ..
+            },
+        ) => timeout,
+        _ => return Err(ioe(vm, "guest socket closed")),
+    };
+    if let Some(value) = a.get(1) {
+        if value.as_int() < 0 {
+            return Err(iae(vm, "negative timeout"));
+        }
+        *slot = value.as_int() as u32;
+        Ok(JValue::Null)
+    } else {
+        Ok(JValue::Int(*slot as i32))
+    }
+}
+
 fn input(vm: &mut Vm, args: &[JValue]) -> R {
     match payload(vm, args[0]) {
+        Some(Native::GuestSocket { port: 0, .. }) => Err(ioe(vm, "guest socket not connected")),
         Some(Native::GuestSocket {
             origin: Some(_),
             input: JValue::Null,
@@ -141,6 +267,7 @@ fn input(vm: &mut Vm, args: &[JValue]) -> R {
 
 fn output(vm: &mut Vm, args: &[JValue]) -> R {
     match payload(vm, args[0]) {
+        Some(Native::GuestSocket { port: 0, .. }) => Err(ioe(vm, "guest socket not connected")),
         Some(Native::GuestSocket {
             output,
             closed: false,
@@ -270,6 +397,9 @@ impl Vm {
                 SOCKET,
                 Native::GuestSocket {
                     origin: None,
+                    connect_timeout: 0,
+                    keep_alive: false,
+                    reuse_address: false,
                     timeout: 0,
                     tcp_no_delay: false,
                     port,
@@ -334,6 +464,13 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
             Ok(JValue::Int(i32::from(*tcp_no_delay)))
         };
     [LISTENER]
+        instance "<init>" "()V" => unbound;
+        instance "bind" ["(Ljava/net/SocketAddress;I)V","(Ljava/net/SocketAddress;)V"] => bind_address;
+        instance "isBound" "()Z" => |vm,a| Ok(JValue::Int(i32::from(port(vm,a)?.as_int()!=-1)));
+        instance "getSoTimeout" "()I" => read_timeout;
+        instance "setSoTimeout" "(I)V" => read_timeout;
+        instance "getReuseAddress" "()Z" => reuse;
+        instance "setReuseAddress" "(Z)V" => reuse;
         instance "<init>" ["(I)V", "(II)V", "(IILjava/net/InetAddress;)V"] => bind;
         instance "getLocalPort" "()I" => port;
         instance "isClosed" "()Z" => is_closed;
@@ -344,23 +481,10 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "isClosed" "()Z" => is_closed;
         instance "getInputStream" "()Ljava/io/InputStream;" => input;
         instance "getOutputStream" "()Ljava/io/OutputStream;" => output;
-        instance "getSoTimeout" "()I" => |vm, args| {
-            match payload(vm, args[0]) {
-                Some(Native::GuestSocket { timeout, closed: false, .. }) => Ok(JValue::Int(*timeout as i32)),
-                _ => Err(ioe(vm, "socket closed")),
-            }
-        };
-        instance "setSoTimeout" "(I)V" => |vm, args| {
-            if args[1].as_int() < 0 {
-                Err(iae(vm, "negative timeout"))
-            } else {
-                let Some(Native::GuestSocket { timeout, closed: false, .. }) = payload_mut(vm, args[0]) else {
-                    return Err(ioe(vm, "socket closed"));
-                };
-                *timeout = args[1].as_int() as u32;
-                Ok(JValue::Null)
-            }
-        };
+        instance "getSoTimeout" "()I" => read_timeout;
+        instance "setSoTimeout" "(I)V" => read_timeout;
+        instance "getReuseAddress" "()Z" => reuse;
+        instance "setReuseAddress" "(Z)V" => reuse;
         instance "close" "()V" => rooted_native!(close);
     [BUFFERED]
         instance "<init>" ["(Ljava/io/InputStream;I)V", "(Ljava/io/InputStream;)V"] => buffer;
@@ -517,3 +641,7 @@ fn implicit_listener_address_is_invocation_local() {
     close(&mut vm, &[listener]).unwrap();
     bind(&mut vm, &[second, assigned, JValue::Int(4)]).unwrap();
 }
+
+#[cfg(test)]
+#[path = "endpoint_tests.rs"]
+mod endpoint_tests;

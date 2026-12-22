@@ -127,7 +127,11 @@ impl Context {
         program: &PreparedProgram,
         options: SandboxOptions,
     ) -> Result<Context, ContextError> {
-        let mut vm = Vm::new_shared(program.dexes.clone(), Box::new(std::io::sink()))?;
+        let mut vm = Vm::new_with_libraries(
+            program.dexes.clone(),
+            program.deferred.clone(),
+            Box::new(std::io::sink()),
+        )?;
         vm.application_dex_count = program.application_dex_count;
         vm.resources = program.resources.clone();
         if let Some(p) = options.network {
@@ -258,6 +262,7 @@ impl Context {
         self.grant(Permission::Filesystem(FilesystemPermission::Path(
             root.into(),
         )));
+        self.vm.private_tree_open = false;
         self.vm.private_files_root = Some(root.into());
         Ok(())
     }

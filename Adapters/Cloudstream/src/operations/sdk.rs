@@ -63,31 +63,34 @@ pub fn matching_bundled_main_sdk(supplied: &[u8]) -> Option<Arc<DexFile>> {
     }
 }
 
-pub(super) fn prepared_sdk_libraries(overlap: bool) -> Result<&'static [Arc<DexFile>], String> {
-    static LIBRARIES: OnceLock<Result<Vec<Arc<DexFile>>, String>> = OnceLock::new();
+pub(super) struct BundledSdk {
+    pub(super) main: Arc<DexFile>,
+    support: Arc<dexvm::dex::DeferredLibraries>,
+}
+
+pub(super) fn prepared_sdk_libraries() -> Result<&'static BundledSdk, String> {
+    static LIBRARIES: OnceLock<Result<BundledSdk, String>> = OnceLock::new();
     let sdk = sdk_libraries()?;
     LIBRARIES
         .get_or_init(|| {
             let (&main, support) = sdk.split_first().ok_or("SDK resources not installed")?;
-            let parse_support = move || {
-                PreparedProgram::parse_static_libraries(support).map_err(|error| error.to_string())
-            };
-            // When allowed, overlap both cold parses without changing lookup
-            // order. If inspection warmed the main DEX, no worker is needed.
-            if overlap && SDK_MAIN.get().is_none() {
-                if let Ok(worker) = std::thread::Builder::new().spawn(parse_support) {
-                    let primary = parsed_main_sdk(main);
-                    let rest = worker.join().map_err(|_| "SDK parser stopped".to_owned())?;
-                    return Ok(std::iter::once(primary?).chain(rest?).collect());
-                }
-            }
-            Ok(std::iter::once(parsed_main_sdk(main)?)
-                .chain(parse_support()?)
-                .collect())
+            Ok(BundledSdk {
+                main: parsed_main_sdk(main)?,
+                support: Arc::new(
+                    dexvm::dex::DeferredLibraries::index(support)
+                        .map_err(|error| error.to_string())?,
+                ),
+            })
         })
         .as_ref()
-        .map(Vec::as_slice)
         .map_err(String::clone)
+}
+
+pub(crate) fn inspection_program(bytes: &[u8]) -> Result<PreparedProgram, String> {
+    let libraries = prepared_sdk_libraries()?;
+    PreparedProgram::load_with_shared_libraries(bytes, &[], std::slice::from_ref(&libraries.main))
+        .map(|program| program.with_deferred_libraries(libraries.support.clone()))
+        .map_err(|error| error.to_string())
 }
 
 pub(super) fn bundled_program(
@@ -96,16 +99,74 @@ pub(super) fn bundled_program(
     host: &HostCapabilities,
 ) -> Result<Arc<PreparedProgram>, AdapterFailure> {
     let retain = host.memory_pressure.is_none() && host.exact_memory_pressure.is_none();
-    let libraries = prepared_sdk_libraries(retain && host.suspend.is_none())
+    let libraries = prepared_sdk_libraries()
         .map_err(|error| AdapterFailure::new(Status::InternalFailure, error))?;
     host.programs.prepare(fingerprint, retain, || {
         PreparedProgram::load_checked_with_snapshot(
             bytes,
             host.package_snapshot.clone(),
             &[],
-            libraries,
+            std::slice::from_ref(&libraries.main),
             |size| reserve_package(host, size),
         )
+        .map(|program| program.with_deferred_libraries(libraries.support.clone()))
         .map_err(package_failure)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dexvm::dex::DeferredLibraries;
+
+    #[test]
+    fn bundled_support_is_parsed_on_first_use_and_shared_across_guests() {
+        let (main, support) = BUNDLED_SDK.split_first().unwrap();
+        let libs = Arc::new(DeferredLibraries::index(support).unwrap());
+        let program = PreparedProgram::load_with_shared_libraries(
+            include_bytes!("../../../../Tests/Fixtures/catalog.cs3"),
+            &[],
+            &[parsed_main_sdk(main).unwrap()],
+        )
+        .unwrap()
+        .with_deferred_libraries(libs.clone());
+        let mut runtime = Runtime::prepare_program(&program).unwrap();
+        let vm = runtime.context.vm();
+        assert!(vm.class_location("Lmissing/Unknown;").is_none());
+        assert!(
+            !libs.is_loaded(0),
+            "Jackson registration should not parse Jackson"
+        );
+        assert!(!libs.is_loaded(5), "unrelated package parsed Gson");
+        assert!(!libs.is_loaded(6), "unrelated package parsed Rhino");
+        let gson = "Lcom/google/gson/Gson;";
+        let first = vm.check_class_linkage(gson).unwrap();
+        assert!(libs.is_loaded(5));
+        assert!(!libs.is_loaded(6));
+        let index = vm.class_location(gson).unwrap().0;
+        assert_eq!(index as usize, vm.application_dexes().count() + 6);
+        let mut next = Runtime::prepare_program(&program).unwrap();
+        let other = next.context.vm();
+        let second = other.check_class_linkage(gson).unwrap();
+        assert!(std::ptr::eq(vm.dex_at(index), other.dex_at(index)));
+        assert!(!std::ptr::eq(
+            &vm.classes[first as usize],
+            &other.classes[second as usize]
+        ));
+        let owner = vm
+            .check_class_linkage("Lcom/fasterxml/jackson/databind/ObjectMapper;")
+            .unwrap();
+        assert!(libs.is_loaded(0));
+        let key = (
+            vm.intern("writeValueAsString"),
+            vm.intern("(Ljava/lang/Object;)Ljava/lang/String;"),
+        );
+        let class = &vm.classes[owner as usize];
+        assert!(class.methods[class.dispatch[&key] as usize].is_native());
+        assert!(!libs.is_loaded(6));
+        assert!(vm
+            .check_class_linkage("Lorg/mozilla/javascript/Context;")
+            .is_ok());
+        assert!(libs.is_loaded(6));
+    }
 }

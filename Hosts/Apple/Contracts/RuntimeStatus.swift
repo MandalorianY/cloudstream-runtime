@@ -61,4 +61,8 @@ nonisolated enum RuntimeLimits {
 	static let libraryCount = 16
 	static let library = 33_554_432
 	static let libraries = 67_108_864
+	static let httpRequestBytes = 524_288
+	static let identityParts = 17
+	static let identityPartBytes = 65536
+	static let identityBytes = 262_144
 }

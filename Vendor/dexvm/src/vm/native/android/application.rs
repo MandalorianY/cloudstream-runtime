@@ -1,32 +1,59 @@
 //! The headless application owns guest registrations and package-scoped services.
 use super::*;
 
-pub(super) fn register_activity_callback(vm: &mut Vm, args: &[JValue]) -> R {
+enum Registration {
+    Activity,
+    Component,
+}
+
+fn update_callbacks(vm: &mut Vm, args: &[JValue], kind: Registration, register: bool) -> R {
     if args[1].is_null_ref() {
         return Ok(JValue::Null);
     }
     require_payload!(mut vm, args[0] => native);
     if matches!(native, Native::Opaque) {
-        *native = Native::ActivityCallbacks(Vec::new());
+        *native = Native::ApplicationCallbacks {
+            activity: Vec::new(),
+            components: Vec::new(),
+        };
     }
-    let Native::ActivityCallbacks(callbacks) = native else {
+    let Native::ApplicationCallbacks {
+        activity,
+        components,
+    } = native
+    else {
         return Err(iae(vm, "application callbacks require an application"));
     };
-    if callbacks.len() >= 256 {
-        return Err(iae(vm, "activity callback limit"));
+    let callbacks = match kind {
+        Registration::Activity => activity,
+        Registration::Component => components,
+    };
+    if register {
+        if callbacks.len() >= 256 {
+            return Err(iae(vm, "application callback limit"));
+        }
+        // Headless registration retains listeners without fabricating lifecycle events.
+        callbacks.push(args[1]);
+    } else if let Some(index) = callbacks.iter().position(|&callback| callback == args[1]) {
+        callbacks.remove(index);
     }
-    // Registration alone does not create an Android activity in a headless invocation.
-    callbacks.push(args[1]);
     Ok(JValue::Null)
 }
 
+pub(super) fn register_activity_callback(vm: &mut Vm, args: &[JValue]) -> R {
+    update_callbacks(vm, args, Registration::Activity, true)
+}
+
 pub(super) fn unregister_activity_callback(vm: &mut Vm, args: &[JValue]) -> R {
-    if let Some(Native::ActivityCallbacks(callbacks)) = payload_mut(vm, args[0]) {
-        if let Some(index) = callbacks.iter().position(|&callback| callback == args[1]) {
-            callbacks.remove(index);
-        }
-    }
-    Ok(JValue::Null)
+    update_callbacks(vm, args, Registration::Activity, false)
+}
+
+pub(super) fn register_component_callback(vm: &mut Vm, args: &[JValue]) -> R {
+    update_callbacks(vm, args, Registration::Component, true)
+}
+
+pub(super) fn unregister_component_callback(vm: &mut Vm, args: &[JValue]) -> R {
+    update_callbacks(vm, args, Registration::Component, false)
 }
 
 pub(super) fn content_resolver(vm: &mut Vm, _args: &[JValue]) -> R {
@@ -137,4 +164,20 @@ fn activity_resolves_only_its_own_application() {
     );
     let other = vm.alloc_string("outside.package");
     assert!(package_context(&mut vm, &[app, other, JValue::Int(0)]).is_err());
+}
+
+#[test]
+fn application_keeps_component_and_activity_registrations_independent() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let app = application_context(&mut vm, &[]).unwrap();
+    let cb = opaque_object(&mut vm, "Ljava/lang/Object;").unwrap();
+    let sig = "(Landroid/content/ComponentCallbacks;)V";
+    inv_virt(&mut vm, app, "registerComponentCallbacks", sig, &[cb]).unwrap();
+    register_activity_callback(&mut vm, &[app, cb]).unwrap();
+    inv_virt(&mut vm, app, "unregisterComponentCallbacks", sig, &[cb]).unwrap();
+    vm.gc(&[app.as_obj()]);
+    assert!(matches!(payload(&vm, cb), Some(Native::Opaque)));
+    unregister_activity_callback(&mut vm, &[app, cb]).unwrap();
+    vm.gc(&[app.as_obj()]);
+    assert!(payload(&vm, cb).is_none());
 }

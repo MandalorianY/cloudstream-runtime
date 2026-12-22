@@ -81,16 +81,83 @@ Example v1 exchange, with a host-generated session scoped to this invocation:
   Reject stale session IDs and unknown versions. Return an object with a string
   `error` on rejected operations. Never run guest callbacks on a renderer thread.
 - After `create`, route commands by `session`. Navigation uses `load` (URL,
-  method and headers) or `html` (URL and content). `evaluate` accepts a
+  method and headers) or `html` (URL and content). `progress` reports the
+  renderer's current navigation estimate as a numeric `value` from 0 to 1.
+  Read it from the scoped page on each request; do not infer completion from
+  queued events or cache a prior navigation's result. `evaluate` accepts a
   `script` and returns a serialized JavaScript result in `value`. Document
   scripts return an `id` for removal. Drain `poll` as ordered `events`;
   navigation, messages, dialogs and resource requests belong to that page.
   `destroy`, cancellation and invocation completion must release the session.
 - The v1 environment commands still use the browser envelope. `displayMetrics`
   returns widthPixels, heightPixels, densityDpi, density, scaledDensity, xdpi,
-  ydpi and rtl. `networkPaths` returns active and available transport masks.
+  ydpi and rtl. `networkPaths` returns active and available transport masks
+  and a Boolean `metered` cost hint for the default path. Use the OS cost
+  signal, not the transport class. No active path is treated as metered.
+  Hosts may include a nonnegative 32-bit integer `downstreamKbps` for the
+  active path only; absent or zero means unknown. Never send DNS servers,
+  private DNS names or interface identifiers.
+  Callback registration observes this snapshot, not an OS subscription.
+  `videoDecoders` returns a `types` array of up to 16 video MIME types (64 ASCII
+  bytes each). `videoDecoderSize` takes one advertised `mime` and integer `width`
+  and `height` in 1...16384 and returns a Boolean `value`. These decoder-only
+  environment queries never accept media, URLs or guest scripts. Size support
+  is a representative decode capability, not a guarantee for every bitstream.
+  `localNotification` accepts id (signed 32-bit), channel, title, body and sound
+  (Boolean, default system sound only). Returns `accepted` Boolean. Host owns
+  package identity, authorization and throttling; never prompt on guest request.
+  Apple limits submission to interactive settings actions, not discovery or playback.
+  `musicActive` returns a fresh Boolean `value` only. Apple hosts combine
+  other-app audio with active, unmuted local playback. Do not return track,
+  owner or device identifiers, change volume, or open a renderer. Reject the
+  request when audio state is unavailable instead of assuming silence.
   Browser cookie operations use the same envelope; preserve scope and do not
   overwrite an explicit guest Cookie header.
+- `playerVolumeStep` is an environment request for one relative step (-1 or +1).
+  The host must authorize the caller and target a single owned player, never
+  change system volume. Return boolean `accepted`; deny if ownership is unknown.
+- `pagePixels` reads only an owned detached renderer that has never been presented.
+  Reject interactive sessions, stale pages and unavailable renderers. Return
+  `w`, `h` (up to 160000 pixels), `viewWidth`, `viewHeight` (display pixels,
+  dimensions 1 to 16384) and `rgba` (base64, row-major straight RGBA8). Never
+  capture a screen, native view hierarchy, another session or log pixel data.
+- A main-frame `jsAlert` event carries `id`, `url` and `message` (8192 UTF-8 bytes
+  maximum). `finishAlert` releases only that session's pending alert by id.
+  Expire unhandled alerts and release on close. This never approves confirm,
+  prompt or device permission requests.
+- `windowVisibility` sets the renderer visibility flag for an owned session
+  using boolean `visible`. It never presents a window, changes the host dialog
+  lifecycle or authorizes capture. Returns an empty object.
+- `viewport` reads a session's current scroll position. Optional signed
+  `dx` and `dy` together scroll by that many display pixels before reading.
+  Return integer pixel offsets `y` and `maxY` (0 ≤ y ≤ maxY ≤ 2147483647)
+  and positive `scale` (display pixels per CSS pixel).
+- `webContentsDebugging` requests inspection for the calling scope only. Return
+  `accepted: false` if enabling is denied. Apple permits this only in an
+  explicitly opted-in development or debug simulator process. The `geolocation` setting can
+  disable the page API before loading; enabling is never a location grant.
+- HTTP `clientIdentity` is a borrowed array of binary buffers. Zero parts
+  means no identity. Otherwise supply one unencrypted PKCS#8 private key
+  followed by 1–16 leaf-first DER certificates. Parts must be nonempty,
+  at most 64 KiB each and 256 KiB combined, included in the 512 KiB HTTP
+  request budget. Treat the entire array as confidential. Never log, persist
+  or serialize it into headers, HTTP payloads or diagnostics. Bind it only
+  to the requested HTTPS origin, without changing server trust. Hosts unable
+  to honor the identity must reject the request, never retry without it.
+- HTTP `poolEpoch` is a transport reuse boundary, not a header or cache flag.
+  Zero uses the ordinary client. After guest pool eviction, do not reuse
+  connections from an earlier epoch. Keep active transfers and other scopes
+  intact. Hosts without connection reuse need no separate pool.
+- `clearWebStorage` clears the calling extension's ephemeral JavaScript storage
+  (local, session, IndexedDB and Web SQL) without touching cookies, caches or
+  any shared store. `deleteWebSQLOrigin` takes an exact origin in `url` and
+  covers **only Web SQL**, per Android's `WebStorage.deleteOrigin` contract.
+  Return `accepted: true` only after completion or when no matching data exists.
+  Apple hosts reject legacy Web SQL records rather than deleting an entire
+  domain: WebKit's record grouping cannot preserve sibling origins.
+- A browser `download` event carries the policy-validated main document's URL,
+  `mime`, `disposition` and signed byte `length` (-1 if unknown). The Apple host
+  cancels the navigation and sends only metadata, never a body or file handle.
 - Socket `connect` takes URL and headers. Route subsequent messages by `id`.
   Poll for an event with `kind`; binary payloads are base64. Close or cancel
   only the selected invocation's sockets.
@@ -110,7 +177,7 @@ All grants below are optional for the offline example. Implement the ones
 required by the extensions you advertise. Unsupported capabilities must fail
 explicitly. Never silently substitute a successful response.
 
-| Service                   | Rust interface                             | ABI 2 binding                                                         | Consumer responsibility                                                                                                                          |
+| Service                   | Rust interface                             | ABI 3 binding                                                         | Consumer responsibility                                                                                                                          |
 | ------------------------- | ------------------------------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Package and SDK           | `Invocation`                               | `ERRuntimePackage` and `ERRuntimeBuffer` libraries                    | Transfer immutable package bytes and borrow ordered libraries.                                                                                   |
 | HTTP                      | `http: HTTPTransport`                      | `ERSubmitV1` with `ERHTTPRequestV1`                                   | Enforce allowed destinations, redirects, cookies, timeouts and byte limits. Preserve repeated headers and raw bodies.                            |
@@ -122,6 +189,34 @@ explicitly. Never silently substitute a successful response.
 | Preferences               | Adapter request/reply                      | Same JSON                                                             | Scope by package and user. Merge changed keys against the submitted snapshot so concurrent replies do not erase unrelated edits.                 |
 | Display and playback      | Outside the VM                             | No renderer ABI                                                       | Translate catalog, settings, media, subtitles and errors. A headless host needs no player.                                                       |
 | Isolation                 | Outside the VM                             | Optional host IPC                                                     | Choose in-process or a separate worker; own startup, shutdown, job admission and crash recovery.                                                 |
+
+### Private document tree
+
+With a trusted package-private directory, the settings adapter can open a single
+private document tree (`content://dexvm.private/tree/documents`). This is the
+package's own quota-bound storage, **not** iOS Files, a system picker, or a
+media library. Omitting the directory denies the tree. The Apple host selects
+the root separately for each storage identity; guests cannot choose host paths.
+OpenDocumentTree only returns this preauthorized tree. OpenDocument and
+CreateDocument picker launches remain unavailable.
+
+The guest may remember read/write flags across VM launches or release them.
+These flags never expand filesystem permissions; the private-directory grant
+is still required. Documents support creation, rename without replacement,
+nonrecursive deletion, bounded streams and a metadata cursor without filtering
+or sorting. The cursor reports opaque files as `application/octet-stream`.
+No external content authority is accepted.
+
+### Private image collection
+
+The Android Pictures collection uses the same quota-bound package root, not
+Photos or a shared gallery. Without private storage, image export is denied.
+The guest may reserve a named PNG under Pictures with `is_pending=1`, write
+and close its output stream, then publish with `is_pending=0`. Publication
+checks the PNG signature and refuses replacement. Only matching item URIs
+under `content://dexvm.private/images` can be read or deleted. The legacy
+scanner validates up to 64 package-local PNG paths and returns the private
+URIs to the completion listener. Neither path triggers an OS media scan.
 
 ### Policy and contract generation
 

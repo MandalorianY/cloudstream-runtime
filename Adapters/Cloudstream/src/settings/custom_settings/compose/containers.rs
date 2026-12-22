@@ -11,6 +11,17 @@ pub(super) fn dispatch(
     args: &[JValue],
 ) -> Option<R> {
     Some(match (class, name) {
+        ("Landroidx/compose/material3/AndroidAlertDialog_androidKt;", "AlertDialog-Oix01E0")
+            if args.len() == 18 =>
+        {
+            // Icon, title, body, dismiss and confirm each own a composable slot.
+            dialog(
+                vm,
+                args[0],
+                args[13],
+                &[args[4], args[5], args[6], args[3], args[1]],
+            )
+        }
         ("Landroidx/compose/material3/SurfaceKt;", name) if name.starts_with("Surface-") => {
             content(vm, parameters, args)
         }
@@ -30,7 +41,7 @@ pub(super) fn dispatch(
             flow_row(vm, parameters, args)
         }
         ("Landroidx/compose/ui/window/AndroidDialog_androidKt;", "Dialog") if args.len() >= 3 => {
-            dialog(vm, args)
+            dialog(vm, args[0], args[1], &args[2..3])
         }
         _ => return None,
     })
@@ -101,29 +112,37 @@ fn flow_row(vm: &mut Vm, parameters: &[&str], args: &[JValue]) -> R {
     callback(vm, args[index], vec![scope, composer, changed])
 }
 
-fn dialog(vm: &mut Vm, args: &[JValue]) -> R {
+fn dialog(vm: &mut Vm, dismiss: JValue, properties: JValue, content: &[JValue]) -> R {
     let composer = composer(vm)?;
     let view = get(vm, composer, "view");
     let parent = get(vm, composer, "parent");
     let previous = get(vm, view, "composeDialog");
-    let dialog = new(vm, "Landroid/view/View;")?;
+    let dialog = node_value(vm, "Landroid/view/View;")?;
     string(vm, dialog, "kind", "group");
     set(vm, dialog, "composeView", view);
     set(
         vm,
         dialog,
         "previous",
-        if previous.is_null_ref() {
+        if get(vm, properties, "getDismissOnBackPress") == JValue::Int(0) {
+            JValue::Null
+        } else if previous.is_null_ref() {
             view
         } else {
             previous
         },
     );
     set(vm, dialog, "composeCallback", JValue::Int(1));
-    set(vm, dialog, "onDismiss", args[0]);
+    set(vm, dialog, "properties", properties);
+    set(vm, dialog, "onDismiss", dismiss);
     set(vm, view, "composeDialog", dialog);
     set(vm, composer, "parent", dialog);
-    let result = compose_callback(vm, args[2]);
+    let result = content
+        .iter()
+        .try_fold(JValue::Null, |_, &slot| compose_callback(vm, slot));
+    if result.is_err() {
+        set(vm, view, "composeDialog", previous);
+    }
     set(vm, composer, "parent", parent);
     result
 }

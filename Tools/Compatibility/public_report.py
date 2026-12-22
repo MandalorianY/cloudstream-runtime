@@ -10,6 +10,7 @@ from pathlib import Path
 
 from catalog.artifacts import read_json
 from catalog.public import REPOSITORIES, verified
+from reporting import review as api
 
 READY = "ready_for_live_test"
 ERROR = "probe_unavailable"
@@ -49,6 +50,14 @@ def safe_symbol(value):
     return "redacted-" + sha256(value.encode()).hexdigest()[:16]
 
 
+def review(observation):
+    """Match exact descriptors before redaction; never publish raw guest text."""
+    return {
+        group: sorted({safe_symbol(symbol) for symbol in items})
+        for group, items in api.classify(observation).items()
+    }
+
+
 def validate(name, row):
     if not re.fullmatch(r"[\w .+-]{1,128}", name) or type(row["version"]) is not int:
         raise ValueError("Invalid catalog identity")
@@ -58,6 +67,12 @@ def validate(name, row):
         raise ValueError("Invalid provider fingerprint")
     if not isinstance(row["providers"], list):
         raise TypeError("Invalid providers")
+    for field in ("direct_candidates", "feature_candidates"):
+        candidates = row.get(field, [])
+        if not isinstance(candidates, list) or any(
+            safe_symbol(s) != s for s in candidates
+        ):
+            raise ValueError("Invalid static candidates")
     for field in ("phases", "missing"):
         if not isinstance(row[field], list):
             raise TypeError("Invalid phase list")
@@ -86,6 +101,9 @@ def inventory(folder, observations):
                 raise ValueError("Duplicate extension identity")
             row = {k: obs[k] for k in ("sha256", "verdict", "providers", "phases")}
             row["version"] = item["version"]
+            row["review"] = review(obs)
+            for field in ("direct_candidates", "feature_candidates"):
+                row[field] = sorted({safe_symbol(symbol) for symbol in obs[field]})
             row["missing"] = [
                 [i, phase, safe_symbol(s)] for i, phase, s in obs["missing"]
             ]
@@ -109,6 +127,17 @@ def regressions(old, new):
         ):
             label = phase if index is None else f"provider {index} {phase}"
             yield f"{label}: {before} → {after}"
+    # Older reports have no static baseline. Capture it on the first upgraded run.
+    if "direct_candidates" in old:
+        for symbol in sorted(
+            set(new["direct_candidates"]) - set(old["direct_candidates"])
+        ):
+            yield f"new direct API reference needs review: {symbol}"
+    if "feature_candidates" in old:
+        for key in sorted(
+            set(new["feature_candidates"]) - set(old["feature_candidates"])
+        ):
+            yield f"new feature dependency needs review: {key}"
     for gap in new["missing"]:
         if gap not in old["missing"]:
             yield f"new linkage failure in {gap[1]}: {gap[2]}"
@@ -131,6 +160,7 @@ def report(catalog, current, previous):
     updates = {}
     affected = defaultdict(set)
     problems = {}
+    reviewed = defaultdict(set)
     rows = []
     for name, row in sorted(current.items()):
         old = prior.get(name)
@@ -150,7 +180,18 @@ def report(catalog, current, previous):
         else:
             change = "unchanged"
         changes[change].append(name)
-        issues = list(regressions(old, row)) if old else []
+        issues = (
+            list(regressions(old, row))
+            if old
+            else [
+                f"linkage failure in {phase}: {symbol}"
+                for _, phase, symbol in row["missing"]
+            ]
+        )
+        for group, symbols in row.get("review", {}).items():
+            reviewed[group].update(symbols)
+            if group == "unreviewed":
+                issues.extend(f"unreviewed reference: {s}" for s in symbols)
         if row["verdict"] == ERROR:
             issues.append("probe unavailable")
         if issues:
@@ -169,6 +210,7 @@ def report(catalog, current, previous):
                     change,
                     row["verdict"],
                     str(len(row["providers"])),
+                    str(len(row.get("direct_candidates", []))),
                     *states,
                 ]
             )
@@ -203,6 +245,21 @@ def report(catalog, current, previous):
             for name, reasons in problems.items()
             for reason in reasons
         ]
+    unreviewed = sorted(reviewed.pop("unreviewed", ()))
+    lines += [
+        "",
+        "### Static review",
+        "",
+        (
+            f"{len(unreviewed)} unreviewed references or feature changes. "
+            "Classification is not an implementation or proof of playback."
+        ),
+        "",
+    ]
+    lines += [
+        f"- {group} ({len(items)}): {api.ACTIONS[group]}"
+        for group, items in sorted(reviewed.items())
+    ]
     lines += ["", "### Observed missing APIs", ""]
     lines += [
         f"- `{s}` ({len(names)}): " + ", ".join(f"`{n}`" for n in names)
@@ -212,10 +269,11 @@ def report(catalog, current, previous):
         "",
         "### Extensions",
         "",
-        "States combine all providers. No live playback was tested.",
+        "States combine all providers. Direct candidates are static risks, not observed failures. No live playback was tested.",
         "",
-        "Extension | Version | Change | Verdict | Providers | " + " | ".join(PHASES),
-        " | ".join(["---"] * (5 + len(PHASES))),
+        "Extension | Version | Change | Verdict | Providers | Direct candidates | "
+        + " | ".join(PHASES),
+        " | ".join(["---"] * (6 + len(PHASES))),
         *rows,
     ]
     return {
@@ -225,6 +283,7 @@ def report(catalog, current, previous):
         "changes": dict(changes),
         "previous_versions": updates,
         "missing_apis": grouped,
+        "unreviewed": unreviewed,
         "failures": problems,
     }, "\n".join(lines) + "\n"
 

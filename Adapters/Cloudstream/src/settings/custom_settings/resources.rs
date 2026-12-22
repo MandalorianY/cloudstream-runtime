@@ -62,8 +62,23 @@ fn layout(vm: &mut Vm, a: &[JValue]) -> R {
     set(vm, value, "resourceId", a[1]);
     Ok(value)
 }
-fn inflater(vm: &mut Vm, _: &[JValue]) -> R {
-    allocate(vm, "Landroid/view/LayoutInflater;")
+fn inflater(vm: &mut Vm, a: &[JValue]) -> R {
+    let value = allocate(vm, "Landroid/view/LayoutInflater;")?;
+    set(vm, value, "context", a[0]);
+    Ok(value)
+}
+
+fn owner_inflater(vm: &mut Vm, a: &[JValue]) -> R {
+    let cached = get(vm, a[0], "inflater");
+    if !cached.is_null_ref() { return Ok(cached); }
+    let mut context = get(vm, a[0], "attachedContext");
+    if context.is_null_ref() { context = get(vm, a[0], "context"); }
+    if context.is_null_ref() { context = activity(vm, &[])?; }
+    let value = inflater(vm, &[context])?;
+    if matches!(vm.arena.objects[a[0].as_obj() as usize].native, Some(Native::Map(_))) {
+        set(vm, a[0], "inflater", value);
+    }
+    Ok(value)
 }
 // An image-only control can lack text. Prefer the layout's accessibility
 // description, then an exact semantic ID. Never infer an action from a substring.
@@ -189,7 +204,22 @@ fn inflate(vm: &mut Vm, a: &[JValue]) -> R {
         .map_err(NatErr::Fatal)?
         .and_then(|bytes| parse_layout(&bytes).ok())
         .ok_or_else(|| failure(vm, "invalid layout"))?;
-    element(vm, layout, &resources)
+    let parent = a[2];
+    let attach = !parent.is_null_ref() && a.get(3).is_none_or(|v| v.as_int() != 0);
+    if layout.name == "merge" {
+        if !attach { return Err(failure(vm, "merge requires an attached root")); }
+        for child in layout.children {
+            let item = element(vm, child, &resources)?;
+            add(vm, parent, item)?;
+        }
+        return Ok(parent);
+    }
+    let root = element(vm, layout, &resources)?;
+    if attach {
+        add(vm, parent, root)?;
+        return Ok(parent);
+    }
+    Ok(root)
 }
 fn metrics(vm: &mut Vm, a: &[JValue]) -> R {
     let current = get(vm, a[0], "displayMetrics");
@@ -203,6 +233,12 @@ fn metrics(vm: &mut Vm, a: &[JValue]) -> R {
     Ok(v)
 }
 fn configuration(vm: &mut Vm, _: &[JValue]) -> R {
+    if let Some(host) = installed_activity(vm) {
+        let current = get(vm, host, "configuration");
+        if !current.is_null_ref() {
+            return Ok(current);
+        }
+    }
     let config = allocate(vm, "Landroid/content/res/Configuration;")?;
     // UI_MODE_TYPE_NORMAL; a headless host has no forced night mode.
     vm.instance_field_set(config.as_obj(), "uiMode", JValue::Int(1));
@@ -316,6 +352,13 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
             string_resource,
         )?;
     }
+    for owner in ["Landroid/app/Activity;", "Landroid/app/Dialog;", "Landroidx/fragment/app/Fragment;"] {
+        register(vm, owner, "getLayoutInflater", "()Landroid/view/LayoutInflater;", true, owner_inflater)?;
+    }
+    register(vm, "Landroid/view/LayoutInflater;", "getContext", "()Landroid/content/Context;", true, |vm,a| {
+        let context = get(vm, a[0], "context");
+        if context.is_null_ref() { activity(vm, &[]) } else { Ok(context) }
+    })?;
     register(
         vm,
         "Landroid/view/LayoutInflater;",

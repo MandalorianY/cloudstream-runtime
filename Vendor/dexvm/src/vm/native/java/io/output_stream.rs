@@ -33,6 +33,7 @@ pub(crate) fn output_stream_write_range(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     ["Ljava/io/OutputStream;"]
+        instance "<init>" "()V" => return_void;
         instance "write" "(I)V" => output_stream_write_byte;
         instance "write" "([B)V" => output_stream_write_bytes;
         instance "write" "([BII)V" => output_stream_write_range;

@@ -171,10 +171,73 @@ pub(super) fn package_has_system_feature(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Int(i32::from(supported)))
 }
 
+#[test]
+fn audio_activity_reads_fresh_environment_state_and_refuses_missing_state() {
+    use std::sync::Arc;
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    vm.browser = Some(std::rc::Rc::new(|_| {
+        panic!("browser is not audio authority")
+    }));
+    let service = vm.alloc_string("audio");
+    let lookup = |vm: &mut Vm| context_system_service(vm, &[JValue::Null, service]).unwrap();
+    assert!(lookup(&mut vm).is_null_ref());
+    vm.environment = Some(Arc::new(|envelope| {
+        assert_eq!(envelope["command"], serde_json::json!({"op":"musicActive"}));
+        Ok(serde_json::json!({"value":true}))
+    }));
+    let manager = lookup(&mut vm);
+    assert!(!manager.is_null_ref());
+    let active = |vm: &mut Vm| vm.invoke_virtual(manager, "isMusicActive", "()Z");
+    assert_eq!(active(&mut vm).unwrap(), JValue::Int(1));
+    vm.environment = Some(Arc::new(|_| Ok(serde_json::json!({"value":false}))));
+    assert_eq!(active(&mut vm).unwrap(), JValue::Int(0));
+    vm.environment = Some(Arc::new(|_| Ok(serde_json::json!({"value":0}))));
+    assert!(active(&mut vm).is_err());
+    vm.environment = Some(Arc::new(|_| Err("no audio source".into())));
+    let error = active(&mut vm).unwrap_err();
+    vm.record_failure(&error);
+    assert_eq!(
+        vm.execution.failure.get(),
+        Some(crate::vm::execution::Fault::EnvironmentUnavailable)
+    );
+    vm.environment = None;
+    assert!(active(&mut vm).is_err());
+}
+
+pub(super) fn step_player_volume(vm: &mut Vm, a: &[JValue]) -> R {
+    // STREAM_MUSIC only. FLAG_SHOW_UI is advisory; no system mixer or ringer access.
+    let step = a[2].as_int();
+    if a[1].as_int() != 3 || !matches!(step, -1 | 1) || !matches!(a[3].as_int(), 0 | 1) {
+        return Err(uoe(vm, "only relative music volume steps are supported"));
+    }
+    let reply =
+        crate::vm::browser::request(vm, serde_json::json!({"op":"playerVolumeStep","step":step}))?;
+    if reply["accepted"] != true {
+        return Err(uoe(vm, "no authorized player"));
+    }
+    Ok(JValue::Null)
+}
+
+pub(super) fn music_active(vm: &mut Vm, _: &[JValue]) -> R {
+    let response = crate::vm::browser::request(vm, serde_json::json!({"op":"musicActive"}))?;
+    let Some(active) = response["value"].as_bool() else {
+        let error = guest_exception(
+            vm,
+            "Ljava/lang/IllegalStateException;",
+            "audio activity unavailable",
+        );
+        return Err(vm.host_exception(error, crate::vm::execution::Fault::EnvironmentUnavailable));
+    };
+    Ok(JValue::Int(i32::from(active)))
+}
+
 pub(super) fn context_system_service(vm: &mut Vm, args: &[JValue]) -> R {
     match jstr(vm, args[1])?.as_str() {
+        "input_method" => opaque_object(vm, "Landroid/view/inputmethod/InputMethodManager;"),
+        "notification" => opaque_object(vm, "Landroid/app/NotificationManager;"),
         "clipboard" => clipboard::service(vm),
         "activity" => opaque_object(vm, "Landroid/app/ActivityManager;"),
+        "audio" if vm.environment.is_some() => opaque_object(vm, "Landroid/media/AudioManager;"),
         "connectivity" if vm.environment.is_some() => alloc(
             vm,
             "Landroid/net/ConnectivityManager;",
@@ -248,4 +311,34 @@ pub(super) fn resources_display_metrics(vm: &mut Vm, _args: &[JValue]) -> R {
         vm.instance_field_set(id, "scaledDensity", JValue::Float(1.0));
     }
     Ok(result)
+}
+
+#[test]
+fn media_volume_only_forwards_relative_music_steps() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    vm.environment = Some(std::sync::Arc::new(|envelope| {
+        assert_eq!(
+            envelope["command"],
+            serde_json::json!({"op":"playerVolumeStep","step":-1})
+        );
+        Ok(serde_json::json!({"accepted":true}))
+    }));
+    let service = vm.alloc_string("audio");
+    let manager = context_system_service(&mut vm, &[JValue::Null, service]).unwrap();
+    let change = |vm: &mut Vm, stream, step, flags| {
+        vm.invoke_virtual_args(
+            manager,
+            "adjustStreamVolume",
+            "(III)V",
+            vec![JValue::Int(stream), JValue::Int(step), JValue::Int(flags)],
+        )
+    };
+    change(&mut vm, 3, -1, 1).unwrap();
+    assert!(change(&mut vm, 0, -1, 1).is_err());
+    assert!(change(&mut vm, 3, 7, 1).is_err());
+    assert!(change(&mut vm, 3, -1, 4).is_err());
+    vm.environment = Some(std::sync::Arc::new(|_| {
+        Ok(serde_json::json!({"accepted":false}))
+    }));
+    assert!(change(&mut vm, 3, 1, 0).is_err());
 }

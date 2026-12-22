@@ -32,6 +32,12 @@ pub(super) fn sorted_set_of(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(set)
 }
 
+pub(super) fn set_of_not_null(vm: &mut Vm, args: &[JValue]) -> R {
+    let mut values = ordered_unique(vm, args[0])?;
+    values.retain(|v| !v.is_null_ref());
+    alloc(vm, "Ljava/util/LinkedHashSet;", Native::Set(values))
+}
+
 pub(super) fn linked_set_of(vm: &mut Vm, args: &[JValue]) -> R {
     let values = ordered_unique(vm, args[0])?;
     alloc(vm, "Ljava/util/LinkedHashSet;", Native::Set(values))

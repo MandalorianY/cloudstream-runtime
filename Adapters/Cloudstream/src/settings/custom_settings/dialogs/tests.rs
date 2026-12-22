@@ -42,7 +42,8 @@ fn settings_dialog_can_retain_and_clear_a_key_listener() {
             "setOnKeyListener",
             "(Landroid/content/DialogInterface$OnKeyListener;)V",
             vec![value],
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(get(&vm, dialog, "onKey"), value);
     }
 }
@@ -105,7 +106,6 @@ fn plain_alert_items_call_the_guest_and_dismiss_the_dialog() {
     let root = roots(&mut vm).unwrap();
     assert_eq!(vm.classes[root as usize].statics[1], owner);
 }
-
 
 #[test]
 fn closing_the_dialog_below_the_active_one_does_not_restore_it_later() {
@@ -210,4 +210,116 @@ fn android_color_utils_blend_all_channels_and_reject_invalid_alpha() {
             vec![gray, JValue::Int(256)]
         )
         .is_err());
+}
+
+#[test]
+fn appcompat_custom_title_precedes_content_without_mutating_the_builder() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::super::install(&mut vm).unwrap();
+    let b = new(&mut vm, "Landroidx/appcompat/app/AlertDialog$Builder;").unwrap();
+    let title = new(&mut vm, "Landroid/widget/TextView;").unwrap();
+    let body = new(&mut vm, "Landroid/view/View;").unwrap();
+    init(&mut vm, &[b]).unwrap();
+    view(&mut vm, &[b, body]).unwrap();
+    vm.invoke_virtual_args(
+        b,
+        "setCustomTitle",
+        "(Landroid/view/View;)Landroidx/appcompat/app/AlertDialog$Builder;",
+        vec![title],
+    )
+    .unwrap();
+    let dialog = vm
+        .invoke_virtual_args(b, "show", "()Landroidx/appcompat/app/AlertDialog;", vec![])
+        .unwrap();
+    assert_eq!(list(&vm, get(&vm, dialog, "children")), vec![title, body]);
+    assert_eq!(list(&vm, get(&vm, b, "children")), vec![body]);
+    vm.invoke_virtual_args(dialog, "create", "()V", vec![])
+        .unwrap();
+    assert_eq!(get(&vm, dialog, "shown"), JValue::Int(1));
+}
+
+#[test]
+fn toast_cancellation_does_not_clear_a_replacement() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::super::install(&mut vm).unwrap();
+    let owner = new(&mut vm, "Landroid/app/Dialog;").unwrap();
+    screen(&mut vm, owner).unwrap();
+    let one = new(&mut vm, "Landroid/widget/Toast;").unwrap();
+    let two = new(&mut vm, "Landroid/widget/Toast;").unwrap();
+    string(&mut vm, one, "text", "one");
+    string(&mut vm, two, "text", "two");
+    for t in [one, two] {
+        vm.invoke_virtual_args(t, "show", "()V", vec![]).unwrap();
+    }
+    vm.invoke_virtual_args(one, "cancel", "()V", vec![])
+        .unwrap();
+    assert_eq!(text(&vm, get(&vm, owner, "error")), "two");
+    vm.invoke_virtual_args(two, "cancel", "()V", vec![])
+        .unwrap();
+    assert!(get(&vm, owner, "error").is_null_ref());
+}
+
+#[test]
+fn prompt_dispatcher_preserves_native_dialog() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::super::install_prompt_styles(&mut vm).unwrap();
+    let dialog = allocate(
+        &mut vm,
+        "Lcom/google/android/material/bottomsheet/BottomSheetDialog;",
+    )
+    .unwrap();
+    invoke(
+        &mut vm,
+        dialog,
+        "<init>",
+        "(Landroid/content/Context;)V",
+        vec![JValue::Null],
+    )
+    .unwrap();
+    let sig = "()Landroidx/activity/OnBackPressedDispatcher;";
+    let first = vm
+        .invoke_virtual(dialog, "getOnBackPressedDispatcher", sig)
+        .unwrap();
+    vm.gc(&[dialog.as_obj()]);
+    assert_eq!(
+        first,
+        vm.invoke_virtual(dialog, "getOnBackPressedDispatcher", sig)
+            .unwrap()
+    );
+    assert!(matches!(
+        vm.arena.objects[dialog.as_obj() as usize].native,
+        Some(Native::AndroidDialog(_))
+    ));
+}
+
+#[test]
+fn remove_unregisters_from_all_dispatchers_without_disabling_callback() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    super::super::install_prompt_styles(&mut vm).unwrap();
+    let callback = allocate(&mut vm, "Landroidx/activity/OnBackPressedCallback;").unwrap();
+    invoke(&mut vm, callback, "<init>", "(Z)V", vec![JValue::Int(1)]).unwrap();
+    let a = allocate(&mut vm, "Landroidx/activity/OnBackPressedDispatcher;").unwrap();
+    let b = allocate(&mut vm, "Landroidx/activity/OnBackPressedDispatcher;").unwrap();
+    let add = |vm: &mut Vm, owner| {
+        invoke(
+            vm,
+            owner,
+            "addCallback",
+            "(Landroidx/activity/OnBackPressedCallback;)V",
+            vec![callback],
+        )
+        .unwrap()
+    };
+    add(&mut vm, a);
+    add(&mut vm, b);
+    vm.gc(&[callback.as_obj()]);
+    for _ in 0..2 {
+        invoke(&mut vm, callback, "remove", "()V", vec![]).unwrap();
+    }
+    for owner in [a, b] {
+        assert!(list(&vm, get(&vm, owner, "children")).is_empty());
+    }
+    add(&mut vm, b);
+    assert_eq!(list(&vm, get(&vm, b, "children")), vec![callback]);
+    assert_eq!(get(&vm, callback, "backEnabled"), JValue::Int(1));
 }

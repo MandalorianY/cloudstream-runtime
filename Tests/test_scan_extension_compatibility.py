@@ -42,6 +42,37 @@ class ScanTests(unittest.TestCase):
         self.assertIn("--replay-dir", standalone)
         self.assertIn("--simulator-report", standalone)
 
+    def test_strict_preflight_rejects_unreviewed_instructions_without_feature_tags(self):
+        gap = {
+            "scope": "package",
+            "kind": "class",
+            "symbol": "Lunknown/FirstInstall;",
+            "instruction_references": 1,
+            "possible_features": [],
+        }
+        row = {
+            "sha256": "a" * 64,
+            "name": "Test",
+            "version": 1,
+            "dependency_preflight": {
+                "gaps": [gap],
+                "package_decode_errors": 0,
+                "shared_decode_errors": 0,
+            },
+        }
+        with (
+            TemporaryDirectory() as work,
+            patch("scanner.preflight.run_package", return_value=row),
+            redirect_stdout(io.StringIO()),
+        ):
+            root = Path(work)
+            output = root / "review.json"
+            with self.assertRaisesRegex(SystemExit, "Stopped before native tests"):
+                scan.before_live([row], [row], root, Path(__file__), 1, output, True)
+            self.assertEqual(
+                json.loads(output.read_text())["unreviewed"], [gap["symbol"]]
+            )
+
     def test_provider_matrix_rejects_missing_or_misassigned_stages(self):
         row = {
             "providers": [{"index": 0}, {"index": 1}],

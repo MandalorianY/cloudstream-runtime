@@ -69,6 +69,11 @@ pub(super) fn probe(
         package_snapshot: root.package_snapshot.clone(),
         private_files: Some(directory.into()),
         http: Some(Arc::new(move |request| {
+            // Neither curl nor offline fixtures can present this guest identity.
+            if !request.client_identity.is_empty() {
+                http_attempts.requests.fetch_add(1, Ordering::Relaxed);
+                return Err(extension_runtime_core::TransportFailure::Unavailable);
+            }
             if let Some(transport) = &live {
                 let call = http_attempts.requests.fetch_add(1, Ordering::Relaxed);
                 let result = if call < request_limit {
@@ -295,6 +300,11 @@ pub(super) fn browser(attempts: &Attempts, request: &Value) -> Result<Value, Str
         attempts.browser_ops.lock().unwrap().insert(op.to_owned());
     }
     match request["command"]["op"].as_str() {
+        Some("videoDecoders" | "videoDecoderSize") => {
+            Err("Video decoder capabilities unavailable offline".into())
+        }
+        Some("localNotification" | "playerVolumeStep") => Ok(json!({"accepted":false})),
+        Some("musicActive") => Err("Audio activity is unavailable in the offline probe".into()),
         // Reading device metrics does not navigate a WebView. Use a deterministic
         // mdpi viewport, consistent with the headless settings host.
         Some("networkPaths") => Ok(json!({"active": -1, "available": []})),
@@ -314,7 +324,7 @@ pub(super) fn browser(attempts: &Attempts, request: &Value) -> Result<Value, Str
         // callbacks so linkage failures aren't mistaken for missing WebKit.
         Some(
             "settings" | "userAgent" | "javascript" | "interface" | "removeInterface"
-            | "interception" | "destroy" | "stop",
+            | "interception" | "windowVisibility" | "destroy" | "stop",
         ) => Ok(json!({})),
         _ => {
             attempts.browser_content.fetch_add(1, Ordering::Relaxed);

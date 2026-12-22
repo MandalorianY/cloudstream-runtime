@@ -72,6 +72,7 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "push" "(Ljava/lang/Object;)V" => deque_add_first;
         instance "pop" "()Ljava/lang/Object;" => deque_end::<false, true>;
         instance "peek" "()Ljava/lang/Object;" => deque_peek::<false, false>;
+        instance "pollFirst" "()Ljava/lang/Object;" => deque_end::<false, false>;
         instance "poll" "()Ljava/lang/Object;" => deque_end::<false, false>;
         instance "getLast" "()Ljava/lang/Object;" => deque_peek::<true, true>;
         instance "contains" "(Ljava/lang/Object;)Z" => rooted_native!(deque_contains);
@@ -85,3 +86,22 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "isEmpty" "()Z" => DEQUE_IS_EMPTY;
         instance "peekFirst" "()Ljava/lang/Object;" => deque_peek::<false, false>;
 };
+
+#[test]
+fn shared_api_poll_first_removes_only_the_head() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let a = vm.alloc_string("first");
+    let b = vm.alloc_string("second");
+    let queue = alloc(
+        &mut vm,
+        "Ljava/util/ArrayDeque;",
+        Native::ArrayDeque(vec![a, b]),
+    )
+    .unwrap();
+    for expected in [a, b, JValue::Null] {
+        assert_eq!(
+            inv_virt(&mut vm, queue, "pollFirst", "()Ljava/lang/Object;", &[]).unwrap(),
+            expected
+        );
+    }
+}

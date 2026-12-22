@@ -127,6 +127,20 @@ private extension RuntimeNetworkRequest {
 		func text(_ span: ERRuntimeBuffer) -> String {
 			String(bytes: UnsafeBufferPointer(start: span.data, count: span.length), encoding: .utf8) ?? ""
 		}
+		guard Self.validIdentityCount(input.clientIdentityCount),
+		      input.clientIdentityCount == 0 || input.clientIdentity != nil else {
+			return nil
+		}
+		var identity = [Data]()
+		var remaining = RuntimeLimits.identityBytes
+		for part in UnsafeBufferPointer(start: input.clientIdentity, count: input.clientIdentityCount) {
+			guard let bytes = part.data, part.length > 0,
+			      part.length <= min(remaining, RuntimeLimits.identityPartBytes) else {
+				return nil
+			}
+			remaining -= part.length
+			identity.append(Data(bytes: bytes, count: part.length))
+		}
 		let fields = UnsafeBufferPointer(start: input.headers, count: 2 * input.headerCount)
 		let headers = stride(from: 0, to: fields.count, by: 2).map { [text(fields[$0]), text(fields[$0 + 1])] }
 		var proxy: RuntimeProxyRoute?
@@ -145,7 +159,9 @@ private extension RuntimeNetworkRequest {
 			readTimeoutMillis: UInt32(exactly: input.readMillis),
 			followRedirects: input.followRedirects != 0,
 			useCaches: input.useCaches != 0,
-			proxy: proxy
+			poolEpoch: input.poolEpoch,
+			proxy: proxy,
+			clientIdentity: identity
 		)
 	}
 }

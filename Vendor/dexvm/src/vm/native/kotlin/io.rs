@@ -1,6 +1,16 @@
 //! Kotlin I/O extension bridges.
 use crate::vm::native::*;
 
+#[cfg(feature = "android")]
+fn file_extension(vm: &mut Vm, args: &[JValue]) -> R {
+    let name = inv_virt(vm, args[0], "getName", "()Ljava/lang/String;", &[])?;
+    let name = jstr(vm, name)?;
+    Ok(new_str(
+        vm,
+        name.rsplit_once('.').map_or("", |(_, ext)| ext),
+    ))
+}
+
 fn buffered_reader(vm: &mut Vm, source: JValue) -> R {
     if matches!(payload(vm, source), Some(Native::BufferedReader { .. })) {
         return Ok(source);
@@ -344,6 +354,8 @@ pub(super) fn close_finally(vm: &mut Vm, args: &[JValue]) -> R {
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     ["Lkotlin/io/FilesKt;"]
+        #[cfg(feature = "android")]
+        static "getExtension" "(Ljava/io/File;)Ljava/lang/String;" => rooted_native!(file_extension);
         #[cfg(feature = "android")]
         static "writeText$default" "(Ljava/io/File;Ljava/lang/String;Ljava/nio/charset/Charset;ILjava/lang/Object;)V" => file_write_text;
         #[cfg(feature = "android")]

@@ -20,7 +20,7 @@ fn providers(vm: &mut Vm, _: &[JValue]) -> R {
         alloc_arr(vm, PROVIDER, 1, || ArrayData::Obj(vec![provider]))
     })
 }
-fn class(vm: &Vm, v: JValue) -> String {
+pub(super) fn class(vm: &Vm, v: JValue) -> String {
     if let JValue::Obj(id) = v {
         vm.str_of(vm.classes[vm.arena.objects[id as usize].class as usize].descriptor)
             .to_string()

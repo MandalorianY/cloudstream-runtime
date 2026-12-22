@@ -1,4 +1,4 @@
-//! Registration is local. Only a launch needs the host system document picker.
+//! Only a host-provisioned private folder is available without a system picker.
 use super::*;
 
 const LAUNCHER: &str = "Landroidx/activity/result/ActivityResultLauncher;";
@@ -53,7 +53,19 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
         "launch",
         "(Ljava/lang/Object;)V",
         true,
-        |vm, _| {
+        |vm, a| {
+            let contract = get(vm, a[0], "contract");
+            if let JValue::Obj(id) = contract {
+                let class = vm.arena.objects[id as usize].class;
+                if vm.str_of(vm.classes[class as usize].descriptor) ==
+                    "Landroidx/activity/result/contract/ActivityResultContracts$OpenDocumentTree;" {
+                    let callback = get(vm, a[0], "callback");
+                    let uri = vm.private_document_tree()?;
+                    if !uri.is_null_ref() {
+                        return invoke(vm, callback, "onActivityResult", "(Ljava/lang/Object;)V", vec![uri]);
+                    }
+                }
+            }
             Err(NatErr::Throw(vm.throwable_of(
                 "Landroid/content/ActivityNotFoundException;",
                 "No system activity launcher in headless settings",

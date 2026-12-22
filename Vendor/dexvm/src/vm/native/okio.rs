@@ -176,22 +176,52 @@ pub(crate) fn okio_forwarding_source_init(vm: &mut Vm, args: &[JValue]) -> R {
     )
 }
 
-/// `ForwardingSource.read(sink, byteCount)`: drains up to `byteCount` bytes
-/// into `sink`'s buffer (both share the same in-memory `OkioBuf` shape).
-pub(crate) fn okio_forwarding_source_read(vm: &mut Vm, args: &[JValue]) -> R {
-    let want = long_of(vm, args[2]).max(0) as usize;
-    require_payload!(vm, args[0] => Native::OkioBuf { bytes, pos });
-    let window = ByteWindow::remaining(bytes, *pos);
-    let count = window.range.len().min(want);
-    if count == 0 {
-        return Ok(JValue::Long(-1));
+/// Buffer.write requires the exact count; Buffer.read can return a short read.
+/// Neither operation commits the source cursor until the sink accepts the bytes.
+fn transfer(vm: &mut Vm, source: JValue, sink: JValue, count: usize) -> R {
+    if source == sink {
+        return Err(iae(vm, "source == sink"));
     }
-    // A forwarding source commits its cursor only after the sink accepts the data.
-    append_bytes_bounded(vm, args[1], &window.slice()[..count])?;
-    if let Some(Native::OkioBuf { pos, .. }) = payload_mut(vm, args[0]) {
+    require_payload!(vm, source => Native::OkioBuf { bytes, pos });
+    let window = ByteWindow::remaining(bytes, *pos);
+    let Some(prefix) = window.slice().get(..count) else {
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/ArrayIndexOutOfBoundsException;",
+            "invalid transfer size",
+        ));
+    };
+    if count > 0 {
+        append_bytes_bounded(vm, sink, prefix)?;
+        require_payload!(mut vm,source => Native::OkioBuf {pos,..});
         *pos = window.range.start + count;
     }
-    Ok(JValue::Long(count as i64))
+    Ok(JValue::Null)
+}
+
+fn okio_buffer_write_from(vm: &mut Vm, args: &[JValue]) -> R {
+    let count = usize::try_from(args[2].as_long()).map_err(|_| {
+        guest_exception(
+            vm,
+            "Ljava/lang/ArrayIndexOutOfBoundsException;",
+            "invalid transfer size",
+        )
+    })?;
+    transfer(vm, args[1], args[0], count)
+}
+
+fn okio_buffer_read_into(vm: &mut Vm, args: &[JValue]) -> R {
+    let requested = args[2].as_long();
+    if requested < 0 {
+        return Err(iae(vm, "negative byte count"));
+    }
+    let available = okio_buffer_size(vm, args)?.as_long();
+    if available == 0 {
+        return Ok(JValue::Long(-1));
+    }
+    let count = requested.min(available);
+    transfer(vm, args[0], args[1], count as usize)?;
+    Ok(JValue::Long(count))
 }
 
 fn file_arg_path(vm: &mut Vm, arg: JValue) -> Result<String, NatErr> {
@@ -397,17 +427,6 @@ fn okio_buffer_write_all(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Long(n))
 }
 
-fn okio_buffer_read_into(vm: &mut Vm, args: &[JValue]) -> R {
-    let want = long_of(vm, args[2]).max(0) as usize;
-    require_payload!(mut vm, args[1] => Native::OkioBuf { bytes, pos });
-    let window = ByteWindow::take(bytes, pos, want);
-    if window.range.is_empty() {
-        return Ok(JValue::Long(-1));
-    }
-    append_bytes_bounded(vm, args[0], window.slice())?;
-    Ok(JValue::Long(window.range.len() as i64))
-}
-
 fn okio_buffer_read_byte(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(mut vm, args[0] => Native::OkioBuf { bytes, pos });
     match ByteWindow::read_byte(bytes, pos) {
@@ -491,8 +510,9 @@ pub(crate) const OKIO_TABLE: &[NativeEntry] = binding_table! {
     ["Lokio/InflaterSource;"] instance "<init>" "(Lokio/Source;Ljava/util/zip/Inflater;)V" => okio_inflater_source_init;
     ["Lokio/ForwardingSource;"]
         instance "<init>" "(Lokio/Source;)V" => okio_forwarding_source_init;
-        instance "read" "(Lokio/Buffer;J)J" => okio_forwarding_source_read;
+        instance "read" "(Lokio/Buffer;J)J" => okio_buffer_read_into;
     ["Lokio/Buffer;"]
+        instance "write" "(Lokio/Buffer;J)V" => okio_buffer_write_from;
         instance "writeAll" "(Lokio/Source;)J" => okio_buffer_write_all;
         instance "read" "(Lokio/Buffer;J)J" => okio_buffer_read_into;
         instance "writeByte" "(I)Lokio/Buffer;" => |vm, args| {

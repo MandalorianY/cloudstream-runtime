@@ -12,6 +12,8 @@ pub(super) fn declarations(owner: &str) -> &'static [(&'static str, &'static str
             ("length", "()I"),
         ],
         "Landroid/content/DialogInterface;" => &[("dismiss", "()V")],
+        "Landroid/view/View$OnClickListener;" => &[("onClick", "(Landroid/view/View;)V")],
+        "Landroid/content/DialogInterface$OnClickListener;" => &[("onClick", "(Landroid/content/DialogInterface;I)V")],
         "Landroid/view/View$OnFocusChangeListener;" => &[("onFocusChange", "(Landroid/view/View;Z)V")],
         "Ljava/lang/Appendable;" => &[
             ("append", "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;"),
@@ -28,6 +30,9 @@ pub(super) fn declarations(owner: &str) -> &'static [(&'static str, &'static str
         ],
         "Ljava/lang/Iterable;" => &[
             ("iterator", "()Ljava/util/Iterator;"),
+        ],
+        "Ljava/lang/reflect/InvocationHandler;" => &[
+            ("invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;"),
         ],
         "Ljava/lang/reflect/ParameterizedType;" => &[
             ("getRawType", "()Ljava/lang/reflect/Type;"),

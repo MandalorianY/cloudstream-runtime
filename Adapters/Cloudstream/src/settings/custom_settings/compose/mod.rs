@@ -1,11 +1,16 @@
 //! Headless Compose execution. Guest state and callbacks are retained by the VM;
 //! layout and controls are emitted through the same tree as Android Views.
 mod containers;
+mod effects;
+mod nodes;
+mod portable;
 mod registration;
 mod runtime;
 mod semantics;
+mod slider;
 mod slots;
 mod text_fields;
+mod typography;
 mod widgets;
 use super::*;
 use dexvm::vm::parse_sig;
@@ -13,10 +18,36 @@ const COMPOSER: &str = "Landroidx/compose/runtime/Composer;";
 const VIEW: &str = "Landroidx/compose/ui/platform/ComposeView;";
 
 pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
-    registration::install(vm)
+    registration::install(vm, registration::Mode::Settings)
+}
+pub(super) fn install_values(vm: &mut Vm) -> Result<(), String> {
+    registration::install(vm, registration::Mode::Values)
+}
+fn node_value(vm: &mut Vm, class: &str) -> R {
+    if installed_activity(vm).is_some() {
+        new(vm, class)
+    } else {
+        opaque(vm, class)
+    }
+}
+const DETACHED: &str = "Lapp/cloudstream/DetachedComposition;";
+fn has_detached_composition(vm: &mut Vm) -> bool {
+    let id = vm.intern(DETACHED);
+    vm.class_by_desc.contains_key(&id)
 }
 fn composer(vm: &mut Vm) -> R {
-    let host = activity(vm, &[])?;
+    // A detached ComposeView has no settings Activity and must not install
+    // SettingsRoots: other host services use that class to detect settings mode.
+    let Some(host) = installed_activity(vm) else {
+        let id = vm.define_host_class(DETACHED).map_err(NatErr::Fatal)? as usize;
+        if let Some(value) = vm.classes[id].statics.first() {
+            return Ok(*value);
+        }
+        let c = opaque(vm, COMPOSER)?;
+        vm.classes[id].statics.push(c);
+        vm.classes[id].statics_lazy.push(None);
+        return Ok(c);
+    };
     let current = get(vm, host, "composer");
     if !current.is_null_ref() {
         return Ok(current);
@@ -66,11 +97,18 @@ fn dispatch(vm: &mut Vm, a: &[JValue]) -> R {
 }
 
 pub(super) fn act(vm: &mut Vm, target: JValue, action: &Value) -> R {
-    let view = get(vm, target, "composeView");
+    let view = if get(vm, target, "composeView").is_null_ref() {
+        target
+    } else {
+        get(vm, target, "composeView")
+    };
+    let source = get(vm, target, "interactionSource");
     match action["kind"].as_str() {
         Some("text") => return text_fields::edit(vm, target, action),
         Some("click") => {
-            callback(vm, get(vm, target, "click"), vec![])?;
+            portable::press(vm, source, |vm| {
+                callback(vm, get(vm, target, "click"), vec![])
+            })?;
         }
         Some("toggle") => {
             let checked = JValue::Int(i32::from(
@@ -86,10 +124,21 @@ pub(super) fn act(vm: &mut Vm, target: JValue, action: &Value) -> R {
                     vec![checked],
                 )
                 .map_err(NatErr::Fatal)?;
-            callback(vm, get(vm, target, "composeChange"), vec![value])?;
+            portable::press(vm, source, |vm| {
+                callback(vm, get(vm, target, "composeChange"), vec![value])
+            })?;
         }
         Some("back") => {
-            callback(vm, get(vm, target, "onDismiss"), vec![])?;
+            let back = get(vm, target, "backHandler");
+            callback(
+                vm,
+                if back.is_null_ref() {
+                    get(vm, target, "onDismiss")
+                } else {
+                    back
+                },
+                vec![],
+            )?;
         }
         _ => return Err(failure(vm, "invalid Compose control action")),
     }

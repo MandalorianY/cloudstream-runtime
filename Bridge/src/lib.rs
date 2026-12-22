@@ -7,6 +7,7 @@ mod adapters;
 mod cloudstream_ffi;
 pub use cloudstream_ffi::{
     cs_runtime_archive, cs_runtime_inspect_data, cs_runtime_install_sdk, cs_runtime_normalize,
+    cs_runtime_update_requirements,
 };
 #[cfg(test)]
 #[path = "../../Tests/Conformance/Runner/policy.rs"]

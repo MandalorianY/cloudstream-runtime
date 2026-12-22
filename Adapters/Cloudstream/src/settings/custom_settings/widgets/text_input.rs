@@ -66,6 +66,7 @@ pub fn set_text(vm: &mut Vm, a: &[JValue]) -> R {
     } else {
         value
     };
+    let value = vm.filter_android_text(a[0], value)?;
     let watchers = list(vm, get(vm, a[0], "watchers"));
     if watchers.is_empty() {
         commit_text(vm, a[0], value);
@@ -192,12 +193,11 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
         ("isTextSelectable", "()Z", |vm, a| {
             Ok(JValue::Int(i32::from(get(vm, a[0], "textSelectable").truthy())))
         }),
-        ("setTextColor", "(I)V", |vm, a| { set(vm, a[0], "textColor", a[1]); Ok(JValue::Null) }),
-        ("getCurrentTextColor", "()I", |vm, a| Ok(JValue::Int(get(vm, a[0], "textColor").as_int()))),
         ("setGravity", "(I)V", noop),
         ("setIncludeFontPadding", "(Z)V", noop),
         ("setMaxLines", "(I)V", noop),
         ("setMinWidth", "(I)V", |vm,a| {set(vm,a[0],"minimumWidth",a[1]); Ok(JValue::Null)}),
+        ("getMinHeight", "()I", |vm,a| Ok(JValue::Int(get(vm,a[0],"minimumHeight").as_int()))),
         ("setMinHeight", "(I)V", |vm,a| {set(vm,a[0],"minimumHeight",a[1]); Ok(JValue::Null)}),
         ("setMaxWidth", "(I)V", |vm,a| {set(vm,a[0],"maximumWidth",a[1]); Ok(JValue::Null)}),
         ("setMaxHeight", "(I)V", |vm,a| {set(vm,a[0],"maximumHeight",a[1]); Ok(JValue::Null)}),

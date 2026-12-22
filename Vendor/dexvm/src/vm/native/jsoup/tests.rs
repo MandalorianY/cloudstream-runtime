@@ -649,3 +649,45 @@ fn jsoup_connect_validates_before_dispatch_and_propagates_transport_failure() {
         assert_eq!(calls.get(), 1);
     });
 }
+
+#[test]
+fn jsoup_connect_response_is_reusable_and_honors_content_and_header_policy() {
+    with_vm(|vm| {
+        vm.http = Some(std::rc::Rc::new(|r| {
+            assert_eq!(r.headers, vec![("x-value".to_owned(), "two".to_owned())]);
+            let mut response = http::HttpResp::ok("sample json");
+            response.headers = vec![("Content-Type".to_owned(), "application/json".to_owned())];
+            Ok(response)
+        }));
+        let url = s(vm, "https://fixture.invalid/json");
+        let c = connection::connect(vm, &[url]).unwrap();
+        for (k, v) in [("X-Value", "one"), ("x-value", "two")] {
+            let key = s(vm, k);
+            let value = s(vm, v);
+            vm.invoke_virtual_args(
+                c,
+                "header",
+                "(Ljava/lang/String;Ljava/lang/String;)Lorg/jsoup/Connection;",
+                vec![key, value],
+            )
+            .unwrap();
+        }
+        let sig = "()Lorg/jsoup/Connection$Response;";
+        assert!(vm.invoke_virtual(c, "execute", sig).is_err());
+        vm.invoke_virtual_args(
+            c,
+            "ignoreContentType",
+            "(Z)Lorg/jsoup/Connection;",
+            vec![JValue::Int(1)],
+        )
+        .unwrap();
+        let response = vm.invoke_virtual(c, "execute", sig).unwrap();
+        vm.http = None;
+        for _ in 0..2 {
+            let body = vm
+                .invoke_virtual(response, "body", "()Ljava/lang/String;")
+                .unwrap();
+            assert_eq!(jstr_of(vm, body), "sample json");
+        }
+    })
+}

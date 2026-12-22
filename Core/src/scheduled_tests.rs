@@ -30,6 +30,8 @@ fn request() -> crate::HttpData {
         proxy: None,
         follow_redirects: None,
         use_caches: None,
+        pool_epoch: 0,
+        client_identity: Vec::new(),
     }
 }
 

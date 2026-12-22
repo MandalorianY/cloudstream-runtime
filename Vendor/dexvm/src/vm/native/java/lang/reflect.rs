@@ -7,10 +7,13 @@
 use crate::vm::native::*;
 
 mod fields;
+mod proxy;
+#[cfg(test)]
+mod proxy_tests;
 use fields::{
     accessible_override, class_get_declared_fields, class_get_field, class_get_fields,
     field_annotation, field_declared_annotations, field_declaring_class, field_generic_type,
-    field_metadata, field_type, primitive_field,
+    field_metadata, field_type, primitive_field, Primitive,
 };
 pub(crate) use fields::{
     accessible_set_accessible, class_get_declared_field, field_get, field_set,
@@ -71,11 +74,20 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "getMethods" "()[Ljava/lang/reflect/Method;" => rooted_native!(public_methods);
         instance "getConstructor" "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;" => rooted_native!(public_constructor);
         instance "getField" "(Ljava/lang/String;)Ljava/lang/reflect/Field;" => rooted_native!(class_get_field);
+    ["Ljava/lang/reflect/Proxy;"]
+        static "newProxyInstance" "(Ljava/lang/ClassLoader;[Ljava/lang/Class;Ljava/lang/reflect/InvocationHandler;)Ljava/lang/Object;" => rooted_native!(proxy::new_proxy);
+        static "isProxyClass" "(Ljava/lang/Class;)Z" => proxy::is_proxy_class;
+        static "getInvocationHandler" "(Ljava/lang/Object;)Ljava/lang/reflect/InvocationHandler;" => proxy::get_handler;
+    ["Ljava/lang/reflect/UndeclaredThrowableException;"]
+        instance "getUndeclaredThrowable" "()Ljava/lang/Throwable;" => super::throwable::throwable_get_cause;
     ["Ljava/lang/reflect/InvocationTargetException;"]
         instance "getTargetException" "()Ljava/lang/Throwable;" => super::throwable::throwable_get_cause;
     ["Ljava/lang/reflect/Field;"]
-        instance "getBoolean" "(Ljava/lang/Object;)Z" => |vm,a| primitive_field(vm,a,&["Z"]);
-        instance "getInt" "(Ljava/lang/Object;)I" => |vm,a| primitive_field(vm,a,&["B","C","S","I"]);
+        instance "getBoolean" "(Ljava/lang/Object;)Z" => |vm,a| primitive_field(vm,a,Primitive::Boolean);
+        instance "getInt" "(Ljava/lang/Object;)I" => |vm,a| primitive_field(vm,a,Primitive::Int);
+        instance "getLong" "(Ljava/lang/Object;)J" => |vm,a| primitive_field(vm,a,Primitive::Long);
+        instance "setBoolean" "(Ljava/lang/Object;Z)V" => |vm,a| primitive_field(vm,a,Primitive::Boolean);
+        instance "setLong" "(Ljava/lang/Object;J)V" => |vm,a| primitive_field(vm,a,Primitive::Long);
     ["Ljava/lang/reflect/AccessibleObject;"] instance "isAccessible" "()Z" => accessible_override;
     ["Ljava/lang/Class;"] instance "getDeclaredFields" "()[Ljava/lang/reflect/Field;" => rooted_native!(class_get_declared_fields);
     ["Ljava/lang/reflect/Field;"]
@@ -220,3 +232,6 @@ fn public_lookup_filters_nonpublic_members_and_preserves_throwable_target() {
         JValue::Obj(cause)
     );
 }
+
+#[cfg(test)]
+mod primitive_tests;

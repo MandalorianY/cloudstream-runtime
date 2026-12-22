@@ -1528,7 +1528,10 @@ fn shared_playback_helpers_use_java_and_kotlin_value_widths() {
             let entry = alloc(
                 vm,
                 "Ljava/util/zip/ZipEntry;",
-                Native::ZipEntryName(path.into()),
+                Native::ZipEntry {
+                    name: path.into(),
+                    size: -1,
+                },
             )
             .unwrap();
             assert_eq!(

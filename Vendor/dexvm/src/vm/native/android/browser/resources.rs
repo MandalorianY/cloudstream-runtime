@@ -1,6 +1,38 @@
-//! Host cookie operations and guest request inspection.
+//! Host web storage and cookie operations, and guest request inspection.
 
 use super::*;
+
+pub(in super::super) fn web_storage_instance(vm: &mut Vm, _: &[JValue]) -> R {
+    let class_desc = vm.intern("Landroid/webkit/WebStorage;");
+    let name = vm.intern("INSTANCE");
+    vm.static_field_get(crate::vm::FieldRef {
+        class_desc,
+        name,
+        ty: class_desc,
+    })
+    .map_err(nat_fatal)
+}
+
+fn storage_request(vm: &mut Vm, command: serde_json::Value) -> R {
+    let reply = request(vm, command)?;
+    if reply["accepted"] != true {
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IllegalStateException;",
+            "browser storage operation not confirmed",
+        ));
+    }
+    Ok(JValue::Null)
+}
+
+pub(in super::super) fn web_storage_clear(vm: &mut Vm, _: &[JValue]) -> R {
+    storage_request(vm, json!({"op":"clearWebStorage"}))
+}
+
+pub(in super::super) fn web_storage_delete_origin(vm: &mut Vm, args: &[JValue]) -> R {
+    let origin = jstr(vm, args[1])?;
+    storage_request(vm, json!({"op":"deleteWebSQLOrigin","url":origin}))
+}
 
 pub(in super::super) fn cookie_manager_get(vm: &mut Vm, args: &[JValue]) -> R {
     let url = jstr(vm, args[1])?;
