@@ -2,7 +2,6 @@
 use super::*;
 const MAIN: &str = "Lcom/lagradost/cloudstream3/MainActivity;";
 const COMPANION: &str = "Lcom/lagradost/cloudstream3/MainActivity$Companion;";
-const ACTIVITY: &str = "Landroidx/appcompat/app/AppCompatActivity;";
 const LIFECYCLE: &str = "Landroidx/lifecycle/Lifecycle;";
 pub(super) fn lifecycle(vm: &mut Vm, args: &[JValue]) -> R {
     let current = get(vm, args[0], "lifecycle");
@@ -10,12 +9,9 @@ pub(super) fn lifecycle(vm: &mut Vm, args: &[JValue]) -> R {
         return Ok(current);
     }
     let current = allocate(vm, LIFECYCLE)?;
+    set(vm, current, "owner", args[0]);
     set(vm, args[0], "lifecycle", current);
     Ok(current)
-}
-fn no_android_lifecycle(_: &mut Vm, _: &[JValue]) -> R {
-    // The guest activity is scoped to the current invocation. No Android activity events arrive.
-    Ok(JValue::Null)
 }
 fn is_finished(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Int(i32::from(
@@ -39,50 +35,6 @@ fn event(vm: &mut Vm, key: &str) -> R {
     Ok(event)
 }
 pub fn install(vm: &mut Vm) -> Result<(), String> {
-    vm.define_host_class("Landroidx/lifecycle/LifecycleOwner;")
-        .map_err(|e| e.to_string())?;
-    let observer = vm
-        .define_host_class("Landroidx/lifecycle/LifecycleObserver;")
-        .map_err(|e| e.to_string())?;
-    let default_observer = vm
-        .define_host_class("Landroidx/lifecycle/DefaultLifecycleObserver;")
-        .map_err(|e| e.to_string())?;
-    vm.classes[default_observer as usize]
-        .interfaces
-        .push(observer);
-    register(
-        vm,
-        ACTIVITY,
-        "getLifecycle",
-        "()Landroidx/lifecycle/Lifecycle;",
-        true,
-        lifecycle,
-    )?;
-    // D8 moves Java interface defaults to a companion class. These callbacks
-    // have empty default bodies; overrides remain on the guest observer.
-    for name in [
-        "$default$onCreate", "$default$onStart", "$default$onResume",
-        "$default$onPause", "$default$onStop", "$default$onDestroy",
-    ] {
-        register(
-            vm,
-            "Landroidx/lifecycle/DefaultLifecycleObserver$-CC;",
-            name,
-            "(Landroidx/lifecycle/DefaultLifecycleObserver;Landroidx/lifecycle/LifecycleOwner;)V",
-            false,
-            no_android_lifecycle,
-        )?;
-    }
-    for name in ["addObserver", "removeObserver"] {
-        register(
-            vm,
-            LIFECYCLE,
-            name,
-            "(Landroidx/lifecycle/LifecycleObserver;)V",
-            true,
-            no_android_lifecycle,
-        )?;
-    }
     for name in ["isFinishing", "isDestroyed"] {
         register(
             vm,
@@ -114,6 +66,14 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         "()Lcom/lagradost/cloudstream3/utils/Event;",
         true,
         |vm, _| event(vm, "reloadHomeEvent"),
+    )?;
+    register(
+        vm,
+        COMPANION,
+        "getReloadLibraryEvent",
+        "()Lcom/lagradost/cloudstream3/utils/Event;",
+        true,
+        |vm, _| event(vm, "reloadLibraryEvent"),
     )?;
     register(
         vm,
@@ -155,4 +115,32 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
     vm.classes[main as usize].statics = vec![companion];
     vm.classes[main as usize].statics_lazy = vec![None];
     Ok(())
+}
+
+#[test]
+fn library_reload_is_a_stable_event_distinct_from_home_reload() {
+    let package = include_bytes!("../../../../../Tests/Fixtures/custom-settings.cs3");
+    let mut runtime = crate::Runtime::prepare(package, crate::bundled_sdk::BUNDLED_SDK).unwrap();
+    let vm = runtime.context.vm();
+    super::install(vm).unwrap();
+    let field = dexvm::vm::FieldRef {
+        class_desc: vm.intern(MAIN),
+        name: vm.intern("Companion"),
+        ty: vm.intern(COMPANION),
+    };
+    let companion = vm.static_field_get(field).unwrap();
+    let mut getter = |name| {
+        invoke(
+            vm,
+            companion,
+            name,
+            "()Lcom/lagradost/cloudstream3/utils/Event;",
+            vec![],
+        )
+        .unwrap()
+    };
+    let library = getter("getReloadLibraryEvent");
+    assert!(!library.is_null_ref());
+    assert_eq!(library, getter("getReloadLibraryEvent"));
+    assert_ne!(library, getter("getReloadHomeEvent"));
 }

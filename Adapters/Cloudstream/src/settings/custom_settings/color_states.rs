@@ -70,6 +70,33 @@ fn resolve(vm: &mut Vm, a: &[JValue]) -> R {
     Ok(a[2])
 }
 
+fn solid(vm: &mut Vm, color: JValue) -> R {
+    let colors = allocate(vm, COLORS)?;
+    set(vm, colors, "defaultColor", color);
+    Ok(colors)
+}
+
+// Guest fields work with both prompt-native and map-backed settings views.
+// Never replace a live native view payload with a settings map.
+fn assign(vm: &mut Vm, view: JValue, colors: JValue) -> R {
+    if colors.is_null_ref() || !vm.instance_field_set(view.as_obj(), "textColors", colors) {
+        return Err(NatErr::Throw(vm.err_iae("invalid text colors")));
+    }
+    Ok(JValue::Null)
+}
+
+fn colors(vm: &mut Vm, a: &[JValue]) -> R {
+    if let Some(value) = vm
+        .instance_field(a[0].as_obj(), "textColors")
+        .filter(|v| !v.is_null_ref())
+    {
+        return Ok(value);
+    }
+    let value = solid(vm, JValue::Int(0xff00_0000u32 as i32))?;
+    assign(vm, a[0], value)?;
+    Ok(value)
+}
+
 pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
     register(vm, COLORS, "<init>", "([[I[I)V", true, init)?;
     register(vm, COLORS, "getDefaultColor", "()I", true, |vm, a| {
@@ -91,11 +118,32 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
         "valueOf",
         "(I)Landroid/content/res/ColorStateList;",
         false,
-        |vm, a| {
-            let colors = allocate(vm, COLORS)?;
-            set(vm, colors, "defaultColor", a[0]);
-            Ok(colors)
-        },
+        |vm, a| solid(vm, a[0]),
+    )?;
+    register_methods(
+        vm,
+        "Landroid/widget/TextView;",
+        true,
+        &[
+            (
+                "getTextColors",
+                "()Landroid/content/res/ColorStateList;",
+                colors,
+            ),
+            ("setTextColor", "(I)V", |vm, a| {
+                let value = solid(vm, a[1])?;
+                assign(vm, a[0], value)
+            }),
+            (
+                "setTextColor",
+                "(Landroid/content/res/ColorStateList;)V",
+                |vm, a| assign(vm, a[0], a[1]),
+            ),
+            ("getCurrentTextColor", "()I", |vm, a| {
+                let value = colors(vm, a)?;
+                Ok(get(vm, value, "defaultColor"))
+            }),
+        ],
     )
 }
 

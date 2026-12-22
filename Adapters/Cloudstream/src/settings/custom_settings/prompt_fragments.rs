@@ -5,8 +5,7 @@ const FRAGMENT: &str = "Landroidx/fragment/app/Fragment;";
 const DIALOG: &str = "Landroidx/fragment/app/DialogFragment;";
 
 fn context(vm: &mut Vm, a: &[JValue]) -> R {
-    let manager = get(vm, a[0], "parentFragmentManager");
-    Ok(get(vm, manager, "owner"))
+    Ok(get(vm, a[0], "attachedContext"))
 }
 
 fn require_context(vm: &mut Vm, a: &[JValue]) -> R {
@@ -57,16 +56,21 @@ fn show(vm: &mut Vm, a: &[JValue]) -> R {
             "(Landroid/os/Bundle;)V",
             vec![JValue::Null],
         )?;
-        let dialog = invoke(
-            vm,
-            fragment,
-            "onCreateDialog",
-            "(Landroid/os/Bundle;)Landroid/app/Dialog;",
-            vec![JValue::Null],
-        )?;
-        if dialog.is_null_ref() {
-            return Err(failure(vm, "fragment did not create a dialog"));
-        }
+        let dialog = if get(vm, fragment, "showsDialog") == JValue::Int(0) {
+            JValue::Null
+        } else {
+            let value = invoke(
+                vm,
+                fragment,
+                "onCreateDialog",
+                "(Landroid/os/Bundle;)Landroid/app/Dialog;",
+                vec![JValue::Null],
+            )?;
+            if value.is_null_ref() {
+                return Err(failure(vm, "fragment did not create a dialog"));
+            }
+            value
+        };
         set(vm, fragment, "dialogInstance", dialog);
         let inflater = allocate(vm, "Landroid/view/LayoutInflater;")?;
         let root = invoke(vm, fragment, "onCreateView",
@@ -91,7 +95,7 @@ fn show(vm: &mut Vm, a: &[JValue]) -> R {
             transactions::created(vm, fragment, root)?;
         }
         invoke(vm, dialog, "show", "()V", vec![])?;
-        invoke(vm, fragment, "onStart", "()V", vec![])
+        transactions::resume(vm, fragment)
     })();
     if let Err(error) = result {
         // A host without a renderer must not report a visible or attached dialog.
@@ -112,7 +116,17 @@ fn show(vm: &mut Vm, a: &[JValue]) -> R {
 
 fn dismiss(vm: &mut Vm, a: &[JValue]) -> R {
     let dialog = get(vm, a[0], "dialogInstance");
-    if !dialog.is_null_ref() {
+    if dialog.is_null_ref()
+        && get(vm, a[0], "showsDialog") == JValue::Int(0)
+        && !get(vm, a[0], "parentFragmentManager").is_null_ref()
+    {
+        let has_view = !get(vm, a[0], "fragmentView").is_null_ref();
+        transactions::detach(vm, a[0])?;
+        if has_view {
+            invoke(vm, a[0], "onDestroyView", "()V", vec![])?;
+        }
+        invoke(vm, a[0], "onDestroy", "()V", vec![])?;
+    } else if !dialog.is_null_ref() {
         set(vm, a[0], "dialogInstance", JValue::Null);
         transactions::detach(vm, a[0])?;
         invoke(vm, dialog, "dismiss", "()V", vec![])?;

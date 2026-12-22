@@ -33,64 +33,87 @@ pub(in crate::custom_settings) fn install_manager(vm: &mut Vm) -> Result<(), Str
             },
         )?;
     }
-    register_methods(vm, fragment, true, &[
-        ("requireView", "()Landroid/view/View;", |vm, a| {
-            let root = get(vm, a[0], "fragmentView");
-            if root.is_null_ref() {
-                return Err(failure(vm, "fragment has no view"));
-            }
-            Ok(root)
-        }),
-        ("getParentFragmentManager", "()Landroidx/fragment/app/FragmentManager;", |vm, a| {
-            let manager = get(vm, a[0], "parentFragmentManager");
-            if manager.is_null_ref() {
-                return Err(failure(vm, "fragment is not attached"));
-            }
-            Ok(manager)
-        }),
-        ("getParentFragment", "()Landroidx/fragment/app/Fragment;", |vm, a| {
-            let manager = get(vm, a[0], "parentFragmentManager");
-            let parent = get(vm, manager, "owner");
-            if parent.is_null_ref() {
-                return Ok(JValue::Null);
-            }
-            let class = vm.arena.objects[parent.as_obj() as usize].class;
-            let base = vm
-                .ensure_class_by_desc("Landroidx/fragment/app/Fragment;")
-                .map_err(NatErr::Fatal)?;
-            Ok(if vm.is_assignable(class, base).map_err(NatErr::Fatal)? {
-                parent
-            } else {
-                JValue::Null
-            })
-        }),
-    ])?;
-    register_methods(vm, "Landroidx/fragment/app/Fragment;", true, &[
-        ("onCreate", "(Landroid/os/Bundle;)V", |vm, a| {
-            set(vm, a[0], "savedInstanceState", a[1]);
-            set(vm, a[0], "created", JValue::Int(1));
-            Ok(JValue::Null)
-        }),
-        ("startActivity", "(Landroid/content/Intent;)V", |vm, a| {
-            let owner = invoke(
-                vm,
-                a[0],
-                "requireContext",
-                "()Landroid/content/Context;",
-                vec![],
-            )?;
-            if owner.is_null_ref() {
-                return Err(failure(vm, "fragment has no activity"));
-            }
-            invoke(
-                vm,
-                owner,
-                "startActivity",
-                "(Landroid/content/Intent;)V",
-                vec![a[1]],
-            )
-        }),
-    ])?;
+    register_methods(
+        vm,
+        fragment,
+        true,
+        &[
+            (
+                "getChildFragmentManager",
+                "()Landroidx/fragment/app/FragmentManager;",
+                fragment_manager,
+            ),
+            ("requireView", "()Landroid/view/View;", |vm, a| {
+                let root = get(vm, a[0], "fragmentView");
+                if root.is_null_ref() {
+                    return Err(failure(vm, "fragment has no view"));
+                }
+                Ok(root)
+            }),
+            (
+                "getParentFragmentManager",
+                "()Landroidx/fragment/app/FragmentManager;",
+                |vm, a| {
+                    let manager = get(vm, a[0], "parentFragmentManager");
+                    if manager.is_null_ref() {
+                        return Err(failure(vm, "fragment is not attached"));
+                    }
+                    Ok(manager)
+                },
+            ),
+            (
+                "getParentFragment",
+                "()Landroidx/fragment/app/Fragment;",
+                |vm, a| {
+                    let manager = get(vm, a[0], "parentFragmentManager");
+                    let parent = get(vm, manager, "owner");
+                    if parent.is_null_ref() {
+                        return Ok(JValue::Null);
+                    }
+                    let class = vm.arena.objects[parent.as_obj() as usize].class;
+                    let base = vm
+                        .ensure_class_by_desc("Landroidx/fragment/app/Fragment;")
+                        .map_err(NatErr::Fatal)?;
+                    Ok(if vm.is_assignable(class, base).map_err(NatErr::Fatal)? {
+                        parent
+                    } else {
+                        JValue::Null
+                    })
+                },
+            ),
+        ],
+    )?;
+    register_methods(
+        vm,
+        "Landroidx/fragment/app/Fragment;",
+        true,
+        &[
+            ("onCreate", "(Landroid/os/Bundle;)V", |vm, a| {
+                set(vm, a[0], "savedInstanceState", a[1]);
+                set(vm, a[0], "created", JValue::Int(1));
+                Ok(JValue::Null)
+            }),
+            ("startActivity", "(Landroid/content/Intent;)V", |vm, a| {
+                let owner = invoke(
+                    vm,
+                    a[0],
+                    "requireContext",
+                    "()Landroid/content/Context;",
+                    vec![],
+                )?;
+                if owner.is_null_ref() {
+                    return Err(failure(vm, "fragment has no activity"));
+                }
+                invoke(
+                    vm,
+                    owner,
+                    "startActivity",
+                    "(Landroid/content/Intent;)V",
+                    vec![a[1]],
+                )
+            }),
+        ],
+    )?;
     register(
         vm,
         "Landroidx/fragment/app/FragmentActivity;",
@@ -128,7 +151,7 @@ fn fragment_manager(vm: &mut Vm, args: &[JValue]) -> R {
     if !existing.is_null_ref() {
         return Ok(existing);
     }
-    let manager = new(vm, "Landroidx/fragment/app/FragmentManager;")?;
+    let manager = allocate(vm, "Landroidx/fragment/app/FragmentManager;")?;
     set(vm, manager, "owner", owner);
     set(vm, owner, "fragmentManager", manager);
     Ok(manager)
@@ -155,13 +178,17 @@ fn present_fragment(vm: &mut Vm, fragment: JValue) -> R {
         "(Landroid/os/Bundle;)V",
         vec![JValue::Null],
     )?;
-    let dialog = invoke(
-        vm,
-        fragment,
-        "onCreateDialog",
-        "(Landroid/os/Bundle;)Landroid/app/Dialog;",
-        vec![JValue::Null],
-    )?;
+    let dialog = if get(vm, fragment, "showsDialog") == JValue::Int(0) {
+        JValue::Null
+    } else {
+        invoke(
+            vm,
+            fragment,
+            "onCreateDialog",
+            "(Landroid/os/Bundle;)Landroid/app/Dialog;",
+            vec![JValue::Null],
+        )?
+    };
     set(vm, fragment, "dialogInstance", dialog);
     set(vm, dialog, "fragmentOwner", fragment);
     let inflater = new(vm, "Landroid/view/LayoutInflater;")?;
@@ -184,7 +211,7 @@ fn present_fragment(vm: &mut Vm, fragment: JValue) -> R {
     } else {
         return Err(failure(vm, "fragment did not create a dialog or view"));
     }
-    invoke(vm, fragment, "onStart", "()V", vec![])?;
+    transactions::resume(vm, fragment)?;
     Ok(JValue::Null)
 }
 
@@ -216,23 +243,36 @@ pub(super) fn install_fragment_types(vm: &mut Vm) -> Result<(), String> {
         ("getView", "()Landroid/view/View;", |vm, a| Ok(get(vm, a[0], "fragmentView"))),
     ])?;
 
-    register_methods(vm, "Landroidx/fragment/app/DialogFragment;", true, &[
-        ("getTheme", "()I", |vm, a| Ok(JValue::Int(get(vm, a[0], "dialogTheme").as_int()))),
-        ("setStyle", "(II)V", |vm, a| {
-            // STYLE_NO_FRAME and STYLE_NO_INPUT default to android.R.style.Theme_Panel.
-            if a[2].as_int() != 0 {
-                set(vm, a[0], "dialogTheme", a[2]);
-            } else if matches!(a[1].as_int(), 2 | 3) {
-                set(vm, a[0], "dialogTheme", JValue::Int(16_973_913));
-            }
-            Ok(JValue::Null)
-        }),
-        ("getDialog", "()Landroid/app/Dialog;", |vm, a| Ok(get(vm, a[0], "dialogInstance"))),
-        ("<init>", "()V", noop),
-        ("dismiss", "()V", dismiss),
-        ("dismissAllowingStateLoss", "()V", dismiss),
-        ("show", "(Landroidx/fragment/app/FragmentManager;Ljava/lang/String;)V", fragment_show),
-    ])?;
+    register_methods(
+        vm,
+        "Landroidx/fragment/app/DialogFragment;",
+        true,
+        &[
+            ("getTheme", "()I", |vm, a| {
+                Ok(JValue::Int(get(vm, a[0], "dialogTheme").as_int()))
+            }),
+            ("setStyle", "(II)V", |vm, a| {
+                // STYLE_NO_FRAME and STYLE_NO_INPUT default to android.R.style.Theme_Panel.
+                if a[2].as_int() != 0 {
+                    set(vm, a[0], "dialogTheme", a[2]);
+                } else if matches!(a[1].as_int(), 2 | 3) {
+                    set(vm, a[0], "dialogTheme", JValue::Int(16_973_913));
+                }
+                Ok(JValue::Null)
+            }),
+            ("getDialog", "()Landroid/app/Dialog;", |vm, a| {
+                Ok(get(vm, a[0], "dialogInstance"))
+            }),
+            ("<init>", "()V", noop),
+            ("dismiss", "()V", dismiss),
+            ("dismissAllowingStateLoss", "()V", dismiss),
+            (
+                "show",
+                "(Landroidx/fragment/app/FragmentManager;Ljava/lang/String;)V",
+                fragment_show,
+            ),
+        ],
+    )?;
     register(
         vm,
         "Landroidx/fragment/app/Fragment;",
@@ -246,15 +286,36 @@ pub(super) fn install_fragment_types(vm: &mut Vm) -> Result<(), String> {
 
 pub(super) fn install_fragment_methods(vm: &mut Vm) -> Result<(), String> {
     install_manager(vm)?;
-    register_methods(vm, "Landroidx/fragment/app/Fragment;", true, &[
-        ("getChildFragmentManager", "()Landroidx/fragment/app/FragmentManager;", fragment_manager),
-        ("getActivity", "()Landroidx/fragment/app/FragmentActivity;", activity),
-        ("getContext", "()Landroid/content/Context;", activity),
-        ("onViewCreated", "(Landroid/view/View;Landroid/os/Bundle;)V", noop),
-    ])?;
-    register_methods(vm, "Lcom/google/android/material/bottomsheet/BottomSheetDialogFragment;", true, &[
-        ("<init>", "()V", noop),
-        ("show", "(Landroidx/fragment/app/FragmentManager;Ljava/lang/String;)V", fragment_show),
-    ])?;
+    register_methods(
+        vm,
+        "Landroidx/fragment/app/Fragment;",
+        true,
+        &[
+            (
+                "getActivity",
+                "()Landroidx/fragment/app/FragmentActivity;",
+                activity,
+            ),
+            ("getContext", "()Landroid/content/Context;", activity),
+            (
+                "onViewCreated",
+                "(Landroid/view/View;Landroid/os/Bundle;)V",
+                noop,
+            ),
+        ],
+    )?;
+    register_methods(
+        vm,
+        "Lcom/google/android/material/bottomsheet/BottomSheetDialogFragment;",
+        true,
+        &[
+            ("<init>", "()V", noop),
+            (
+                "show",
+                "(Landroidx/fragment/app/FragmentManager;Ljava/lang/String;)V",
+                fragment_show,
+            ),
+        ],
+    )?;
     Ok(())
 }

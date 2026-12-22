@@ -187,7 +187,7 @@ fn lazy_backup_owners(
     let Some((index, _)) = vm.class_location(state) else {
         return Vec::new();
     };
-    let dex = vm.dexes[index as usize].clone();
+    let dex = vm.dex_arc(index).clone();
     let mut owners = Vec::new();
     for method in dex.methods.iter() {
         if dex.strings.get(method.name as usize) != Some("setUrls") {

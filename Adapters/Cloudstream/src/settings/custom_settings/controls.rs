@@ -228,22 +228,6 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
     color_states::install(vm)?;
     register(
         vm,
-        TEXT,
-        "setTextColor",
-        "(Landroid/content/res/ColorStateList;)V",
-        true,
-        |vm, a| {
-            set(
-                vm,
-                a[0],
-                "textColor",
-                JValue::Int(get(vm, a[1], "defaultColor").as_int()),
-            );
-            Ok(JValue::Null)
-        },
-    )?;
-    register(
-        vm,
         "Landroidx/core/content/res/ResourcesCompat;",
         "getFont",
         "(Landroid/content/Context;I)Landroid/graphics/Typeface;",
@@ -257,28 +241,6 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
     register(vm,"Landroid/graphics/drawable/RippleDrawable;","<init>","(Landroid/content/res/ColorStateList;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",true,|vm,a|{
         set(vm,a[0],"colors",a[1]);set(vm,a[0],"content",a[2]);set(vm,a[0],"mask",a[3]);Ok(JValue::Null)
     })?;
-    let states = "Landroid/graphics/drawable/StateListDrawable;";
-    register(vm, states, "<init>", "()V", true, |vm, a| {
-        set(vm, a[0], "states", JValue::Null);
-        Ok(JValue::Null)
-    })?;
-    register(
-        vm,
-        states,
-        "addState",
-        "([ILandroid/graphics/drawable/Drawable;)V",
-        true,
-        |vm, a| {
-            let mut states = list(vm, get(vm, a[0], "states"));
-            if states.len() >= 256 {
-                return Err(failure(vm, "drawable state limit"));
-            }
-            states.extend_from_slice(&a[1..3]);
-            let values = array(vm, states)?;
-            set(vm, a[0], "states", values);
-            Ok(JValue::Null)
-        },
-    )?;
     register(vm, GROUP, "check", "(I)V", true, |vm, a| {
         check(vm, a[0], a[1])
     })?;
@@ -362,9 +324,6 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
         false,
         |_, a| Ok(dimension(a[0].as_int(), a[1])),
     )?;
-    register(vm, "Landroidx/core/content/res/ResourcesCompat;", "getDrawable",
-        "(Landroid/content/res/Resources;ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;", false,
-        |vm,a| invoke(vm,a[0],"getDrawable","(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;",a[1..].to_vec()))?;
     register(
         vm,
         "Landroid/view/View;",
@@ -395,6 +354,25 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
         true,
         |vm, a| Ok(JValue::Int(get(vm, a[0], "activated").as_int())),
     )?;
+    register(
+        vm,
+        "Landroid/widget/ImageView;",
+        "setImageResource",
+        "(I)V",
+        true,
+        |vm, a| {
+            set(vm, a[0], "imageResource", a[1]);
+            Ok(JValue::Null)
+        },
+    )?;
+    Ok(())
+}
+
+// Provider callbacks can construct styled browser prompts outside settings.
+pub(crate) fn install_typefaces(vm: &mut Vm) -> Result<(), String> {
+    register(vm, "Landroidx/core/content/res/ResourcesCompat;", "getDrawable",
+        "(Landroid/content/res/Resources;ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;", false,
+        |vm,a| invoke(vm,a[0],"getDrawable","(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;",a[1..].to_vec()))?;
     for sig in [
         "(I)Landroid/graphics/drawable/Drawable;",
         "(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;",
@@ -415,22 +393,7 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
             },
         )?;
     }
-    register(
-        vm,
-        "Landroid/widget/ImageView;",
-        "setImageResource",
-        "(I)V",
-        true,
-        |vm, a| {
-            set(vm, a[0], "imageResource", a[1]);
-            Ok(JValue::Null)
-        },
-    )?;
-    Ok(())
-}
 
-// Provider callbacks can construct styled browser prompts outside settings.
-pub(crate) fn install_typefaces(vm: &mut Vm) -> Result<(), String> {
     for sig in [
         "(Ljava/lang/String;I)Landroid/graphics/Typeface;",
         "(Landroid/graphics/Typeface;I)Landroid/graphics/Typeface;",

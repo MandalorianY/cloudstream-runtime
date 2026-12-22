@@ -16,6 +16,7 @@ fn init(vm: &mut Vm, a: &[JValue]) -> R {
     Ok(JValue::Null)
 }
 fn title(vm: &mut Vm, a: &[JValue]) -> R {
+    if get(vm,a[0],"noTitle")==JValue::Int(1){return Ok(a[0])}
     let value = resources::resolve_text(vm, a[1]);
     set(vm, a[0], "text", value);
     Ok(a[0])
@@ -35,22 +36,20 @@ fn set_content_view(vm: &mut Vm, a: &[JValue]) -> R {
     if let Some(&params) = a.get(2) {
         set(vm, a[1], "params", params);
     }
+    for old in list(vm,get(vm,a[0],"children")){
+        if get(vm,old,"viewParent")==a[0]{set(vm,old,"viewParent",JValue::Null);}
+    }
     set(vm, a[0], "children", JValue::Null);
     add(vm, a[0], a[1])
 }
-pub(super) fn request_window_feature(_: &mut Vm, _: &[JValue]) -> R {
-    // The host renderer controls window chrome.
-    Ok(JValue::Int(0))
+pub(super) fn request_window_feature(vm: &mut Vm, a: &[JValue]) -> R {
+    if a[1].as_int()!=1 || get(vm,a[0],"created")==JValue::Int(1){return Ok(JValue::Int(0))}
+    set(vm,a[0],"noTitle",JValue::Int(1));
+    set(vm,a[0],"text",JValue::Null);
+    Ok(JValue::Int(1))
 }
-fn show(vm: &mut Vm, a: &[JValue]) -> R {
-    let value = if vm
-        .class_desc_str(vm.arena.objects[a[0].as_obj() as usize].class)
-        .ends_with("$Builder")
-    {
-        create(vm, a)?
-    } else {
-        a[0]
-    };
+fn ensure_created(vm: &mut Vm, a: &[JValue]) -> R {
+    let value = a[0];
     if get(vm, value, "created") != JValue::Int(1) {
         set(vm, value, "created", JValue::Int(1));
         if let Err(error) = invoke(
@@ -64,9 +63,28 @@ fn show(vm: &mut Vm, a: &[JValue]) -> R {
             return Err(error);
         }
     }
+    Ok(JValue::Null)
+}
+fn show(vm: &mut Vm, a: &[JValue]) -> R {
+    let value = if vm
+        .class_desc_str(vm.arena.objects[a[0].as_obj() as usize].class)
+        .ends_with("$Builder")
+    {
+        create(vm, a)?
+    } else {
+        a[0]
+    };
+    ensure_created(vm, &[value])?;
     screen(vm, value)?;
     if get(vm, value, "shown") != JValue::Int(1) {
         set(vm, value, "shown", JValue::Int(1));
+        if sheets::is_sheet(vm, value)? {
+            if let Err(error) = invoke(vm, value, "onAttachedToWindow", "()V", vec![]) {
+                let _ = dismiss(vm, &[value]);
+                return Err(error);
+            }
+            if get(vm, value, "shown") != JValue::Int(1) { return Ok(value); }
+        }
         invoke(
             vm,
             get(vm, value, "onShow"),
@@ -85,6 +103,16 @@ fn create(vm: &mut Vm, a: &[JValue]) -> R {
     let value = new(vm, &class)?;
     vm.arena.objects[value.as_obj() as usize].native =
         vm.arena.objects[a[0].as_obj() as usize].native.clone();
+    let custom = get(vm, value, "customTitle");
+    if !custom.is_null_ref() {
+        let children = list(vm, get(vm, value, "children"));
+        set(vm, value, "children", JValue::Null);
+        set(vm, value, "text", JValue::Null);
+        add(vm, value, custom)?;
+        for child in children {
+            add(vm, value, child)?;
+        }
+    }
     for child in list(vm, get(vm, value, "children")) {
         if get(vm, child, "dialog") == a[0] {
             set(vm, child, "dialog", value);
@@ -104,7 +132,11 @@ pub fn dismiss(vm: &mut Vm, a: &[JValue]) -> R {
     } else {
         a[0]
     };
+    let was_shown = get(vm, target, "shown") == JValue::Int(1);
     set(vm, target, "shown", JValue::Int(0));
+    if was_shown && sheets::is_sheet(vm, target)? {
+        invoke(vm, target, "onDetachedFromWindow", "()V", vec![])?;
+    }
     super::transactions::detach(vm, get(vm, target, "fragmentOwner"))?;
     let previous = get(vm, target, "previous");
     let active = vm.classes[root as usize].statics[1];
@@ -319,7 +351,24 @@ fn toast(vm: &mut Vm, a: &[JValue]) -> R {
     set(vm, value, "text", text);
     Ok(value)
 }
+fn toast_cancel(vm: &mut Vm, a: &[JValue]) -> R {
+    let dialog = get(vm, a[0], "toastDialog");
+    if !dialog.is_null_ref() {
+        dismiss(vm, &[dialog])?;
+        set(vm, a[0], "toastDialog", JValue::Null);
+    }
+    let owner = get(vm, a[0], "toastOwner");
+    if !owner.is_null_ref() && get(vm, owner, "toast") == a[0] {
+        if get(vm, owner, "error") == get(vm, a[0], "text") {
+            set(vm, owner, "error", JValue::Null);
+        }
+        set(vm, owner, "toast", JValue::Null);
+    }
+    set(vm, a[0], "toastOwner", JValue::Null);
+    Ok(JValue::Null)
+}
 fn toast_show(vm: &mut Vm, a: &[JValue]) -> R {
+    toast_cancel(vm, a)?;
     let root = roots(vm)?;
     let current = vm.classes[root as usize].statics[1];
     if current.is_null_ref() {
@@ -329,8 +378,11 @@ fn toast_show(vm: &mut Vm, a: &[JValue]) -> R {
         add(vm, dialog, label)?;
         let title = vm.alloc_string("OK");
         button(vm, &[dialog, title, JValue::Null], -1)?;
+        set(vm, a[0], "toastDialog", dialog);
         screen(vm, dialog)?;
     } else {
+        set(vm, a[0], "toastOwner", current);
+        set(vm, current, "toast", a[0]);
         set(vm, current, "error", get(vm, a[0], "text"));
     }
     Ok(JValue::Null)
@@ -360,14 +412,23 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
     back::install(vm)?;
     fragments::install_fragment_types(vm)?;
     document_results::install(vm)?;
-    register_methods(vm, "Landroid/widget/Toast;", false, &[
-        (
-            "makeText",
-            "(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;",
-            toast,
-        ),
-        ("makeText", "(Landroid/content/Context;II)Landroid/widget/Toast;", toast),
-    ])?;
+    register_methods(
+        vm,
+        "Landroid/widget/Toast;",
+        false,
+        &[
+            (
+                "makeText",
+                "(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;",
+                toast,
+            ),
+            (
+                "makeText",
+                "(Landroid/content/Context;II)Landroid/widget/Toast;",
+                toast,
+            ),
+        ],
+    )?;
     register(
         vm,
         "Landroid/widget/Toast;",
@@ -375,6 +436,14 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         "()V",
         true,
         toast_show,
+    )?;
+    register(
+        vm,
+        "Landroid/widget/Toast;",
+        "cancel",
+        "()V",
+        true,
+        toast_cancel,
     )?;
     for (class, parent) in [
         ("Landroid/app/AlertDialog$Builder;", "Ljava/lang/Object;"),
@@ -407,6 +476,9 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
                 ("<init>", "(Landroid/content/Context;I)V", |vm,a| {
                     component_init(vm,a)?;
                     set(vm,a[0],"themeId",a[2]); Ok(JValue::Null)
+                }),
+                ("setCustomTitle",concat!("(Landroid/view/View;)", $class),|vm,a|{
+                    set(vm,a[0],"customTitle",a[1]); Ok(a[0])
                 }),
                 ("setTitle", concat!("(Ljava/lang/CharSequence;)", $class), title),
                 ("setCancelable", concat!("(Z)", $class), |vm,a| {
@@ -492,6 +564,7 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
         "(Landroid/content/Context;I)V",
     ] {
         register(vm, dialog, "<init>", sig, true, component_init)?;
+        register(vm, "Landroidx/appcompat/app/AppCompatDialog;", "<init>", sig, true, component_init)?;
     }
     register_methods(vm, dialog, true, &[
         ("getContext", "()Landroid/content/Context;", component_context),
@@ -541,6 +614,7 @@ pub fn install(vm: &mut Vm) -> Result<(), String> {
             set(vm, a[0], "onKey", a[1]);
             Ok(JValue::Null)
         }),
+        ("create", "()V", ensure_created),
         ("show", "()V", show),
         ("dismiss", "()V", component_dismiss),
         (

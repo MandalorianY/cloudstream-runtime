@@ -1,6 +1,8 @@
 //! Guest jobs belong to the lifecycle, not to the app or a shared dispatcher.
 use super::*;
 
+mod observers;
+
 const OWNER: &str = "Landroidx/lifecycle/LifecycleOwner;";
 const VIEW: &str = "Ldexvm/internal/FragmentViewOwner;";
 const SCOPE: &str = "Landroidx/lifecycle/LifecycleCoroutineScope;";
@@ -84,11 +86,14 @@ pub(super) fn destroy(vm: &mut Vm, owner: JValue) -> R {
     let lifecycle = host_events::lifecycle(vm, &[owner])?;
     if get(vm, lifecycle, "destroyed") != JValue::Int(1) {
         set(vm, lifecycle, "destroyed", JValue::Int(1));
+        // Guest callbacks may throw. Always detach subscriptions and cancel jobs.
+        let result = observers::destroy(vm, lifecycle);
         live_data::destroy(vm, lifecycle)?;
         let current = get(vm, lifecycle, "scope");
         if !current.is_null_ref() {
             cancel(vm, current)?;
         }
+        result?;
     }
     Ok(JValue::Null)
 }
@@ -106,6 +111,7 @@ pub(super) fn destroy_view(vm: &mut Vm, fragment: JValue) -> R {
 pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
     vm.define_host_class("Landroidx/lifecycle/Lifecycle;")
         .map_err(|e| e.to_string())?;
+    observers::install(vm)?;
     live_data::install(vm)?;
     let owner = vm.ensure_class_by_desc(OWNER).map_err(|e| e.to_string())?;
     for desc in [FRAGMENT, "Landroidx/fragment/app/FragmentActivity;", VIEW] {
@@ -175,3 +181,6 @@ fn view_jobs_cancel_without_cancelling_fragment_or_peer() {
     assert_eq!(active(&mut vm, b), JValue::Int(0));
     assert_eq!(active(&mut vm, c), JValue::Int(1));
 }
+
+#[cfg(test)]
+mod observer_tests;

@@ -118,6 +118,61 @@ pub(super) fn install_containers(vm: &mut Vm) -> Result<(), String> {
         })
     })?;
     let nested = "Landroidx/core/widget/NestedScrollView;";
+    for class in [nested, "Landroid/widget/ScrollView;"] {
+        // The semantic tree has no animation clock. Deliver the final position and listener change together.
+        register_methods(
+            vm,
+            class,
+            true,
+            &[
+                ("scrollTo", "(II)V", scroll_to),
+                ("smoothScrollTo", "(II)V", scroll_to),
+                ("fullScroll", "(I)Z", |vm, a| {
+                    let view = a[0];
+                    let height = view_dimension(vm, view, "height")?.as_int();
+                    let mut end = 0;
+                    for child in list(vm, get(vm, view, "children")) {
+                        end = end.max(
+                            view_dimension(vm, child, "height")?
+                                .as_int()
+                                .saturating_sub(height),
+                        );
+                    }
+                    let target = match a[1].as_int() {
+                        33 => 0,
+                        130 => end,
+                        _ => return Ok(JValue::Int(0)),
+                    };
+                    let old = get(vm, view, "scrollY").as_int();
+                    scroll_to(
+                        vm,
+                        &[
+                            view,
+                            JValue::Int(get(vm, view, "scrollX").as_int()),
+                            JValue::Int(target),
+                        ],
+                    )?;
+                    Ok(JValue::Int((target != old).into()))
+                }),
+            ],
+        )?;
+    }
+    register_methods(
+        vm,
+        nested,
+        true,
+        &[
+            ("setNestedScrollingEnabled", "(Z)V", |vm, a| {
+                set(vm, a[0], "nestedScrolling", a[1]);
+                Ok(JValue::Null)
+            }),
+            ("isNestedScrollingEnabled", "()Z", |vm, a| {
+                Ok(JValue::Int(
+                    (get(vm, a[0], "nestedScrolling") != JValue::Int(0)).into(),
+                ))
+            }),
+        ],
+    )?;
     register(vm, nested, "setFillViewport", "(Z)V", true, |vm, a| {
         set(vm, a[0], "fillViewport", a[1]);
         Ok(JValue::Null)
@@ -167,7 +222,6 @@ pub(super) fn install_containers(vm: &mut Vm) -> Result<(), String> {
             "(Landroid/widget/CompoundButton$OnCheckedChangeListener;)V",
             checked_listener,
         ),
-        ("setButtonTintList", "(Landroid/content/res/ColorStateList;)V", noop),
     ])?;
     install_layout_params(vm)?;
     register(

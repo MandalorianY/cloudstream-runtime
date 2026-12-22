@@ -5,6 +5,7 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
     let view = "Landroid/view/View;";
     super::accessibility::install(vm)?;
     super::observer::install(vm)?;
+    focus::install(vm)?;
     const CONFIG: &str = "Landroid/view/ViewConfiguration;";
     register(vm, CONFIG, "get", "(Landroid/content/Context;)Landroid/view/ViewConfiguration;", false, |vm, _| {
         allocate(vm, CONFIG)
@@ -27,6 +28,7 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
             click_set,
         ),
         ("performClick", "()Z", click),
+        ("callOnClick", "()Z", call_on_click),
         (
             "setOnLongClickListener",
             "(Landroid/view/View$OnLongClickListener;)V",
@@ -124,8 +126,6 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
             )))
         }),
         ("setFocusable", "(Z)V", noop),
-        // The native renderer owns focus. Projected Android views have no input focus.
-        ("hasFocus", "()Z", |_, _| Ok(JValue::Int(0))),
         // Layout is deferred to the host. A view has zero measured size until measure().
         ("getWidth", "()I", |vm, a| view_dimension(vm, a[0], "width")),
         ("getHeight", "()I", |vm, a| view_dimension(vm, a[0], "height")),
@@ -305,11 +305,6 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
         ("getScrollY", "()I", |vm, a| {
             Ok(JValue::Int(get(vm, a[0], "scrollY").as_int()))
         }),
-        (
-            "setOnFocusChangeListener",
-            "(Landroid/view/View$OnFocusChangeListener;)V",
-            noop,
-        ),
         ("setVisibility", "(I)V", visibility),
     ])?;
     register(

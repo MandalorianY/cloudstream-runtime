@@ -251,11 +251,11 @@ fn set_completion_adapter(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn show_autocomplete(vm: &mut Vm, args: &[JValue]) -> R {
-    show_choices(vm, args[0])?;
+    show_choices(vm, args[0], None)?;
     Ok(JValue::Null)
 }
 
-fn show_choices(vm: &mut Vm, control: JValue) -> R {
+fn show_choices(vm: &mut Vm, control: JValue, prefix: Option<&str>) -> R {
     let completion = is_autocomplete(vm, control);
     let adapter = if completion {
         if !has_autocomplete_choices(vm, control) {
@@ -281,12 +281,17 @@ fn show_choices(vm: &mut Vm, control: JValue) -> R {
     let selected = if completion { JValue::Int(-1) } else { position(vm, &[control])? };
     for index in 0..count {
         let index = JValue::Int(index);
-        let button = new(vm, "Landroid/widget/Button;")?;
-        string(vm, button, "kind", "choice");
         let label = if completion {
             let item = item(vm, adapter, index)?;
-            set(vm, button, "completionSource", adapter);
-            item_text(vm, item)?
+            let label = item_text(vm, item)?;
+            if let Some(prefix) = prefix {
+                let candidate = text(vm, label).to_lowercase();
+                if !candidate.split_whitespace().any(|word| word.starts_with(prefix))
+                    && !candidate.starts_with(prefix) {
+                    continue;
+                }
+            }
+            label
         } else {
             let view = invoke(
                 vm,
@@ -303,6 +308,11 @@ fn show_choices(vm: &mut Vm, control: JValue) -> R {
                 label
             }
         };
+        let button = new(vm, "Landroid/widget/Button;")?;
+        string(vm, button, "kind", "choice");
+        if completion {
+            set(vm, button, "completionSource", adapter);
+        }
         set(vm, button, "text", label);
         set(
             vm,
@@ -314,6 +324,9 @@ fn show_choices(vm: &mut Vm, control: JValue) -> R {
         set(vm, button, "choiceDialog", dialog);
         set(vm, button, "choicePosition", index);
         add(vm, dialog, button)?;
+    }
+    if completion && get(vm, dialog, "children").is_null_ref() {
+        return Ok(JValue::Int(0));
     }
     screen(vm, dialog)?;
     if completion {
@@ -359,15 +372,12 @@ pub(super) fn click(vm: &mut Vm, control: JValue) -> Option<R> {
         return Some(choose(vm, owner, control));
     }
     if matches!(get(vm, control, "selection"), JValue::Int(_)) {
-        return Some(show_choices(vm, control));
+        return Some(show_choices(vm, control, None));
     }
     None
 }
 
 pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
-    let class = vm.define_host_class(AUTOCOMPLETE).map_err(|error| error.to_string())?;
-    let editor = vm.ensure_class_by_desc("Landroid/widget/EditText;").map_err(|error| error.to_string())?;
-    vm.classes[class as usize].superclass = Some(editor);
     register_methods(vm, AUTOCOMPLETE, true, &[
         ("<init>", "(Landroid/content/Context;)V", autocomplete_init),
         ("setThreshold", "(I)V", |vm, args| {
@@ -383,6 +393,24 @@ pub(super) fn install(vm: &mut Vm) -> Result<(), String> {
             Ok(get(vm, args[0], "completionAdapter"))
         }),
         ("showDropDown", "()V", show_autocomplete),
+        ("dismissDropDown", "()V", |vm, a| dismiss_autocomplete(vm, a[0])),
+        ("setText", "(Ljava/lang/CharSequence;Z)V", |vm, a| {
+            widgets::set_text(vm, &a[..2])?;
+            // A programmatic change may narrow a visible popup. Don't open
+            // an unsolicited screen or change the adapter's source indices.
+            if !a[2].is_zero() && !get(vm, a[0], "completionDialog").is_null_ref() {
+                let prefix = text(vm, get(vm, a[0], "text"));
+                let threshold = match get(vm, a[0], "completionThreshold") {
+                    JValue::Int(value) => value as usize,
+                    _ => 2,
+                };
+                if prefix.encode_utf16().count() < threshold {
+                    return dismiss_autocomplete(vm, a[0]);
+                }
+                show_choices(vm, a[0], Some(&prefix.to_lowercase()))?;
+            }
+            Ok(JValue::Null)
+        }),
     ])?;
     for signature in [
         "(Landroid/content/Context;)V",

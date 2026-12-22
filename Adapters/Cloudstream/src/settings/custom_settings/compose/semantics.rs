@@ -25,7 +25,7 @@ pub(super) fn first_label(vm: &Vm, value: JValue, depth: usize) -> Option<JValue
         .find_map(|child| first_label(vm, child, depth + 1))
 }
 fn labels(vm: &Vm, value: JValue, depth: usize, output: &mut Vec<String>) {
-    if depth > 20 {
+    if depth > 20 || text(vm, get(vm, value, "kind")) == "password" {
         return;
     }
     let title = text(vm, get(vm, value, "text"));

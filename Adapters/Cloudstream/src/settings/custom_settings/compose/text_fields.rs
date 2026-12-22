@@ -34,8 +34,53 @@ pub(super) fn dispatch(
     })
 }
 
+fn control(vm: &mut Vm, parameters: &[&str], args: &[JValue]) -> R {
+    let param = |ty: &str| {
+        parameters
+            .iter()
+            .position(|&p| p == ty)
+            .and_then(|i| args.get(i))
+            .copied()
+            .unwrap_or(JValue::Null)
+    };
+    let visual = param("Landroidx/compose/ui/text/input/VisualTransformation;");
+    let keyboard = param("Landroidx/compose/foundation/text/KeyboardOptions;");
+    let secret = matches!(get(vm, keyboard, "keyboardType"), JValue::Int(7 | 8))
+        || matches!(visual,JValue::Obj(id) if vm.class_desc_str(vm.arena.objects[id as usize].class) == "androidx.compose.ui.text.input.PasswordVisualTransformation");
+    let control = widgets::control(vm, if secret { "password" } else { "text" })?;
+    set(
+        vm,
+        control,
+        "textFieldColors",
+        param("Landroidx/compose/material3/TextFieldColors;"),
+    );
+    // Value and state overloads both put enabled and readOnly immediately
+    // after the modifier. The trailing mask controls their default values.
+    if let Some(i) = parameters
+        .iter()
+        .position(|&p| p == "Landroidx/compose/ui/Modifier;")
+    {
+        if parameters.get(i + 1..i + 3) == Some(&["Z", "Z"][..]) && i < 29 {
+            let defaults = args.last().map_or(0, |v| v.as_int());
+            let enabled = defaults & (1 << (i + 1)) != 0 || args[i + 1].truthy();
+            let readonly = defaults & (1 << (i + 2)) == 0 && args[i + 2].truthy();
+            set(
+                vm,
+                control,
+                "enabled",
+                JValue::Int(i32::from(enabled && !readonly)),
+            );
+        }
+    }
+    let modifier = param("Landroidx/compose/ui/Modifier;");
+    for key in ["onPreviewKeyEvent", "onFocusChanged"] {
+        set(vm, control, key, get(vm, modifier, key));
+    }
+    Ok(control)
+}
+
 fn value_field(vm: &mut Vm, parameters: &[&str], args: &[JValue]) -> R {
-    let control = widgets::control(vm, "text")?;
+    let control = control(vm, parameters, args)?;
     set(vm, control, "text", args[0]);
     set(vm, control, "composeChange", args[1]);
     set(vm, control, "composeCallback", JValue::Int(1));
@@ -67,7 +112,7 @@ fn remember(vm: &mut Vm, initial: JValue) -> R {
 }
 
 fn field(vm: &mut Vm, parameters: &[&str], args: &[JValue]) -> R {
-    let control = widgets::control(vm, "text")?;
+    let control = control(vm, parameters, args)?;
     set(vm, control, "state", args[0]);
     set(vm, control, "text", get(vm, args[0], "value"));
     set(vm, control, "composeCallback", JValue::Int(1));
@@ -119,6 +164,9 @@ pub(super) fn edit(vm: &mut Vm, control: JValue, action: &Value) -> R {
         .as_str()
         .filter(|value| value.len() <= 8192)
         .ok_or_else(|| failure(vm, "invalid settings text"))?;
+    if !get(vm, control, "sliderMin").is_null_ref() {
+        return slider::edit(vm, control, text);
+    }
     let value = vm.alloc_string(text);
     let on_change = get(vm, control, "composeChange");
     if !on_change.is_null_ref() {

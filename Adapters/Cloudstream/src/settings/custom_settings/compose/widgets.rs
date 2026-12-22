@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn control(vm: &mut Vm, kind: &str) -> R {
     let c = composer(vm)?;
-    let value = new(vm, "Landroid/view/View;")?;
+    let value = node_value(vm, "Landroid/view/View;")?;
     string(vm, value, "kind", kind);
     set(vm, value, "orientation", JValue::Int(1));
     set(vm, value, "composeView", get(vm, c, "view"));
@@ -65,6 +65,15 @@ pub(super) fn dispatch(
             }
             return Ok(JValue::Null);
         }
+        if name == "Icon-ww6aTOc" && a.len() == 7 && !a[1].is_null_ref() {
+            let icon = control(vm, "label")?;
+            set(vm, icon, "text", a[1]);
+            set(vm, icon, "imageVector", a[0]);
+            for key in ["click", "composeCallback"] {
+                set(vm, icon, key, get(vm, a[2], key));
+            }
+            return Ok(JValue::Null);
+        }
         if name.starts_with("Icon-") || name == "Icon" || name.starts_with("HorizontalDivider") {
             return Ok(JValue::Null);
         }
@@ -74,6 +83,11 @@ pub(super) fn dispatch(
             }
             let radio = name == "RadioButton";
             let value = control(vm, if radio { "choice" } else { "toggle" })?;
+            if let Some(i) = parameters.iter().position(|&p| {
+                p == "Landroidx/compose/foundation/interaction/MutableInteractionSource;"
+            }) {
+                set(vm, value, "interactionSource", a[i]);
+            }
             set(vm, value, "checked", a[0]);
             set(
                 vm,
@@ -92,6 +106,12 @@ pub(super) fn dispatch(
         }
         if ["Button", "OutlinedButton", "TextButton", "IconButton"].contains(&name) {
             let value = control(vm, "button")?;
+            if let Some(i) = parameters
+                .iter()
+                .position(|&p| p == "Landroidx/compose/material3/ButtonElevation;")
+            {
+                set(vm, value, "buttonElevation", a[i]);
+            }
             set(vm, value, "click", a[0]);
             set(vm, value, "composeCallback", JValue::Int(1));
             set(
