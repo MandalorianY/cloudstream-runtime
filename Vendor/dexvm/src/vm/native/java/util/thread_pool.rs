@@ -1,6 +1,9 @@
 //! Bounded Java executors drain guest work on the cooperative scheduler.
 
 use crate::vm::native::*;
+use crate::vm::object::ExecutorTask;
+
+const COMPLETION: &str = "Ljava/util/concurrent/ExecutorCompletionService;";
 
 const POOL: &str = "Ljava/util/concurrent/ThreadPoolExecutor;";
 const WORKER: &str = "Ldexvm/internal/ExecutorWorker;";
@@ -45,15 +48,19 @@ fn cached_thread_executor(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(pool)
 }
 
-fn executor(vm: &mut Vm, core: usize, maximum: usize, capacity: usize, keep_alive_ns: i64) -> R {
-    let queue = alloc(
+fn work_queue(vm: &mut Vm, capacity: usize) -> R {
+    alloc(
         vm,
         "Ljava/util/concurrent/LinkedBlockingQueue;",
         Native::BlockingQueue {
             items: Default::default(),
             capacity,
         },
-    )?;
+    )
+}
+
+fn executor(vm: &mut Vm, core: usize, maximum: usize, capacity: usize, keep_alive_ns: i64) -> R {
+    let queue = work_queue(vm, capacity)?;
     alloc(
         vm,
         POOL,
@@ -174,29 +181,84 @@ fn reject(vm: &mut Vm, rejection: JValue, runnable: JValue, pool: JValue) -> R {
     )
 }
 
+fn completion_init(vm: &mut Vm, args: &[JValue]) -> R {
+    if args[1].is_null_ref() {
+        return Err(npe(vm));
+    }
+    let queue = work_queue(vm, i32::MAX as usize)?;
+    initialize_receiver!(
+        vm,
+        args,
+        Native::CompletionService {
+            executor: args[1],
+            queue
+        }
+    )
+}
+
+fn poll_completion(vm: &mut Vm, args: &[JValue]) -> R {
+    require_payload!(vm, args[0] => Native::CompletionService { queue, .. });
+    inv_virt(
+        vm,
+        *queue,
+        "poll",
+        "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;",
+        &args[1..],
+    )
+}
+
 fn submit(vm: &mut Vm, args: &[JValue]) -> R {
     if args[1].is_null_ref() {
         return Err(npe(vm));
     }
+    let (executor, completion) = match payload(vm, args[0]) {
+        Some(Native::CompletionService { executor, queue }) => (*executor, *queue),
+        Some(Native::ThreadPool { .. }) => (args[0], JValue::Null),
+        _ => return Err(npe(vm)),
+    };
     let task = alloc(
         vm,
         FUTURE,
         Native::ExecutorFuture {
-            callable: args[1],
-            outcome: None,
+            state: ExecutorTask::Pending(args[1]),
+            completion,
         },
     )?;
-    execute(vm, &[args[0], task])?;
+    inv_virt(vm, executor, "execute", "(Ljava/lang/Runnable;)V", &[task])?;
     Ok(task)
+}
+
+fn publish(vm: &mut Vm, task: JValue) -> R {
+    require_payload!(mut vm, task => Native::ExecutorFuture { completion, .. });
+    // Disconnect before notifying: keeping a completed Future must not retain
+    // all subsequent completions or allow a second publication.
+    let queue = std::mem::replace(completion, JValue::Null);
+    if !queue.is_null_ref() {
+        inv_virt(vm, queue, "offer", "(Ljava/lang/Object;)Z", &[task])?;
+    }
+    crate::vm::scheduler::notify_for(vm, task.as_obj())?;
+    Ok(JValue::Null)
+}
+
+fn cancel(vm: &mut Vm, args: &[JValue]) -> R {
+    require_payload!(mut vm, args[0] => Native::ExecutorFuture { state, .. });
+    // Cooperative executors can withdraw queued work, not interrupt a
+    // currently executing guest frame.
+    if !matches!(state, ExecutorTask::Pending(_)) {
+        return Ok(JValue::Int(0));
+    }
+    *state = ExecutorTask::Cancelled;
+    publish(vm, args[0])?;
+    Ok(JValue::Int(1))
 }
 
 fn run_callable(vm: &mut Vm, args: &[JValue]) -> R {
     let task = args[0];
-    require_payload!(mut vm, task => Native::ExecutorFuture { callable, .. });
-    let callable = std::mem::replace(callable, JValue::Null);
-    if callable.is_null_ref() {
+    require_payload!(mut vm, task => Native::ExecutorFuture { state, .. });
+    let ExecutorTask::Pending(callable) = *state else {
         return Ok(JValue::Null);
-    }
+    };
+    *state = ExecutorTask::Running;
     vm.retain_native_values(&[callable]);
     let result = match inv_virt(vm, callable, "call", "()Ljava/lang/Object;", &[]) {
         Ok(value) => Ok(value),
@@ -205,11 +267,9 @@ fn run_callable(vm: &mut Vm, args: &[JValue]) -> R {
         }
         Err(error) => return Err(error),
     };
-    if let Some(Native::ExecutorFuture { outcome, .. }) = payload_mut(vm, task) {
-        *outcome = Some(result);
-    }
-    crate::vm::scheduler::notify_for(vm, task.as_obj())?;
-    Ok(JValue::Null)
+    require_payload!(mut vm, task => Native::ExecutorFuture { state, .. });
+    *state = ExecutorTask::Complete(result);
+    publish(vm, task)
 }
 
 fn get(vm: &mut Vm, args: &[JValue]) -> R {
@@ -227,11 +287,11 @@ fn get(vm: &mut Vm, args: &[JValue]) -> R {
     loop {
         match payload(vm, task) {
             Some(Native::ExecutorFuture {
-                outcome: Some(Ok(value)),
+                state: ExecutorTask::Complete(Ok(value)),
                 ..
             }) => return Ok(*value),
             Some(Native::ExecutorFuture {
-                outcome: Some(Err(exception)),
+                state: ExecutorTask::Complete(Err(exception)),
                 ..
             }) => {
                 let cause = JValue::Obj(*exception);
@@ -245,6 +305,16 @@ fn get(vm: &mut Vm, args: &[JValue]) -> R {
                     },
                 )?;
                 return Err(NatErr::Throw(exception.as_obj()));
+            }
+            Some(Native::ExecutorFuture {
+                state: ExecutorTask::Cancelled,
+                ..
+            }) => {
+                return Err(guest_exception(
+                    vm,
+                    "Ljava/util/concurrent/CancellationException;",
+                    "task cancelled",
+                ));
             }
             Some(Native::ExecutorFuture { .. })
                 if deadline.is_some_and(|end| Instant::now() >= end) =>
@@ -282,8 +352,8 @@ fn zero_timeout_polls_without_cancelling_the_future() {
         &mut vm,
         FUTURE,
         Native::ExecutorFuture {
-            callable: JValue::Null,
-            outcome: None,
+            state: ExecutorTask::Running,
+            completion: JValue::Null,
         },
     )
     .unwrap();
@@ -295,10 +365,10 @@ fn zero_timeout_polls_without_cancelling_the_future() {
         vm.class_desc_str(obj_class(&vm, id)),
         "java.util.concurrent.TimeoutException"
     );
-    let Some(Native::ExecutorFuture { outcome, .. }) = payload_mut(&mut vm, task) else {
+    let Some(Native::ExecutorFuture { state, .. }) = payload_mut(&mut vm, task) else {
         panic!("lost task");
     };
-    *outcome = Some(Ok(unit));
+    *state = ExecutorTask::Complete(Ok(unit));
     assert_eq!(get(&mut vm, &args).unwrap(), unit);
 }
 
@@ -361,7 +431,12 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         };
     [REJECTED] instance "<init>" "()V" => return_void;
     [WORKER] instance "run" "()V" => rooted_native!(run);
+    [COMPLETION]
+        instance "<init>" "(Ljava/util/concurrent/Executor;)V" => rooted_native!(completion_init);
+        instance "submit" "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;" => rooted_native!(submit);
+        instance "poll" "(JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/Future;" => rooted_native!(poll_completion);
     [FUTURE]
+        instance "cancel" "(Z)Z" => rooted_native!(cancel);
         instance "run" "()V" => rooted_native!(run_callable);
         instance "get" ["()Ljava/lang/Object;", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;"] => rooted_native!(get);
 };
@@ -437,3 +512,6 @@ mod fixed_pool_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod completion_tests;

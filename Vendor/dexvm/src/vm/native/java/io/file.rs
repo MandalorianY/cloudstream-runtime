@@ -11,6 +11,7 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "<init>" "(Ljava/lang/String;Ljava/lang/String;)V" => crate::vm::native::android::file_init_parent_strings;
         instance "mkdirs" "()Z" => crate::vm::native::android::file_mkdirs;
         instance "exists" "()Z" => crate::vm::native::android::file_exists;
+        instance "setLastModified" "(J)Z" => crate::vm::native::android::file_set_last_modified;
         instance "lastModified" "()J" => crate::vm::native::android::file_last_modified;
         instance "length" "()J" => crate::vm::native::android::file_length;
         instance "isDirectory" "()Z" => crate::vm::native::android::file_is_directory;

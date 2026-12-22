@@ -204,7 +204,10 @@ pub(super) fn document_matches(
     let doc = doc_of(vm, value)?;
     let ids = {
         let d = &*doc.document();
-        select_matches(d, d.root(), selector)
+        let root = payload(vm, value)
+            .and_then(element_id_of)
+            .map_or_else(|| d.root(), |id| node_ref_of(d, id));
+        select_matches(d, root, selector)
     };
     Ok((doc, ids))
 }

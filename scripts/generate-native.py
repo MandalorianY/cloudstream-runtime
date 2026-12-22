@@ -86,6 +86,10 @@ invocation_names = {
     "libraryBytes": ("LIBRARY_BYTES", "library"),
     "totalLibraryBytes": ("LIBRARIES_BYTES", "libraries"),
     "privatePathBytes": ("PATH_BYTES", None),
+    "httpRequestBytes": ("HTTP_REQUEST_BYTES", "httpRequestBytes"),
+    "identityParts": ("IDENTITY_PARTS", "identityParts"),
+    "identityPartBytes": ("IDENTITY_PART_BYTES", "identityPartBytes"),
+    "identityBytes": ("IDENTITY_BYTES", "identityBytes"),
 }
 swift_limits = "\nnonisolated enum RuntimeLimits {\n"
 for key, value in spec["invocationLimits"].items():
@@ -93,7 +97,8 @@ for key, value in spec["invocationLimits"].items():
     c += f"#define ER_MAX_{constant} {value}\n"
     r += f"pub const MAX_{constant}: usize = {value};\n"
     if swift_name is not None:
-        swift_limits += f"\tstatic let {swift_name} = {value:_}\n"
+        literal = f"{value:_}" if value >= 100_000 else str(value)
+        swift_limits += f"\tstatic let {swift_name} = {literal}\n"
 emit("Core/src/status.rs", r)
 swift += (
     "}\n\nnonisolated struct RuntimeServices: OptionSet {\n\tlet rawValue: UInt32\n"
@@ -159,7 +164,7 @@ def section(path, start, end, generated):
     emit(path, source[:i] + generated + source[j:])
 
 
-types.update(millis=("int64_t", "i64"), port=("uint16_t", "u16"))
+types.update(generation=("uint32_t", "u32"), millis=("int64_t", "i64"), port=("uint16_t", "u16"))
 c = "typedef struct {\n"
 r = note + "#[repr(C)]\npub struct HttpRequest {\n"
 for key, kind in spec["httpRequest"].items():

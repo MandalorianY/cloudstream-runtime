@@ -83,10 +83,10 @@ fn apple_registry_contract() {
         )
         .unwrap();
     }
-    assert_eq!(keys.lines().count(), 4463);
+    assert_eq!(keys.lines().count(), 5204);
     assert_eq!(
         fingerprint(keys),
-        "c3a15bc912562d75384be47ff08dce6dfbf333ed286529ab58abd8b01b857694"
+        "7b36e07192880245ccfd02161d8d722cada79626d51e601777e3cfc561c4341b"
     );
 
     let mut classes = String::new();
@@ -107,10 +107,10 @@ fn apple_registry_contract() {
             .unwrap();
         }
     }
-    assert_eq!(SHIM_CLASSES.len(), 993);
+    assert_eq!(SHIM_CLASSES.len(), 1142);
     assert_eq!(
         fingerprint(classes),
-        "068abfaaa84649cc58924b5c0753ab5ec233d6224dd4853bd6432414343c6d47"
+        "721f3a409f210de9a23d8279e301c0b42bdaa52af09864c1f646f3386fc6222d"
     );
 }
 

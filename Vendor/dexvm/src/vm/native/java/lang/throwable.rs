@@ -202,7 +202,11 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "getMethodName" "()Ljava/lang/String;" => trace_method;
         instance "getFileName" "()Ljava/lang/String;" => trace_file;
         instance "getLineNumber" "()I" => trace_line;
-    ["Ljava/io/EOFException;"] instance "<init>" "(Ljava/lang/String;)V" => tinit_str;
+    ["Ljava/io/EOFException;"]
+        instance "<init>" "()V" => tinit0;
+        instance "<init>" "(Ljava/lang/String;)V" => tinit_str;
+    ["Ljava/io/InterruptedIOException;"] instance "<init>" "(Ljava/lang/String;)V" => tinit_str;
+    ["Ljava/net/SocketTimeoutException;"] instance "<init>" "(Ljava/lang/String;)V" => tinit_str;
     ["Ljava/lang/StringIndexOutOfBoundsException;"] instance "<init>" "(I)V" => tinit_index;
     ["Ljava/lang/Throwable;"]
         instance "getMessage" "()Ljava/lang/String;" => throwable_get_message;

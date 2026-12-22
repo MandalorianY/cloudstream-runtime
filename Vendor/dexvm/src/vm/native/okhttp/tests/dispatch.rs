@@ -187,7 +187,7 @@ fn a_redirect_exposes_the_final_request_without_reintroducing_stripped_headers()
             ("Authorization".into(), "private-trace-fixture-auth".into()),
             ("Accept".into(), "text/plain".into()),
         ]);
-        let response = host_execute(vm, request, true, JValue::Null).unwrap();
+        let response = host_execute(vm, request, JValue::Null).unwrap();
         let Some(Native::Response {
             request: final_request,
             ..

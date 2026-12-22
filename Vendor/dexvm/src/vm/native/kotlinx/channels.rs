@@ -60,6 +60,25 @@ fn try_send(vm: &mut Vm, args: &[JValue]) -> R {
     enqueue(vm, args[0], args[1])
 }
 
+fn try_receive(vm: &mut Vm, args: &[JValue]) -> R {
+    vm.execution.check().map_err(nat_fatal)?;
+    require_payload!(mut vm, args[0] => Native::CoroutineChannel { values, .. });
+    let Some(value) = values.pop_front() else {
+        return opaque_object(vm, "Lkotlinx/coroutines/channels/ChannelResult$Failed;");
+    };
+    vm.retain_native_values(&[value]);
+    scheduler::notify_for(vm, args[0].as_obj())?;
+    Ok(value)
+}
+
+fn get_or_null(vm: &mut Vm, args: &[JValue]) -> R {
+    Ok(if is_success(vm, args)?.is_zero() {
+        JValue::Null
+    } else {
+        args[0]
+    })
+}
+
 fn send(vm: &mut Vm, args: &[JValue]) -> R {
     let channel = args[0];
     loop {
@@ -151,7 +170,21 @@ fn close(vm: &mut Vm, args: &[JValue]) -> R {
     }
 }
 
-fn close_default(vm: &mut Vm, args: &[JValue]) -> R {
+fn is_success(vm: &mut Vm, args: &[JValue]) -> R {
+    // Kotlin's unboxed ChannelResult stores successful values (including null) directly.
+    let JValue::Obj(id) = args[0] else {
+        return Ok(JValue::Int(1));
+    };
+    let failed = vm
+        .ensure_class_by_desc("Lkotlinx/coroutines/channels/ChannelResult$Failed;")
+        .map_err(nat_fatal)?;
+    let failure = vm
+        .is_assignable(obj_class(vm, id), failed)
+        .map_err(nat_fatal)?;
+    Ok(JValue::Int(i32::from(!failure)))
+}
+
+fn default_cause(vm: &mut Vm, args: &[JValue]) -> R {
     if !args[3].is_null_ref() {
         return Err(uoe(
             vm,
@@ -161,11 +194,26 @@ fn close_default(vm: &mut Vm, args: &[JValue]) -> R {
     if args[0].is_null_ref() {
         return Err(npe(vm));
     }
-    let cause = if args[2].as_int() & 1 != 0 {
+    Ok(if args[2].as_int() & 1 != 0 {
         JValue::Null
     } else {
         args[1]
-    };
+    })
+}
+
+fn cancel_default(vm: &mut Vm, args: &[JValue]) -> R {
+    let cause = default_cause(vm, args)?;
+    vm.invoke_virtual_args(
+        args[0],
+        "cancel",
+        "(Ljava/util/concurrent/CancellationException;)V",
+        vec![cause],
+    )
+    .map_err(nat_fatal)
+}
+
+fn close_default(vm: &mut Vm, args: &[JValue]) -> R {
+    let cause = default_cause(vm, args)?;
     vm.invoke_virtual_args(args[0], "close", "(Ljava/lang/Throwable;)Z", vec![cause])
         .map_err(nat_fatal)
 }
@@ -273,8 +321,16 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         static "Channel$default" "(ILkotlinx/coroutines/channels/BufferOverflow;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lkotlinx/coroutines/channels/Channel;" => create_default;
     ["Lkotlinx/coroutines/channels/Channel;"]
         instance "send" "(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;" => rooted_native!(send);
+        instance "tryReceive-PtdJZtk" "()Ljava/lang/Object;" => rooted_native!(try_receive);
         instance "trySend-JP2dKIU" "(Ljava/lang/Object;)Ljava/lang/Object;" => rooted_native!(try_send);
         instance "close" "(Ljava/lang/Throwable;)Z" => rooted_native!(close);
+    ["Lkotlinx/coroutines/channels/ChannelResult;"]
+        static "getOrNull-impl" "(Ljava/lang/Object;)Ljava/lang/Object;" => get_or_null;
+        static "isSuccess-impl" "(Ljava/lang/Object;)Z" => is_success;
+    ["Lkotlinx/coroutines/channels/ReceiveChannel$-CC;"]
+        static "cancel$default" "(Lkotlinx/coroutines/channels/ReceiveChannel;Ljava/util/concurrent/CancellationException;ILjava/lang/Object;)V" => rooted_native!(cancel_default);
+    ["Lkotlinx/coroutines/channels/SendChannel$-CC;"]
+        static "close$default" "(Lkotlinx/coroutines/channels/SendChannel;Ljava/lang/Throwable;ILjava/lang/Object;)Z" => rooted_native!(close_default);
     ["Lkotlinx/coroutines/channels/SendChannel;"]
         static "close$default" "(Lkotlinx/coroutines/channels/SendChannel;Ljava/lang/Throwable;ILjava/lang/Object;)Z" => rooted_native!(close_default);
     ["Lkotlinx/coroutines/channels/SendChannel$DefaultImpls;"]
@@ -292,7 +348,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_channel_close_default_owners_preserve_mask_and_throwable() {
+    fn desugared_channel_checks_send_and_cancels_pending_values() {
+        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+        let channel = create_default(
+            &mut vm,
+            &[
+                JValue::Int(1),
+                JValue::Null,
+                JValue::Null,
+                JValue::Int(6),
+                JValue::Null,
+            ],
+        )
+        .unwrap();
+        for expected in [1, 0] {
+            let result = try_send(&mut vm, &[channel, JValue::Null]).unwrap();
+            assert_eq!(
+                vm.invoke_static(
+                    "Lkotlinx/coroutines/channels/ChannelResult;",
+                    "isSuccess-impl",
+                    "(Ljava/lang/Object;)Z",
+                    vec![result]
+                )
+                .unwrap(),
+                JValue::Int(expected)
+            );
+        }
+        vm.invoke_static("Lkotlinx/coroutines/channels/ReceiveChannel$-CC;", "cancel$default",
+            "(Lkotlinx/coroutines/channels/ReceiveChannel;Ljava/util/concurrent/CancellationException;ILjava/lang/Object;)V",
+            vec![channel, JValue::Null, JValue::Int(1), JValue::Null]).unwrap();
+        assert!(
+            matches!(payload(&vm, channel), Some(Native::CoroutineChannel { closed: true, values, .. }) if values.is_empty())
+        );
+    }
+
+    #[test]
+    fn channel_close_default_owners_preserve_mask_and_throwable() {
         let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
         let cause = JValue::Obj(vm.throwable_of("Ljava/lang/IllegalStateException;", "closed"));
         let signature =
@@ -300,6 +391,7 @@ mod tests {
         for owner in [
             "Lkotlinx/coroutines/channels/SendChannel;",
             "Lkotlinx/coroutines/channels/SendChannel$DefaultImpls;",
+            "Lkotlinx/coroutines/channels/SendChannel$-CC;",
         ] {
             for mask in [0, 1] {
                 let channel = create_default(

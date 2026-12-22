@@ -11,7 +11,7 @@ pub struct HttpProxy {
 }
 
 /// A request built by the extension, handed to the host HTTP callback.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HttpData {
     pub url: String,
     pub method: String,
@@ -23,6 +23,22 @@ pub struct HttpData {
     pub proxy: Option<HttpProxy>,
     pub follow_redirects: Option<bool>,
     pub use_caches: Option<bool>,
+    /// Zero shares the default transport. A new epoch retires only this
+    /// guest pool's eligibility to reuse earlier connections.
+    pub pool_epoch: u32,
+    /// Optional transport-only PKCS#8 key followed by a leaf-first DER chain.
+    /// Never serialize as HTTP content, probe captures or diagnostics.
+    pub client_identity: Vec<Vec<u8>>,
+}
+
+impl std::fmt::Debug for HttpData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpData")
+            .field("header_count", &self.headers.len())
+            .field("body_len", &self.body.as_ref().map(Vec::len))
+            .field("mutual_tls", &!self.client_identity.is_empty())
+            .finish_non_exhaustive()
+    }
 }
 
 /// A transport failure never occupies the HTTP status space.
@@ -199,6 +215,12 @@ pub fn checked_request(vm: &mut Vm, request: HttpData) -> Result<HttpResp, NatEr
 pub(crate) fn execute_http(vm: &mut Vm, mut request: HttpData) -> Result<HttpResp, NatErr> {
     vm.execution.check().map_err(nat_fatal)?;
     check_coroutine_deadline(vm)?;
+    if !request.client_identity.is_empty()
+        && (request.proxy.is_some()
+            || !origin(&request.url).is_some_and(|origin| origin.scheme == "https"))
+    {
+        return Err(ioe(vm, "client authentication requires direct HTTPS"));
+    }
     if let Some(proxy) = &request.proxy {
         let host = if proxy.host.contains(':') {
             format!("[{}]", proxy.host)
@@ -372,6 +394,8 @@ fn projected_http_memory_rejection_preserves_other_requests() {
         proxy: None,
         follow_redirects: None,
         use_caches: None,
+        pool_epoch: 0,
+        client_identity: Vec::new(),
     };
     assert!(matches!(
         execute_http(&mut vm, request("large")),

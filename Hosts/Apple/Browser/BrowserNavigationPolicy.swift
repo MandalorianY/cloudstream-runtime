@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) || TV_PRIVATE_WEBKIT
 import Foundation
 import WebKit
 
@@ -36,6 +36,35 @@ final class BrowserNavigationPolicy: NSObject, WKNavigationDelegate, WKUIDelegat
 		return destination == document
 	}
 	var event: (([String: Any]) -> Void)?
+	private var alert: (id: String, reply: CheckedContinuation<Void, Never>)?
+
+	func finishAlert(_ id: String? = nil) {
+		guard let pending = alert, id == nil || pending.id == id else {
+			return
+		}
+		alert = nil
+		pending.reply.resume()
+	}
+
+	func webView(
+		_ webView: WKWebView,
+		runJavaScriptAlertPanelWithMessage message: String,
+		initiatedByFrame frame: WKFrameInfo
+	) async {
+		guard frame.isMainFrame, message.utf8.count <= 8192, let event, alert == nil else {
+			return
+		}
+		let id = UUID().uuidString
+		await withCheckedContinuation { reply in
+			alert = (id, reply)
+			event(["kind": "jsAlert", "id": id, "url": webView.url?.absoluteString ?? "", "message": message])
+			Task { [weak self] in
+				try? await Task.sleep(for: .seconds(2))
+				self?.finishAlert(id)
+			}
+		}
+	}
+
 	init(policy: any BrowserURLPolicy) {
 		self.policy = policy
 	}
@@ -78,13 +107,45 @@ final class BrowserNavigationPolicy: NSObject, WKNavigationDelegate, WKUIDelegat
 		_ webView: WKWebView,
 		decidePolicyFor response: WKNavigationResponse
 	) async -> WKNavigationResponsePolicy {
-		guard response.canShowMIMEType,
-		      permitsDocument(response.response.url, mainFrame: response.isForMainFrame) else {
-			return .cancel
-		}
-		return .allow
+		await responsePolicy(
+			response.response,
+			mainFrame: response.isForMainFrame,
+			renderable: response.canShowMIMEType
+		)
 	}
 
+	/// Notify the guest about a download without granting a file or starting a transfer.
+	func responsePolicy(
+		_ response: URLResponse,
+		mainFrame: Bool,
+		renderable: Bool
+	) async -> WKNavigationResponsePolicy {
+		guard permitsDocument(response.url, mainFrame: mainFrame) else {
+			return .cancel
+		}
+		let disposition = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+		let mode = disposition.components(separatedBy: ";").first?.trimmingCharacters(in: .whitespaces)
+		guard !renderable || mode?.lowercased() == "attachment" else {
+			return .allow
+		}
+		guard mainFrame, let url = response.url, policy.acceptsBrowserURL(url) else {
+			return .cancel
+		}
+		do {
+			try await policy.validate(url)
+			guard permitsDocument(url, mainFrame: true), !Task.isCancelled else {
+				return .cancel
+			}
+			event?([
+				"kind": "download",
+				"url": url.absoluteString,
+				"mime": response.mimeType ?? "",
+				"length": response.expectedContentLength,
+				"disposition": disposition
+			])
+		} catch { return .cancel }
+		return .cancel
+	}
 	func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
 		event?(["kind": "started", "url": webView.url?.absoluteString ?? ""])
 	}

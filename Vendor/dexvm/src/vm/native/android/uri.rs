@@ -259,6 +259,52 @@ pub(super) fn uri_get_query_parameter(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Null)
 }
 
+pub(super) fn uri_hash(vm: &mut Vm, a: &[JValue]) -> R {
+    let encoded = uri_string_of(vm, a[0])?;
+    let hash = encoded
+        .encode_utf16()
+        .fold(0_i32, |h, u| h.wrapping_mul(31).wrapping_add(i32::from(u)));
+    Ok(JValue::Int(hash))
+}
+
+pub(super) fn uri_equals(vm: &mut Vm, a: &[JValue]) -> R {
+    let same = vm.object_class(a[0]) == vm.object_class(a[1])
+        && uri_string_of(vm, a[0])? == uri_string_of(vm, a[1])?;
+    Ok(JValue::Int(i32::from(same)))
+}
+
+// Split before decoding: document IDs may themselves contain slashes.
+fn tree_document_id(vm: &mut Vm, parts: &UriParts) -> Result<String, NatErr> {
+    let mut segments = parts.segments().map(percent_decode);
+    match (segments.next().as_deref(), segments.next()) {
+        (Some("tree"), Some(id)) => Ok(id),
+        _ => Err(iae(vm, "Invalid tree URI")),
+    }
+}
+
+pub(super) fn tree_id(vm: &mut Vm, a: &[JValue]) -> R {
+    let parts = uri_parts_of(vm, a[0])?;
+    let id = tree_document_id(vm, &parts)?;
+    Ok(vm.alloc_owned_string(id))
+}
+
+pub(super) fn tree_document(vm: &mut Vm, a: &[JValue], children: bool) -> R {
+    let parts = uri_parts_of(vm, a[0])?;
+    let root = uri_encode_impl(&tree_document_id(vm, &parts)?);
+    let authority = parts
+        .authority
+        .ok_or_else(|| iae(vm, "Missing tree authority"))?;
+    let id = uri_encode_impl(&jstr(vm, a[1])?);
+    let suffix = if children { "/children" } else { "" };
+    alloc(
+        vm,
+        "Landroid/net/Uri;",
+        Native::URI(format!(
+            "content://{authority}/tree/{root}/document/{id}{suffix}"
+        )),
+    )
+}
+
 #[test]
 fn uri_components_keep_encoded_separators_and_split_authority() {
     with_vm(|vm| {
@@ -274,6 +320,7 @@ fn uri_components_keep_encoded_separators_and_split_authority() {
             ("getLastPathSegment", "b/c"),
             ("getQuery", "q=x#y+z"),
             ("getFragment", "part 1"),
+            ("getEncodedFragment", "part%201"),
         ] {
             let got = vm
                 .invoke_virtual(uri, method, "()Ljava/lang/String;")
@@ -338,4 +385,54 @@ fn uri_encode_allows_selected_characters() {
             .unwrap();
         assert_eq!(peek_str(vm, encoded), Some("a/b%20%2Bé"));
     });
+}
+
+#[test]
+fn tree_ids_preserve_slashes_and_literal_escapes() {
+    with_vm(|vm| {
+        let tree = alloc(
+            vm,
+            "Landroid/net/Uri;",
+            Native::URI("content://docs/tree/main%3Aa%2Fb/document/old?q#f".into()),
+        )
+        .unwrap();
+        let contract = "Landroid/provider/DocumentsContract;";
+        let sig = "(Landroid/net/Uri;)Ljava/lang/String;";
+        let root = vm
+            .invoke_static(contract, "getTreeDocumentId", sig, vec![tree])
+            .unwrap();
+        assert_eq!(peek_str(vm, root), Some("main:a/b"));
+        let doc = new_str(vm, "a/%2F#b");
+        for (method, suffix) in [
+            ("buildChildDocumentsUriUsingTree", "/children"),
+            ("buildDocumentUriUsingTree", ""),
+        ] {
+            let got = vm
+                .invoke_static(
+                    contract,
+                    method,
+                    "(Landroid/net/Uri;Ljava/lang/String;)Landroid/net/Uri;",
+                    vec![tree, doc],
+                )
+                .unwrap();
+            let expected =
+                format!("content://docs/tree/main%3Aa%2Fb/document/a%2F%252F%23b{suffix}");
+            assert_eq!(uri_string_of(vm, got).unwrap(), expected);
+            let copy = alloc(vm, "Landroid/net/Uri;", Native::URI(expected)).unwrap();
+            assert_eq!(
+                inv_virt(vm, got, "equals", "(Ljava/lang/Object;)Z", &[copy]).unwrap(),
+                JValue::Int(1)
+            );
+            assert_eq!(java_hash(vm, got), java_hash(vm, copy));
+        }
+        let invalid = alloc(
+            vm,
+            "Landroid/net/Uri;",
+            Native::URI("content://docs/document/1".into()),
+        )
+        .unwrap();
+        assert!(vm
+            .invoke_static(contract, "getTreeDocumentId", sig, vec![invalid])
+            .is_err());
+    })
 }

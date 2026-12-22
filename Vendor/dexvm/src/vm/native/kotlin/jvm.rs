@@ -66,6 +66,31 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         };
         static "toArray" "(Ljava/util/Collection;[Ljava/lang/Object;)[Ljava/lang/Object;" => collection_to_array_typed;
     ["Lkotlin/coroutines/jvm/internal/RestrictedSuspendLambda;"] instance "<init>" "(ILkotlin/coroutines/Continuation;)V" => return_void;
-    ["Lkotlin/jvm/internal/Intrinsics;"] static "compare" "(II)I" => |_, args| Ok(JValue::Int(args[0].as_int().cmp(&args[1].as_int()) as i32));
+    ["Lkotlin/jvm/internal/Intrinsics;"]
+        static "compare" "(II)I" => typed!(|a:i32,b:i32| a.cmp(&b) as i32);
+        static "compare" "(JJ)I" => |vm,a| Ok(JValue::Int(long_of(vm,a[0]).cmp(&long_of(vm,a[1])) as i32));
     ["Lkotlin/jdk7/AutoCloseableKt;"] static "closeFinally" "(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V" => super::io::close_finally;
 };
+
+#[test]
+fn compatibility_compare_signed_longs_without_subtraction() {
+    with_vm(|vm| {
+        for (a, b, expect) in [
+            (i64::MIN, i64::MAX, -1),
+            (i64::MAX, 0, 1),
+            (1 << 56, 1 << 56, 0),
+            (1 << 40, 2, 1),
+        ] {
+            assert_eq!(
+                vm.invoke_static(
+                    "Lkotlin/jvm/internal/Intrinsics;",
+                    "compare",
+                    "(JJ)I",
+                    vec![JValue::Long(a), JValue::Long(b)]
+                )
+                .unwrap(),
+                JValue::Int(expect)
+            );
+        }
+    });
+}

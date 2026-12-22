@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import XPC
 
 struct RuntimeWireTests {
 	@Test("XPC preserves ordered headers, timeout presence, proxy and binary payloads")
@@ -14,13 +15,17 @@ struct RuntimeWireTests {
 				readTimeoutMillis: 0,
 				followRedirects: false,
 				useCaches: true,
-				proxy: RuntimeProxyRoute(kind: .socks5, host: "example.invalid", port: 1080)
+				poolEpoch: UInt32.max,
+				proxy: RuntimeProxyRoute(kind: .socks5, host: "example.invalid", port: 1080),
+				clientIdentity: body == nil ? [] : [Data([0, 255]), Data([1]), Data([2])]
 			)
 			let packet = try RuntimeHelperPackets.submission(.http(request))
 			guard case let .http(decoded) = RuntimeHelperPackets.submission(packet) else {
 				Issue.record("Missing request")
 				return
 			}
+			#expect(decoded.clientIdentity == request.clientIdentity)
+			#expect(decoded.poolEpoch == UInt32.max)
 			#expect(decoded.headers == request.headers)
 			#expect(decoded.body == body)
 			#expect(decoded.connectTimeoutMillis == nil)
@@ -34,6 +39,45 @@ struct RuntimeWireTests {
 			Issue.record("Missing cancellation")
 			return
 		}
+	}
+
+	@Test("HTTP identity framing rejects missing, truncated and oversized credentials")
+	func malformedIdentity() throws {
+		func packet(_ parts: [Data], body: Data? = nil) throws -> XPCDictionary {
+			try RuntimeHelperPackets.submission(.http(RuntimeNetworkRequest(
+				url: "https://example.invalid/",
+				method: "POST",
+				headers: [],
+				body: body,
+				connectTimeoutMillis: nil,
+				readTimeoutMillis: nil,
+				followRedirects: false,
+				useCaches: false,
+				poolEpoch: 0,
+				proxy: nil,
+				clientIdentity: parts
+			)))
+		}
+		let one = Data([1])
+		let full = Data(repeating: 1, count: RuntimeLimits.identityPartBytes)
+		for parts in [[one], [one, Data()], [one, full + one], [full, full, full, full, one]] {
+			#expect(throws: RuntimeHostError.self) { try packet(parts) }
+		}
+		#expect(throws: RuntimeHostError.self) {
+			try packet([full, full], body: Data(repeating: 1, count: RuntimeLimits.httpRequestBytes - 2 * full.count))
+		}
+		let encoded = try packet([one, one])
+		encoded.withUnsafeUnderlyingDictionary { dictionary in
+			let parts = xpc_array_create(nil, 0)
+			xpc_array_set_int64(parts, XPC_ARRAY_APPEND, 1)
+			xpc_array_set_int64(parts, XPC_ARRAY_APPEND, 2)
+			xpc_dictionary_set_value(dictionary, "clientIdentity", parts)
+		}
+		#expect(RuntimeHelperPackets.submission(encoded) == nil)
+		encoded.withUnsafeUnderlyingDictionary { dictionary in
+			xpc_dictionary_set_value(dictionary, "clientIdentity", nil)
+		}
+		#expect(RuntimeHelperPackets.submission(encoded) == nil)
 	}
 
 	@Test("HTTP metadata keeps duplicate headers and raw redirect fields")
@@ -217,9 +261,11 @@ struct RuntimeWireTests {
 			let decoded = try #require(RuntimeHelperPackets.request(packet))
 			#expect(decoded.availableServices == services)
 		}
-		var old = RuntimeHelperPackets.request(request)
-		old["version"] = Int64(1)
-		#expect(RuntimeHelperPackets.request(old) == nil)
+		for version: Int64 in [1, 2] {
+			var old = RuntimeHelperPackets.request(request)
+			old["version"] = version
+			#expect(RuntimeHelperPackets.request(old) == nil)
+		}
 		var invalid = RuntimeHelperPackets.request(request)
 		invalid["services"] = UInt64.max
 		#expect(RuntimeHelperPackets.request(invalid) == nil)

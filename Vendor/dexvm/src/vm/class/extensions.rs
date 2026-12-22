@@ -4,6 +4,13 @@ use super::*;
 
 pub(super) const COMPAT: &[ShimDef] = shim_classes! {
     all() => {
+        shim!(class "Ljava/util/concurrent/ArrayBlockingQueue;" extends "Ljava/util/AbstractCollection;" implements ["Ljava/util/concurrent/BlockingQueue;", "Ljava/io/Serializable;"]),
+        shim!(class "Ljava/text/ParseException;" extends "Ljava/lang/Exception;"),
+        shim!(class "Ljava/io/File;" statics {
+            "separator": "Ljava/lang/String;" => Lazy(native::lazy_file_separator);
+        }),
+        shim!(class "Ljava/io/DataInputStream;" extends "Ljava/io/FilterInputStream;"),
+        shim!(class "Ljava/io/DataOutputStream;" extends "Ljava/io/FilterOutputStream;"),
         shim!(class "Ljava/io/EOFException;" extends "Ljava/io/IOException;"),
         shim!(class "Ljava/io/FileNotFoundException;" extends "Ljava/io/IOException;"),
         shim!(class "Ljava/io/FileInputStream;" extends "Ljava/io/InputStream;"),
@@ -20,6 +27,12 @@ pub(super) const COMPAT: &[ShimDef] = shim_classes! {
             "LITTLE_ENDIAN" => Lazy(native::lazy_little_endian);
         }),
         shim!(class "Ljava/nio/charset/CharsetDecoder;"),
+        shim!(class "Ljava/nio/charset/MalformedInputException;" extends "Ljava/nio/charset/CharacterCodingException;"),
+        shim!(class "Ljava/nio/charset/CodingErrorAction;" statics {
+            "REPORT" => Lazy(native::lazy_report);
+            "REPLACE" => Lazy(native::lazy_replace);
+            "IGNORE" => Lazy(native::lazy_ignore);
+        }),
         shim!(class "Ljava/nio/charset/CharsetEncoder;"),
         shim!(class "Ljava/util/Base64$Decoder;"),
         shim!(class "Ljava/util/Base64$Encoder;"),
@@ -99,6 +112,7 @@ pub(super) const COMPAT: &[ShimDef] = shim_classes! {
         shim!(class "Landroid/security/keystore/KeyGenParameterSpec$Builder;" flags (ACC_PUBLIC | ACC_FINAL) fields {
             alias: "Ljava/lang/String;";
             purposes: int;
+            authenticationRequired: boolean;
             algorithm: "Ljava/security/spec/AlgorithmParameterSpec;";
             digests: "[Ljava/lang/String;";
             challenge: "[B";
@@ -108,6 +122,7 @@ pub(super) const COMPAT: &[ShimDef] = shim_classes! {
         shim!(class "Landroid/security/keystore/KeyGenParameterSpec;" flags (ACC_PUBLIC | ACC_FINAL) fields {
             alias: "Ljava/lang/String;";
             purposes: int;
+            authenticationRequired: boolean;
         }),
         shim!(class "Ljava/lang/SecurityManager;" flags (ACC_PUBLIC)),
         shim!(class "Ljava/security/AccessControlContext;" flags (ACC_PUBLIC | ACC_FINAL)),
@@ -146,6 +161,10 @@ pub(super) const COMPAT: &[ShimDef] = shim_classes! {
         shim!(class "Ljava/text/StringCharacterIterator;"),
         shim!(class "Ljavax/crypto/CipherInputStream;"),
         shim!(class "Ljavax/crypto/Mac;"),
+        shim!(class "Ljavax/crypto/KeyAgreement;" fields {
+            privateKey: "Ljava/security/PrivateKey;";
+            peerKey: "Ljava/security/PublicKey;";
+        }),
         shim!(class "Ljavax/crypto/SecretKeyFactory;"),
         shim!(class "Ljavax/crypto/ShortBufferException;" extends "Ljava/lang/Exception;"),
         shim!(class "Ljavax/crypto/spec/OAEPParameterSpec;"),
@@ -162,6 +181,15 @@ pub(super) const COMPAT: &[ShimDef] = shim_classes! {
         shim!(class "Ljavax/net/ssl/HostnameVerifier;" flags (ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT)),
         shim!(class "Ljavax/net/ssl/TrustManager;" flags (ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT)),
         shim!(class "Ljavax/net/ssl/X509TrustManager;" implements ["Ljavax/net/ssl/TrustManager;"] flags (ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT)),
+    }
+    feature = "java" => {
+        shim!(class "Ljavax/net/ssl/KeyManagerFactory;"),
+        shim!(class "Lorg/dexvm/security/TlsKeyManager;" implements ["Ljavax/net/ssl/KeyManager;"] flags (ACC_FINAL)),
+        shim!(class "Lorg/dexvm/security/SystemTrustManager;" implements ["Ljavax/net/ssl/X509TrustManager;"] flags (ACC_FINAL)),
+        shim!(class "Lorg/dexvm/security/RsaPrivateKey;" implements ["Ljava/security/PrivateKey;"] flags (ACC_FINAL)),
+        shim!(class "Ljava/security/UnrecoverableKeyException;" extends "Ljava/security/GeneralSecurityException;"),
+    }
+    all() => {
         shim!(class "Ljavax/net/ssl/SSLContext;"),
         shim!(class "Ljavax/net/ssl/SSLSocketFactory;"),
     }

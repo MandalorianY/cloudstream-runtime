@@ -35,7 +35,9 @@ typedef struct {
     uint8_t television;
     uint8_t touchscreen;
 } ERDeviceProfile;
-// v1: borrowed UTF-8 spans. headers is a flat list of name/value pairs.
+// Borrowed spans: UTF-8 header pairs; body and clientIdentity are binary.
+// Identity: zero parts, or confidential PKCS#8 plus leaf-first DER chain.
+// Never log or persist. Reject unsupported identities rather than dropping them.
 // A null body is absent; a non-null empty body is distinct. Negative timeouts are absent.
 typedef struct {
     ERRuntimeBuffer url;
@@ -50,6 +52,9 @@ typedef struct {
     uint16_t proxyPort;
     uint8_t followRedirects;
     uint8_t useCaches;
+    uint32_t poolEpoch;
+    const ERRuntimeBuffer * clientIdentity;
+    size_t clientIdentityCount;
 } ERHTTPRequestV1;
 // Commands: browser JSON, byte 1 + WebSocket JSON, or byte 0 + guest media frame.
 // Empty one-way command cancels outstanding requests. HTTP metadata uses big-endian

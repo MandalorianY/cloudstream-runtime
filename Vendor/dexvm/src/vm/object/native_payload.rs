@@ -262,6 +262,8 @@ pub enum Native {
         bytes: std::rc::Rc<Vec<u8>>,
         pos: usize,
     },
+    /// Retain the wrapped guest stream, not a second copy of its buffer.
+    DataStream(JValue),
     /// java.io.ByteArrayInputStream: cursor over in-memory bytes.
     ByteArrayInputStream {
         bytes: std::rc::Rc<Vec<u8>>,
@@ -346,7 +348,11 @@ pub enum Native {
         algo: u8,
         buf: Vec<u8>,
     },
-    /// Ephemeral certificate-only KeyStore; None means it has not been loaded.
+    #[cfg(feature = "java")]
+    ClientManager(Option<std::rc::Rc<ClientIdentity>>),
+    #[cfg(feature = "java")]
+    RsaPrivate(p256::elliptic_curve::zeroize::Zeroizing<Vec<u8>>),
+    /// Ephemeral KeyStore; None means it has not been loaded.
     #[cfg(feature = "java")]
     CertificateKeyStore(Option<Vec<CertificateEntry>>),
     /// A snapshot of requested trust, never a transport authorization.
@@ -400,7 +406,10 @@ pub enum Native {
     GuestDomain(bool),
     GuestCodeSource,
     /// ZIP entries are looked up by name in their receiving archive.
-    ZipEntryName(String),
+    ZipEntry {
+        name: String,
+        size: i64,
+    },
     /// java.math.BigInteger: arbitrary-precision signed integer.
     BigInt(num_bigint::BigInt),
     EcPrivate(Box<p256::SecretKey>),
@@ -413,6 +422,12 @@ pub enum Native {
     BigDecimal {
         unscaled: num_bigint::BigInt,
         scale: i32,
+    },
+    CodingAction(CodingAction),
+    CharsetDecoder {
+        name: String,
+        malformed: CodingAction,
+        unmappable: CodingAction,
     },
     /// java.nio.ByteBuffer: backing bytes plus a read/write cursor.
     ByteBuffer {
@@ -507,7 +522,9 @@ pub enum Native {
     Canvas {
         bitmap: u32,
         transform: [f32; 6],
-        stack: Vec<[f32; 6]>,
+        /// Immutable bitset in a guest int array. Saved states share it.
+        clip: Option<u32>,
+        stack: Vec<([f32; 6], Option<u32>)>,
     },
     /// android.graphics.Paint drawing state.
     Paint {
@@ -515,20 +532,6 @@ pub enum Native {
         text_size: f32,
         stroke_width: f32,
         style: i32,
-    },
-    /// android.graphics.Rect (integer bounds).
-    Rect {
-        left: i32,
-        top: i32,
-        right: i32,
-        bottom: i32,
-    },
-    /// android.graphics.RectF (float bounds).
-    RectF {
-        left: f32,
-        top: f32,
-        right: f32,
-        bottom: f32,
     },
     /// org.json.JSONObject: insertion-ordered key/value pairs.
     JsonObj(Vec<(String, JValue)>),
@@ -586,17 +589,27 @@ pub enum Native {
         pool: JValue,
         first: JValue,
     },
-    ExecutorFuture {
-        callable: JValue,
-        outcome: Option<Result<JValue, u32>>,
+    CompletionService {
+        executor: JValue,
+        queue: JValue,
     },
+    ExecutorFuture {
+        state: ExecutorTask,
+        completion: JValue,
+    },
+    GuestPool(u32),
     GuestListener {
+        timeout: u32,
+        reuse_address: bool,
         port: u16,
         pending: std::collections::VecDeque<JValue>,
         capacity: usize,
         closed: bool,
     },
     GuestSocket {
+        connect_timeout: u32,
+        keep_alive: bool,
+        reuse_address: bool,
         origin: Option<String>,
         timeout: u32,
         tcp_no_delay: bool,
@@ -686,7 +699,10 @@ pub enum Native {
         closed: bool,
     },
     /// Android application callbacks registered during this guest invocation.
-    ActivityCallbacks(Vec<JValue>),
+    ApplicationCallbacks {
+        activity: Vec<JValue>,
+        components: Vec<JValue>,
+    },
     /// One guest's explicit Java HTTP cookie store and acceptance policy.
     CookieManager {
         store: JValue,

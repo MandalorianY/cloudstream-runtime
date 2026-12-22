@@ -98,12 +98,16 @@ fn properties_get_property(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(args.get(2).copied().unwrap_or(JValue::Null))
 }
 
-fn sys_set_property(vm: &mut Vm, args: &[JValue]) -> R {
+fn sys_change_property(vm: &mut Vm, args: &[JValue]) -> R {
     if jstr(vm, args[0])?.is_empty() {
         return Err(iae(vm, "empty system property name"));
     }
     let properties = sys_get_properties(vm, &[])?;
-    properties_put(vm, &[properties, args[0], args[1]])
+    if let Some(value) = args.get(1) {
+        properties_put(vm, &[properties, args[0], *value])
+    } else {
+        map_remove(vm, &[properties, args[0]])
+    }
 }
 
 pub(crate) fn sys_get_property(vm: &mut Vm, args: &[JValue]) -> R {
@@ -194,7 +198,8 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     ["Ljava/lang/Runtime;"] instance "exit" "(I)V" => |vm,a| sys_exit(vm, &a[1..]);
     ["Ljava/lang/System;"]
         static "gc" "()V" => return_void;
-        static "setProperty" "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;" => rooted_native!(sys_set_property);
+        static "setProperty" "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;" => rooted_native!(sys_change_property);
+        static "clearProperty" "(Ljava/lang/String;)Ljava/lang/String;" => rooted_native!(sys_change_property);
         static "getProperties" "()Ljava/util/Properties;" => sys_get_properties;
     ["Ljava/util/Properties;"]
         instance "get" "(Ljava/lang/Object;)Ljava/lang/Object;" => properties_get;
@@ -319,6 +324,19 @@ mod tests {
         vm.gc(&[key.as_obj()]);
         assert_eq!(sys_get_property(vm, &[key]).unwrap(), value);
 
+        for expected in [value, JValue::Null] {
+            let removed = vm
+                .invoke_static(
+                    "Ljava/lang/System;",
+                    "clearProperty",
+                    "(Ljava/lang/String;)Ljava/lang/String;",
+                    vec![key],
+                )
+                .unwrap();
+            assert_eq!(removed, expected);
+            assert_eq!(sys_get_property(vm, &[key]).unwrap(), JValue::Null);
+        }
+        setter(vm, value);
         let mut second = Context::new(&data).unwrap();
         let vm = second.vm();
         let key = vm.alloc_string("runtime.test.property");

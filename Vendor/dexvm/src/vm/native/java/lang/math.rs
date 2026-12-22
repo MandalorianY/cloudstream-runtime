@@ -50,6 +50,11 @@ fn checked_long_operations_throw_instead_of_wrapping() {
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     ["Ljava/lang/Math;"]
         static "addExact" "(JJ)J" => exact_long::<false>;
+        static "multiplyExact" "(II)I" => |vm,args| {
+            args[0].as_int().checked_mul(args[1].as_int()).map(JValue::Int)
+                .ok_or_else(||guest_exception(vm, "Ljava/lang/ArithmeticException;", "integer overflow"))
+        };
+        static "hypot" "(DD)D" => typed!(|a: f64, b: f64| a.hypot(b));
         static "multiplyExact" "(JJ)J" => exact_long::<true>;
         static "abs" "(I)I" => typed!(|x: i32| x.wrapping_abs());
         static "abs" "(J)J" => typed!(|x: i64| x.wrapping_abs());

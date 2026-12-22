@@ -109,6 +109,8 @@ mod tests {
             proxy: None,
             follow_redirects: None,
             use_caches: None,
+            pool_epoch: 0,
+            client_identity: Vec::new(),
         };
         let id = key("home", 1, &request);
         request.proxy = Some(dexvm::vm::native::http::HttpProxy {

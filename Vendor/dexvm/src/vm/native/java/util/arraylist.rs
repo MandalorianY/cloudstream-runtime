@@ -269,20 +269,29 @@ fn filter_collection(
     mut test: impl FnMut(&mut Vm, JValue) -> R,
 ) -> R {
     let len = match payload(vm, receiver) {
-        Some(Native::List(values) | Native::Set(values)) => values.len(),
+        Some(
+            Native::List(values)
+            | Native::Set(values)
+            | Native::PriorityQueue { items: values, .. },
+        ) => values.len(),
         _ => return Err(uoe(vm, "removeIf on a collection view")),
     };
     let mut remove = Vec::with_capacity(len);
     for index in 0..len {
         let value = match payload(vm, receiver) {
-            Some(Native::List(values) | Native::Set(values)) if values.len() == len => {
-                values[index]
-            }
+            Some(
+                Native::List(values)
+                | Native::Set(values)
+                | Native::PriorityQueue { items: values, .. },
+            ) if values.len() == len => values[index],
             _ => return Err(concurrent_change(vm)),
         };
         remove.push(!test(vm, value)?.is_zero());
     }
-    let Some(Native::List(values) | Native::Set(values)) = payload_mut(vm, receiver) else {
+    let Some(
+        Native::List(values) | Native::Set(values) | Native::PriorityQueue { items: values, .. },
+    ) = payload_mut(vm, receiver)
+    else {
         return Err(concurrent_change(vm));
     };
     if values.len() != len {
@@ -304,7 +313,7 @@ fn concurrent_change(vm: &mut Vm) -> NatErr {
     )
 }
 
-fn remove_if(vm: &mut Vm, args: &[JValue]) -> R {
+pub(super) fn remove_if(vm: &mut Vm, args: &[JValue]) -> R {
     if args[1].is_null_ref() {
         return Err(npe(vm));
     }

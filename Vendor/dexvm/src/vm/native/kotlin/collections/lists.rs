@@ -238,6 +238,15 @@ pub(super) fn add_array(vm: &mut Vm, args: &[JValue]) -> R {
     add_via_guest(vm, args[0], values)
 }
 
+pub(super) fn minus_first(vm: &mut Vm, args: &[JValue]) -> R {
+    let mut items = coll_elems(vm, args[0])?;
+    vm.retain_native_values(&items);
+    if let Some(index) = find_equal(vm, &items, args[1], false)? {
+        items.remove(index);
+    }
+    list_alloc(vm, items)
+}
+
 pub(super) fn collections_minus_iterable(vm: &mut Vm, args: &[JValue]) -> R {
     let collection = vm
         .ensure_class_by_desc("Ljava/util/Collection;")

@@ -3,6 +3,7 @@ use super::*;
 /// Request-scoped parsed code. Sharing this value never shares guest objects or mutable class state.
 pub struct PreparedProgram {
     pub(super) dexes: Vec<Arc<DexFile>>,
+    pub(super) deferred: Option<Arc<crate::dex::DeferredLibraries>>,
     pub(super) application_dex_count: usize,
     pub(super) resources: Arc<ArchiveResources>,
     retained_payload_bytes: usize,
@@ -13,6 +14,15 @@ impl PreparedProgram {
     /// transient reservations. This is a cache weight, not a process memory estimate.
     pub fn retained_payload_bytes(&self) -> usize {
         self.retained_payload_bytes
+    }
+
+    /// Append a shared, ordered SDK tail without charging its bytes to the package cache.
+    pub fn with_deferred_libraries(
+        mut self,
+        libraries: Arc<crate::dex::DeferredLibraries>,
+    ) -> Self {
+        self.deferred = Some(libraries);
+        self
     }
 
     pub fn load(data: &[u8], libraries: &[&[u8]]) -> Result<Self, ContextError> {
@@ -96,6 +106,7 @@ impl PreparedProgram {
         Ok(Self {
             dexes,
             application_dex_count,
+            deferred: None,
             resources: Arc::new(resources),
             retained_payload_bytes,
         })

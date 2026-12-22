@@ -36,7 +36,7 @@ fn init(vm: &mut Vm, args: &[JValue]) -> R {
             .map_err(nat_fatal)?;
         let mut ids: Vec<[u8; 32]> = entries
             .iter()
-            .map(|(_, der)| Sha256::digest(der).into())
+            .map(|(_, der, _)| Sha256::digest(der).into())
             .collect();
         ids.sort_unstable();
         ids.dedup();
@@ -48,7 +48,7 @@ fn init(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Null)
 }
 
-fn unavailable(vm: &mut Vm, args: &[JValue]) -> R {
+fn managers(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::TrustManagerFactory(intent));
     if intent.is_none() {
         return Err(guest_exception(
@@ -56,6 +56,10 @@ fn unavailable(vm: &mut Vm, args: &[JValue]) -> R {
             "Ljava/lang/IllegalStateException;",
             "TrustManagerFactory not initialized",
         ));
+    }
+    if matches!(intent, Some(TrustStoreIntent::System)) {
+        let marker = opaque_object(vm, "Lorg/dexvm/security/SystemTrustManager;")?;
+        return object_array(vm, "Ljavax/net/ssl/TrustManager;", vec![marker]);
     }
     // Neither SSLContext nor the current HTTP wire can enforce this intent.
     // Never return an opaque or permissive manager that lets a request proceed.
@@ -71,5 +75,5 @@ pub(super) const TABLE: &[NativeEntry] = binding_table! {
         static "getDefaultAlgorithm" "()Ljava/lang/String;" => |vm, _| Ok(vm.alloc_string("PKIX"));
         static "getInstance" "(Ljava/lang/String;)Ljavax/net/ssl/TrustManagerFactory;" => get_instance;
         instance "init" "(Ljava/security/KeyStore;)V" => init;
-        instance "getTrustManagers" "()[Ljavax/net/ssl/TrustManager;" => unavailable;
+        instance "getTrustManagers" "()[Ljavax/net/ssl/TrustManager;" => managers;
 };

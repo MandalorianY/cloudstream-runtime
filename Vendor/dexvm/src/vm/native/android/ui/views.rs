@@ -94,14 +94,34 @@ fn set_parent(vm: &mut Vm, view: JValue, value: JValue) {
         _ => {}
     }
 }
+// Adapter-owned semantic controls have no native layout or window. Reading
+// window state must not require or replace their independent view storage.
+pub(super) fn window_state(vm: &Vm, view: JValue) -> Option<&crate::vm::object::ViewProperties> {
+    match payload(vm, view) {
+        Some(Native::AndroidView { properties, .. }) => Some(properties),
+        Some(Native::BrowserView(view)) => Some(&view.properties),
+        _ => None,
+    }
+}
+
 pub(super) fn browser_attached(vm: &mut Vm, args: &[JValue]) -> R {
-    let attached = matches!(payload(vm, args[0]), Some(Native::BrowserView(view)) if !view.dialog.is_null_ref());
-    Ok(JValue::Int(i32::from(attached)))
+    let mut view = args[0];
+    for _ in 0..256 {
+        if window_state(vm, view).is_some_and(|p| p.attached) {
+            return Ok(JValue::Int(1));
+        }
+        view = parent_of(vm, view);
+        if view.is_null_ref() {
+            return Ok(JValue::Int(0));
+        }
+    }
+    Err(iae(vm, "view tree limit"))
 }
 pub(super) fn text_set(vm: &mut Vm, args: &[JValue]) -> R {
+    let value = vm.filter_android_text(args[0], args[1])?;
     match payload_mut(vm, args[0]) {
         Some(Native::AndroidView { text, .. }) => {
-            *text = args[1];
+            *text = value;
             Ok(JValue::Null)
         }
         _ => Err(npe(vm)),
@@ -224,6 +244,9 @@ pub(super) fn add(vm: &mut Vm, args: &[JValue]) -> R {
                 }
             }
             set_parent(vm, args[1], args[0]);
+            if browser_attached(vm, args)?.truthy() {
+                geometry::attachment(vm, args[1], true)?;
+            }
             Ok(JValue::Null)
         }
         _ => Err(iae(vm, "invalid view group")),
@@ -235,16 +258,28 @@ pub(super) fn clear(vm: &mut Vm, args: &[JValue]) -> R {
         Some(Native::BrowserView(_)) => return Ok(JValue::Null),
         _ => return Err(npe(vm)),
     };
-    for view in removed {
+    for &view in &removed {
         set_parent(vm, view, JValue::Null);
     }
-    Ok(JValue::Null)
+    vm.with_native_roots(&removed, |vm, children| {
+        for &view in children {
+            if window_state(vm, view).is_some_and(|p| p.attached)
+                && parent_of(vm, view).is_null_ref()
+            {
+                geometry::attachment(vm, view, false)?;
+            }
+        }
+        Ok(JValue::Null)
+    })
 }
 pub(super) fn remove(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(mut vm, args[0] => Native::AndroidView { children, .. });
     if let Some(index) = children.iter().position(|&child| child == args[1]) {
         children.remove(index);
         set_parent(vm, args[1], JValue::Null);
+        if window_state(vm, args[1]).is_some_and(|p| p.attached) {
+            geometry::attachment(vm, args[1], false)?;
+        }
     }
     Ok(JValue::Null)
 }
@@ -280,6 +315,10 @@ pub(super) fn tree_observer(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn dimension<const WIDTH: bool>(vm: &mut Vm, args: &[JValue]) -> R {
+    if let Some(frame) = properties(vm, args[0])?.frame {
+        let axis = usize::from(!WIDTH);
+        return Ok(JValue::Int(frame[axis + 2].saturating_sub(frame[axis])));
+    }
     // Relative sizes have no pixel extent until measured by a renderer.
     let size = match properties(vm, args[0])?.layout {
         JValue::Obj(id) => vm
@@ -292,6 +331,13 @@ pub(super) fn dimension<const WIDTH: bool>(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn layout_listener<const ADD: bool>(vm: &mut Vm, args: &[JValue]) -> R {
+    if !geometry::alive(vm, args)?.truthy() {
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IllegalStateException;",
+            "dead view observer",
+        ));
+    }
     require_payload!(mut vm, args[0] => Native::List(listeners));
     if ADD {
         if listeners.len() >= 32 || args[1].is_null_ref() {
@@ -303,41 +349,136 @@ pub(super) fn layout_listener<const ADD: bool>(vm: &mut Vm, args: &[JValue]) -> 
     }
     Ok(JValue::Null)
 }
-pub(super) fn focus(vm: &mut Vm, args: &[JValue]) -> R {
-    let activity = context(vm, args)?;
-    if let Some(Native::Activity { focused_view, .. }) = payload_mut(vm, activity) {
-        let old = std::mem::replace(focused_view, args[0]);
-        if old != args[0] {
-            vm.retain_native_values(&[old, args[0]]);
-            for (view, focused) in [(old, 0), (args[0], 1)] {
-                if view.is_null_ref() {
-                    continue;
-                }
-                if focused == 1 && has_focus(vm, args)?.is_zero() {
-                    break;
-                }
-                if let Some(listener) = vm
-                    .instance_field(view.as_obj(), "focusListener")
-                    .filter(|v| !v.is_null_ref())
-                {
-                    inv_virt(
-                        vm,
-                        listener,
-                        "onFocusChange",
-                        "(Landroid/view/View;Z)V",
-                        &[view, JValue::Int(focused)],
-                    )?;
-                }
-            }
+// Android decoration is projected onto the host's standard browser presentation.
+
+pub(super) fn motion_event(vm: &mut Vm, a: &[JValue], x: JValue, y: JValue, meta: JValue) -> R {
+    let event = opaque_object(vm, "Landroid/view/MotionEvent;")?;
+    for (field, value) in [
+        ("downTime", a[0]),
+        ("eventTime", a[1]),
+        ("action", a[2]),
+        ("x", x),
+        ("y", y),
+        ("metaState", meta),
+    ] {
+        if !vm.instance_field_set(event.as_obj(), field, value) {
+            return Err(iae(vm, "invalid motion event"));
         }
-        return Ok(JValue::Int(1));
     }
-    Ok(JValue::Int(0))
-}
-pub(super) fn has_focus(vm: &mut Vm, args: &[JValue]) -> R {
-    let activity = context(vm, args)?;
-    let focused = matches!(payload(vm, activity), Some(Native::Activity { focused_view, .. }) if *focused_view == args[0]);
-    Ok(JValue::Int(i32::from(focused)))
+    Ok(event)
 }
 
-// Android decoration is projected onto the host's standard browser presentation.
+const BEFORE_DESCENDANTS: i32 = 0x20000;
+const AFTER_DESCENDANTS: i32 = 0x40000;
+pub(super) const BLOCK_DESCENDANTS: i32 = 0x60000;
+
+pub(super) fn set_descendant_focusability(vm: &mut Vm, a: &[JValue]) -> R {
+    let mode = a[1].as_int();
+    if !matches!(
+        mode,
+        BEFORE_DESCENDANTS | AFTER_DESCENDANTS | BLOCK_DESCENDANTS
+    ) {
+        return Err(iae(vm, "invalid descendant focusability"));
+    }
+    properties(vm, a[0])?.descendant_focusability = mode;
+    Ok(JValue::Null)
+}
+
+pub(super) fn find_by_id(vm: &mut Vm, a: &[JValue]) -> R {
+    let id = a[1].as_int();
+    if id < 0 {
+        return Ok(JValue::Null);
+    }
+    search(vm, a[0], |vm, view| Ok(properties(vm, view)?.id == id))
+}
+
+pub(super) fn find_tag(vm: &mut Vm, a: &[JValue]) -> R {
+    if a[1].is_null_ref() {
+        return Ok(JValue::Null);
+    }
+    search(vm, a[0], |vm, view| {
+        let tag = properties(vm, view)?.tag;
+        java_equals(vm, a[1], tag)
+    })
+}
+
+fn search(
+    vm: &mut Vm,
+    root: JValue,
+    mut matches: impl FnMut(&mut Vm, JValue) -> Result<bool, NatErr>,
+) -> R {
+    let mut pending = vec![root];
+    for _ in 0..256 {
+        let Some(view) = pending.pop() else {
+            return Ok(JValue::Null);
+        };
+        if matches(vm, view)? {
+            return Ok(view);
+        }
+        if let Some(Native::AndroidView { children, .. }) = payload(vm, view) {
+            pending.extend(children.iter().rev().copied());
+        }
+    }
+    if pending.is_empty() {
+        Ok(JValue::Null)
+    } else {
+        Err(iae(vm, "view tree limit"))
+    }
+}
+
+pub(super) fn dialog_find_view(vm: &mut Vm, a: &[JValue]) -> R {
+    require_payload!(vm, a[0] => Native::AndroidDialog(dialog));
+    let content = dialog.content;
+    let title = dialog.custom_title;
+    if !title.is_null_ref() && a[1].as_int() != ANDROID_CONTENT_ID {
+        let found = find_by_id(vm, &[title, a[1]])?;
+        if !found.is_null_ref() {
+            return Ok(found);
+        }
+    }
+    if content.is_null_ref() || a[1].as_int() == ANDROID_CONTENT_ID {
+        return Ok(content);
+    }
+    find_by_id(vm, &[content, a[1]])
+}
+
+pub(super) fn laid_out(vm: &mut Vm, a: &[JValue]) -> R {
+    Ok(JValue::Int(
+        window_state(vm, a[0]).is_some_and(|p| p.laid_out).into(),
+    ))
+}
+
+pub(super) fn request_layout(vm: &mut Vm, a: &[JValue]) -> R {
+    let mut view = a[0];
+    for _ in 0..256 {
+        properties(vm, view)?.layout_requested = true;
+        view = parent_of(vm, view);
+        if view.is_null_ref() {
+            return Ok(JValue::Null);
+        }
+    }
+    Err(iae(vm, "view tree limit"))
+}
+
+pub(super) fn root_insets(vm: &mut Vm, a: &[JValue]) -> R {
+    let mut view = a[0];
+    for _ in 0..256 {
+        let parent = parent_of(vm, view);
+        if parent.is_null_ref() {
+            return Ok(window_state(vm, view).map_or(JValue::Null, |p| p.root_insets));
+        }
+        view = parent;
+    }
+    Err(iae(vm, "view tree limit"))
+}
+
+pub(super) fn apply_insets(vm: &mut Vm, a: &[JValue]) -> R {
+    if parent_of(vm, a[0]).is_null_ref() {
+        properties(vm, a[0])?.root_insets = a[1];
+    }
+    let listener = properties(vm, a[0])?.insets_listener;
+    if listener.is_null_ref() {
+        return Ok(a[1]);
+    }
+    inv_virt(vm,listener,"onApplyWindowInsets","(Landroid/view/View;Landroidx/core/view/WindowInsetsCompat;)Landroidx/core/view/WindowInsetsCompat;",a)
+}

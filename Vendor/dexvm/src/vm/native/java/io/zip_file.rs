@@ -55,7 +55,7 @@ fn snapshot(vm: &mut Vm, v: JValue) -> Result<Snapshot, NatErr> {
 }
 fn entry(vm: &mut Vm, a: &[JValue]) -> R {
     let bytes = snapshot(vm, a[0])?;
-    let zip = archive(&bytes).ok_or_else(|| ioe(vm, "invalid ZIP"))?;
+    let mut zip = archive(&bytes).ok_or_else(|| ioe(vm, "invalid ZIP"))?;
     let mut name = jstr(vm, a[1])?;
     if zip.index_for_name(&name).is_none() {
         if name.ends_with('/') {
@@ -66,12 +66,16 @@ fn entry(vm: &mut Vm, a: &[JValue]) -> R {
             return Ok(JValue::Null);
         }
     }
-    alloc(vm, ENTRY, Native::ZipEntryName(name))
+    let file = zip
+        .by_name(&name)
+        .map_err(|_| ioe(vm, "unreadable ZIP entry"))?;
+    let size = i64::try_from(file.size()).map_err(|_| ioe(vm, "invalid ZIP size"))?;
+    alloc(vm, ENTRY, Native::ZipEntry { name, size })
 }
 fn stream(vm: &mut Vm, a: &[JValue]) -> R {
     let bytes = snapshot(vm, a[0])?;
     let mut zip = archive(&bytes).ok_or_else(|| ioe(vm, "invalid ZIP"))?;
-    require_payload!(vm, a[1] => Native::ZipEntryName(name));
+    require_payload!(vm, a[1] => Native::ZipEntry { name, .. });
     let Some(index) = zip.index_for_name(name) else {
         return Ok(JValue::Null);
     };
@@ -188,6 +192,10 @@ fn application_code_source_is_read_only_scoped_and_zip_accessible() {
     vm.gc(&[zip.as_obj()]);
     let name = vm.alloc_string("assets/book.txt");
     let found = entry(vm, &[zip, name]).unwrap();
+    assert_eq!(
+        inv_virt(vm, found, "getSize", "()J", &[]).unwrap(),
+        JValue::Long(4)
+    );
     let input = stream(vm, &[zip, found]).unwrap();
     close(vm, &[zip]).unwrap();
     assert_eq!(

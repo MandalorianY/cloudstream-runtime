@@ -131,77 +131,140 @@ pub(super) fn json_find(vm: &mut Vm, obj: JValue, key: &str) -> Result<Option<JV
 // value formatting via serde_json
 // ---------------------------------------------------------------------------
 
-/// org.json `numberToString`: integral doubles print as long integers, so
-/// normalize before handing the value to serde_json.
-fn normalize_number(n: f64) -> f64 {
-    if n.is_finite() && n.fract() == 0.0 && n.abs() < 9.0e15 {
-        n.trunc()
-    } else {
-        n
-    }
-}
-
-/// JValue tree -> serde_json::Value (insertion order preserved).
-fn jvalue_to_json(vm: &mut Vm, v: &JValue) -> Result<Json, NatErr> {
-    match v {
-        JValue::Null => Ok(Json::Null),
-        JValue::Int(i) => Ok(Json::from(*i)),
-        JValue::Long(l) => Ok(Json::from(*l)),
-        JValue::Float(f) => Ok(Json::from(normalize_number(f64::from(*f)))),
-        JValue::Double(d) => Ok(Json::from(normalize_number(*d))),
-        JValue::Obj(_) => match payload(vm, *v) {
-            Some(Native::JsonNull) => Ok(Json::Null),
-            Some(Native::Str(s)) => Ok(Json::String(s.clone())),
-            Some(Native::IntBox(x)) => Ok(Json::from(*x)),
-            Some(Native::LongBox(x)) => Ok(Json::from(*x)),
-            Some(Native::FloatBox(x)) => Ok(Json::from(normalize_number(f64::from(*x)))),
-            Some(Native::DoubleBox(x)) => Ok(Json::from(normalize_number(*x))),
-            Some(Native::BoolBox(b)) => Ok(Json::from(*b)),
-            Some(Native::JsonObj(pairs)) => {
-                let pairs = pairs.clone();
-                let mut map = JsonMap::new();
-                for (k, val) in &pairs {
-                    map.insert(k.clone(), jvalue_to_json(vm, val)?);
-                }
-                Ok(Json::Object(map))
-            }
-            Some(Native::JsonArr(items)) => {
-                let items = items.clone();
-                let mut arr = Vec::with_capacity(items.len());
-                for item in &items {
-                    arr.push(jvalue_to_json(vm, item)?);
-                }
-                Ok(Json::Array(arr))
-            }
-            _ => Err(npe(vm)),
-        },
-    }
-}
-
-/// `JSONObject.getString`-style rendering: strings unwrap, numbers print as
-/// `numberToString`, booleans as true/false, null as "null".
-pub(super) fn value_to_string(vm: &mut Vm, v: &JValue) -> Result<String, NatErr> {
-    let json = jvalue_to_json(vm, v)?;
-    Ok(match &json {
-        Json::String(s) => s.clone(),
-        Json::Null => "null".into(),
-        Json::Bool(b) => {
-            if *b {
-                "true".into()
-            } else {
-                "false".into()
-            }
-        }
-        _ => json.to_string(),
-    })
-}
-
 pub(super) fn quote_string(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
-pub(super) fn serialize_value(vm: &mut Vm, v: &JValue) -> Result<String, NatErr> {
-    Ok(jvalue_to_json(vm, v)?.to_string())
+pub(super) fn value_to_string(vm: &mut Vm, v: &JValue) -> Result<String, NatErr> {
+    if let Some(text) = peek_str(vm, *v) {
+        return Ok(text.to_owned());
+    }
+    serialize_value(vm, *v, None)
+}
+
+// Stream containers directly into a single bounded output. Nested JSON values
+// are mutable guest objects, so cycles and repeated subgraphs are possible.
+struct Encoder {
+    text: String,
+    indent: Option<usize>,
+}
+
+enum EncodeError {
+    Guest(&'static str),
+    Runtime(JvmError),
+}
+
+impl From<JvmError> for EncodeError {
+    fn from(error: JvmError) -> Self {
+        Self::Runtime(error)
+    }
+}
+
+impl Encoder {
+    fn append(&mut self, vm: &Vm, text: &str) -> Result<(), EncodeError> {
+        self.reserve(vm, text.len())?;
+        self.text.push_str(text);
+        Ok(())
+    }
+
+    fn reserve(&self, vm: &Vm, count: usize) -> Result<(), EncodeError> {
+        let size = self.text.len().saturating_add(count);
+        if size > 8 * 1024 * 1024 {
+            return Err(vm.execution.allocation_denied(size).into());
+        }
+        if size > self.text.capacity() {
+            vm.execution.check_allocation(size)?;
+        }
+        Ok(())
+    }
+
+    fn line(&mut self, vm: &Vm, depth: usize) -> Result<(), EncodeError> {
+        if let Some(width) = self.indent {
+            let count = depth.saturating_mul(width);
+            self.append(vm, "\n")?;
+            self.reserve(vm, count)?;
+            self.text.extend(std::iter::repeat_n(' ', count));
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, vm: &Vm, value: JValue, depth: usize) -> Result<(), EncodeError> {
+        vm.execution.check_cancellation()?;
+        if depth >= 128 {
+            return Err(EncodeError::Guest("JSON nesting limit"));
+        }
+        let number = |x: f64| {
+            if x.fract() == 0.0 && x.abs() < 9.0e15 {
+                Json::from(x as i64)
+            } else {
+                Json::from(x)
+            }
+        };
+        let item = match value {
+            JValue::Null => Json::Null,
+            JValue::Int(n) => Json::from(n),
+            JValue::Long(n) => Json::from(n),
+            JValue::Float(n) => number(f64::from(n)),
+            JValue::Double(n) => number(n),
+            JValue::Obj(_) => match payload(vm, value) {
+                Some(Native::JsonNull) => Json::Null,
+                Some(Native::Str(s)) => return self.append(vm, &quote_string(s)),
+                Some(Native::IntBox(n)) => Json::from(*n),
+                Some(Native::LongBox(n)) => Json::from(*n),
+                Some(Native::FloatBox(n)) => number(f64::from(*n)),
+                Some(Native::DoubleBox(n)) => number(*n),
+                Some(Native::BoolBox(b)) => Json::from(*b),
+                Some(Native::JsonObj(pairs)) => {
+                    self.append(vm, "{")?;
+                    for (i, (k, v)) in pairs.iter().enumerate() {
+                        if i != 0 {
+                            self.append(vm, ",")?;
+                        }
+                        self.line(vm, depth + 1)?;
+                        self.append(vm, &quote_string(k))?;
+                        self.append(vm, if self.indent.is_some() { ": " } else { ":" })?;
+                        self.write(vm, *v, depth + 1)?;
+                    }
+                    if !pairs.is_empty() {
+                        self.line(vm, depth)?;
+                    }
+                    return self.append(vm, "}");
+                }
+                Some(Native::JsonArr(items)) => {
+                    self.append(vm, "[")?;
+                    for (i, v) in items.iter().enumerate() {
+                        if i != 0 {
+                            self.append(vm, ",")?;
+                        }
+                        self.line(vm, depth + 1)?;
+                        self.write(vm, *v, depth + 1)?;
+                    }
+                    if !items.is_empty() {
+                        self.line(vm, depth)?;
+                    }
+                    return self.append(vm, "]");
+                }
+                _ => return Err(EncodeError::Guest("invalid JSON value")),
+            },
+        };
+        self.append(vm, &item.to_string())
+    }
+}
+
+pub(super) fn serialize_value(
+    vm: &mut Vm,
+    value: JValue,
+    indent: Option<usize>,
+) -> Result<String, NatErr> {
+    let mut encoder = Encoder {
+        text: String::new(),
+        indent,
+    };
+    encoder.write(vm, value, 0).map_err(|error| match error {
+        EncodeError::Guest(message) => guest_exception(vm, "Lorg/json/JSONException;", message),
+        EncodeError::Runtime(error) => nat_fatal(error),
+    })?;
+    Ok(encoder.text)
 }
 
 // ---------------------------------------------------------------------------
@@ -239,4 +302,42 @@ pub(super) fn json_wrap(vm: &mut Vm, value: JValue, depth: usize, remaining: &mu
         _ if value.is_null_ref() => null_value(vm).map_err(nat_fatal),
         _ => Ok(value),
     }
+}
+
+#[test]
+fn json_optional_and_required_values_roundtrip_with_indentation() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let object = json_to_jvalue(&mut vm, &serde_json::json!({"n":" 1.5 "})).unwrap();
+    let key = vm.alloc_string("n");
+    let sig = "(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;";
+    vm.invoke_virtual_args(object, "putOpt", sig, vec![key, JValue::Null])
+        .unwrap();
+    assert_eq!(
+        vm.invoke_virtual_args(object, "getDouble", "(Ljava/lang/String;)D", vec![key])
+            .unwrap(),
+        JValue::Double(1.5)
+    );
+    let arr = json_to_jvalue(&mut vm, &serde_json::json!([false])).unwrap();
+    vm.invoke_virtual_args(object, "putOpt", sig, vec![key, arr])
+        .unwrap();
+    assert!(vm
+        .invoke_virtual_args(object, "getDouble", "(Ljava/lang/String;)D", vec![key])
+        .is_err());
+    let pretty = |vm: &mut Vm, v: JValue, n: i32| {
+        vm.invoke_virtual_args(v, "toString", "(I)Ljava/lang/String;", vec![JValue::Int(n)])
+    };
+    let encoded = pretty(&mut vm, object, 3).unwrap();
+    assert_eq!(
+        peek_str(&vm, encoded),
+        Some("{\n   \"n\": [\n      false\n   ]\n}")
+    );
+    let encoded = pretty(&mut vm, arr, 1).unwrap();
+    assert_eq!(peek_str(&vm, encoded), Some("[\n false\n]"));
+    assert!(pretty(&mut vm, arr, i32::MAX).is_err());
+    vm.invoke_virtual_args(object, "putOpt", sig, vec![key, object])
+        .unwrap();
+    assert!(matches!(
+        pretty(&mut vm, object, 2),
+        Err(JvmError::Uncaught(_))
+    ));
 }

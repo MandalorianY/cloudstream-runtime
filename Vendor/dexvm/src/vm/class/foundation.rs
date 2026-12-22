@@ -201,7 +201,7 @@ pub(super) const STANDARD: &[ShimDef] = shim_classes! {
         shim!(class "Ljava/util/Objects;"),
         shim!(class "Ljava/util/Locale;" implements ["Ljava/io/Serializable;", "Ljava/lang/Cloneable;"] statics {
             "ROOT" => Lazy(native::lazy_opaque_locale);
-            "ENGLISH" => Lazy(native::lazy_opaque_locale);
+            "ENGLISH" => Lazy(native::lazy_locale_english);
             "FRENCH" => Lazy(native::lazy_locale_french);
             "US" => Lazy(native::lazy_locale_us);
             "UK" => Lazy(native::lazy_locale_uk);
@@ -224,6 +224,10 @@ pub(super) const STANDARD: &[ShimDef] = shim_classes! {
             fields = [("value", "Ljava/lang/Object;")]),
         shim!(class "Ljava/util/concurrent/ConcurrentLinkedQueue;" extends "Ljava/util/AbstractCollection;" implements ["Ljava/util/Queue;", "Ljava/io/Serializable;"]),
         shim!(class "Ljava/util/concurrent/LinkedBlockingQueue;" extends "Ljava/util/AbstractCollection;" implements ["Ljava/util/concurrent/BlockingQueue;", "Ljava/io/Serializable;"]),
+        shim!(class "Ljava/util/concurrent/SynchronousQueue;" extends "Ljava/util/AbstractCollection;" implements ["Ljava/util/concurrent/BlockingQueue;", "Ljava/io/Serializable;"]),
+        shim!(class "Ljava/util/concurrent/PriorityBlockingQueue;" extends "Ljava/util/AbstractCollection;" implements ["Ljava/util/concurrent/BlockingQueue;", "Ljava/io/Serializable;"]),
+        shim!(class "Ljava/util/concurrent/CompletionService;" flags (ACC_INTERFACE | ACC_ABSTRACT)),
+        shim!(class "Ljava/util/concurrent/ExecutorCompletionService;" implements ["Ljava/util/concurrent/CompletionService;"]),
         shim!(class "Ljava/util/concurrent/ThreadFactory;" flags (ACC_INTERFACE | ACC_ABSTRACT)),
         shim!(class "Ljava/util/concurrent/Callable;" flags (ACC_INTERFACE | ACC_ABSTRACT)),
         shim!(class "Ljava/util/concurrent/Executor;" flags (ACC_INTERFACE | ACC_ABSTRACT)),
@@ -249,6 +253,9 @@ pub(super) const STANDARD: &[ShimDef] = shim_classes! {
         shim!(class "Ljava/util/regex/Pattern;" implements ["Ljava/io/Serializable;"]),
         shim!(class "Ljava/util/regex/Matcher;"),
         shim!(class "Ljava/util/Random;" implements ["Ljava/io/Serializable;"]),
+        shim!(class "Ljava/util/concurrent/ThreadLocalRandom;" extends "Ljava/util/Random;" statics {
+            "INSTANCE" => Opaque();
+        }),
         shim!(class "Ljava/util/Date;" implements ["Ljava/io/Serializable;", "Ljava/lang/Cloneable;", "Ljava/lang/Comparable;"]),
         shim!(class "Ljava/lang/reflect/GenericDeclaration;" flags (ACC_INTERFACE | ACC_ABSTRACT)),
         shim!(class "Ljava/lang/reflect/Type;" flags (ACC_INTERFACE | ACC_ABSTRACT)),

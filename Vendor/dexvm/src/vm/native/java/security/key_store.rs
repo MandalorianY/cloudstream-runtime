@@ -1,4 +1,4 @@
-//! Ephemeral certificate-only KeyStore and the existing Android signing fallback.
+//! Ephemeral certificate and client identity KeyStore and the existing Android signing fallback.
 
 use crate::vm::native::*;
 #[cfg(feature = "java")]
@@ -53,12 +53,12 @@ pub(super) fn entries(vm: &Vm, store: JValue) -> Result<&[CertificateEntry], &'s
     match payload(vm, store) {
         Some(Native::CertificateKeyStore(Some(entries))) => Ok(entries),
         Some(Native::CertificateKeyStore(None)) => Err("Uninitialized KeyStore"),
-        _ => Err("Software certificate-only KeyStore required"),
+        _ => Err("Software certificate and client identity KeyStore required"),
     }
 }
 
 #[cfg(feature = "java")]
-fn alias(vm: &mut Vm, alias: JValue) -> Result<String, NatErr> {
+pub(super) fn alias(vm: &mut Vm, alias: JValue) -> Result<String, NatErr> {
     let Some(alias) = peek_str(vm, alias) else {
         return Err(npe(vm));
     };
@@ -108,8 +108,8 @@ fn set_certificate_entry(vm: &mut Vm, args: &[JValue]) -> R {
     if bytes.is_empty() || bytes.len() > MAX_CERTIFICATE_BYTES {
         return Err(error(vm, "KeyStore certificate size limit exceeded"));
     }
-    let replacement = items.iter().position(|(existing, _)| existing == &name);
-    let stored_bytes: usize = items.iter().map(|(_, der)| der.len()).sum();
+    let replacement = items.iter().position(|(existing, _, _)| existing == &name);
+    let stored_bytes: usize = items.iter().map(|(_, der, _)| der.len()).sum();
     let previous_size = replacement.map_or(0, |index| items[index].1.len());
     if (replacement.is_none() && items.len() >= MAX_ENTRIES)
         || stored_bytes - previous_size + bytes.len() > MAX_STORE_BYTES
@@ -128,18 +128,21 @@ fn set_certificate_entry(vm: &mut Vm, args: &[JValue]) -> R {
     }
     require_payload!(mut vm, store => Native::CertificateKeyStore(Some(items)));
     if let Some(index) = replacement {
+        if items[index].2.is_some() {
+            return Err(error(vm, "Certificate cannot overwrite a key entry"));
+        }
         items[index].1 = der;
     } else {
         if items.try_reserve_exact(1).is_err() {
             return Err(error(vm, "KeyStore allocation failed"));
         }
-        items.push((name, der));
+        items.push((name, der, None));
     }
     vm.arena.update_payload_size(store.as_obj());
     Ok(JValue::Null)
 }
 
-fn find_entry(vm: &mut Vm, args: &[JValue]) -> Result<Option<usize>, NatErr> {
+pub(super) fn find_entry(vm: &mut Vm, args: &[JValue]) -> Result<Option<usize>, NatErr> {
     if android_fallback(vm, args[0]) {
         return Ok(None);
     }
@@ -147,7 +150,7 @@ fn find_entry(vm: &mut Vm, args: &[JValue]) -> Result<Option<usize>, NatErr> {
     {
         let name = alias(vm, args[1])?;
         match entries(vm, args[0]) {
-            Ok(items) => Ok(items.iter().position(|(existing, _)| existing == &name)),
+            Ok(items) => Ok(items.iter().position(|(existing, _, _)| existing == &name)),
             Err(reason) => Err(error(vm, reason)),
         }
     }
@@ -192,19 +195,26 @@ fn delete_entry(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Null)
 }
 
-fn no_key<const BOOLEAN: bool>(vm: &mut Vm, args: &[JValue]) -> R {
+fn get_entry<const MODE: u8>(vm: &mut Vm, args: &[JValue]) -> R {
     if !android_fallback(vm, args[0]) {
         #[cfg(feature = "java")]
         {
             if let Err(reason) = entries(vm, args[0]) {
                 return Err(error(vm, reason));
             }
-            alias(vm, args[1])?;
+            if let Some(index) = find_entry(vm, args)? {
+                if let Some(key) = entries(vm, args[0])
+                    .ok()
+                    .and_then(|items| items[index].2.clone())
+                {
+                    return super::client::get_entry(vm, args, key, MODE);
+                }
+            }
         }
         #[cfg(not(feature = "java"))]
         return Err(error(vm, "Unsupported KeyStore"));
     }
-    Ok(if BOOLEAN {
+    Ok(if MODE == 0 {
         JValue::Int(0)
     } else {
         JValue::Null
@@ -215,10 +225,7 @@ fn unsupported_software_mutation(vm: &mut Vm, args: &[JValue]) -> R {
     if android_fallback(vm, args[0]) {
         return Ok(JValue::Null);
     }
-    Err(error(
-        vm,
-        "Software KeyStore does not support keys or persistence",
-    ))
+    Err(error(vm, "Software KeyStore does not support persistence"))
 }
 
 pub(super) const TABLE: &[NativeEntry] = binding_table! {
@@ -231,11 +238,14 @@ pub(super) const TABLE: &[NativeEntry] = binding_table! {
         instance "load" ["(Ljava/security/KeyStore$LoadStoreParameter;)V", "(Ljava/io/InputStream;[C)V"] => load;
         instance "store" "(Ljava/security/KeyStore$LoadStoreParameter;)V" => unsupported_software_mutation;
         instance "containsAlias" "(Ljava/lang/String;)Z" => contains_alias;
-        instance "isKeyEntry" "(Ljava/lang/String;)Z" => no_key::<true>;
-        instance "getKey" "(Ljava/lang/String;[C)Ljava/security/Key;" => no_key::<false>;
+        instance "isKeyEntry" "(Ljava/lang/String;)Z" => get_entry::<0>;
+        instance "getKey" "(Ljava/lang/String;[C)Ljava/security/Key;" => get_entry::<1>;
         instance "getCertificate" "(Ljava/lang/String;)Ljava/security/cert/Certificate;" => get_certificate;
-        instance "getCertificateChain" "(Ljava/lang/String;)[Ljava/security/cert/Certificate;" => no_key::<false>;
+        instance "getCertificateChain" "(Ljava/lang/String;)[Ljava/security/cert/Certificate;" => get_entry::<2>;
         instance "deleteEntry" "(Ljava/lang/String;)V" => delete_entry;
+        #[cfg(feature = "java")]
+        instance "setKeyEntry" "(Ljava/lang/String;Ljava/security/Key;[C[Ljava/security/cert/Certificate;)V" => super::client::set_entry;
+        #[cfg(not(feature = "java"))]
         instance "setKeyEntry" "(Ljava/lang/String;Ljava/security/Key;[C[Ljava/security/cert/Certificate;)V" => unsupported_software_mutation;
         #[cfg(feature = "java")]
         instance "setCertificateEntry" "(Ljava/lang/String;Ljava/security/cert/Certificate;)V" => set_certificate_entry;

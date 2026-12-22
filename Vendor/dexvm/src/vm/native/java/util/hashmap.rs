@@ -537,11 +537,60 @@ fn identity_map_keeps_distinct_references_with_equal_values() {
     );
 }
 
+// A guest subclass can implement these primitives without any host map storage.
+fn abstract_contains_value(vm: &mut Vm, args: &[JValue]) -> R {
+    if matches!(
+        payload(vm, args[0]),
+        Some(Native::Map(_) | Native::WeakMap(_))
+    ) {
+        return map_contains_value(vm, args);
+    }
+    let entries = inv_virt(vm, args[0], "entrySet", "()Ljava/util/Set;", &[])?;
+    vm.retain_native_values(&[entries]);
+    let items = coll_elems(vm, entries)?;
+    vm.retain_native_values(&items);
+    for entry in items {
+        let value = inv_virt(vm, entry, "getValue", "()Ljava/lang/Object;", &[])?;
+        if java_equals(vm, args[1], value)? {
+            return Ok(JValue::Int(1));
+        }
+    }
+    Ok(JValue::Int(0))
+}
+
+fn abstract_default<const REMOVE: bool>(vm: &mut Vm, args: &[JValue]) -> R {
+    let sig = "(Ljava/lang/Object;)Ljava/lang/Object;";
+    let value = inv_virt(vm, args[0], "get", sig, &args[1..2])?;
+    if value.is_null_ref()
+        && inv_virt(
+            vm,
+            args[0],
+            "containsKey",
+            "(Ljava/lang/Object;)Z",
+            &args[1..2],
+        )?
+        .is_zero()
+    {
+        return Ok(if REMOVE { JValue::Int(0) } else { args[2] });
+    }
+    if !REMOVE {
+        return Ok(value);
+    }
+    if !java_equals(vm, value, args[2])? {
+        return Ok(JValue::Int(0));
+    }
+    inv_virt(vm, args[0], "remove", sig, &args[1..2])?;
+    Ok(JValue::Int(1))
+}
+
 /// Fallback for classes that extend `AbstractMap` directly (or via a
 /// concrete Map that doesn't override these) and still carry a `Native::Map`
 /// payload from their own `<init>`.
 pub(crate) const ABSTRACT_MAP_TABLE: &[NativeEntry] = binding_table! {
     ["Ljava/util/AbstractMap;"]
+        instance "getOrDefault" "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;" => rooted_native!(abstract_default::<false>);
+        instance "containsValue" "(Ljava/lang/Object;)Z" => rooted_native!(abstract_contains_value);
+        instance "remove" "(Ljava/lang/Object;Ljava/lang/Object;)Z" => rooted_native!(abstract_default::<true>);
         instance "size" "()I" => map_size;
         instance "isEmpty" "()Z" => map_is_empty;
         instance "get" "(Ljava/lang/Object;)Ljava/lang/Object;" => map_get;

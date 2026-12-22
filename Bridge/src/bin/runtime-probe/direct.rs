@@ -113,7 +113,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let transport: extension_runtime_core::HTTPTransport = std::sync::Arc::new(move |request| {
         use dexvm::vm::native::http::HttpResp;
         use std::process::Command;
-        if request.proxy.is_some() {
+        if request.proxy.is_some() || !request.client_identity.is_empty() {
             return Err(extension_runtime_core::TransportFailure::Unavailable);
         }
         let index = request_index.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;

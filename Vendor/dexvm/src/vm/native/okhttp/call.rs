@@ -2,6 +2,19 @@
 
 use super::*;
 
+fn pool_epoch(vm: &Vm, call: JValue) -> u32 {
+    let Some(Native::Call { client, .. }) = payload(vm, call) else {
+        return 0;
+    };
+    let Some(Native::OkHttpClient(config)) = payload(vm, *client) else {
+        return 0;
+    };
+    match payload(vm, proxy::value(config.connection_pool)) {
+        Some(Native::GuestPool(id)) => *id,
+        _ => 0,
+    }
+}
+
 fn call_proxy(vm: &Vm, call: JValue) -> JValue {
     if let Some(Native::Call { client, .. }) = payload(vm, call) {
         if let Some(Native::OkHttpClient(config)) = payload(vm, *client) {
@@ -106,12 +119,7 @@ pub(super) fn okhttp_call_execute(vm: &mut Vm, args: &[JValue]) -> R {
         _ => Vec::new(),
     };
     if interceptors.is_empty() {
-        return host_execute(
-            vm,
-            request,
-            call_follow_redirects(vm, call),
-            call_proxy(vm, call),
-        );
+        return host_execute(vm, request, call);
     }
     let chain = alloc(
         vm,
@@ -190,16 +198,21 @@ pub(super) fn okhttp_call_enqueue(vm: &mut Vm, args: &[JValue]) -> R {
 /// [`Context::set_host_headers`](crate::Context::set_host_headers)) supplies
 /// the User-Agent and Cookie header values for the request host, unless the
 /// request already sets them.
-pub(super) fn host_execute(
-    vm: &mut Vm,
-    request: JValue,
-    follow_redirects: bool,
-    route: JValue,
-) -> R {
-    let proxy = proxy::route(vm, route)?;
+pub(super) fn host_execute(vm: &mut Vm, request: JValue, call: JValue) -> R {
+    let proxy = proxy::route(vm, call_proxy(vm, call))?;
+    let follow_redirects = call_follow_redirects(vm, call);
+    let pool_epoch = pool_epoch(vm, call);
     let (url, method, mut headers, body) = request_parts(vm, request)?;
     let url = okhttp_url_encode(&url);
     crate::vm::native::http::check_network_url(vm, &url)?;
+    let factory = match payload(vm, call) {
+        Some(Native::Call { client, .. }) => match payload(vm, *client) {
+            Some(Native::OkHttpClient(config)) => proxy::value(config.tls_factory),
+            _ => JValue::Null,
+        },
+        _ => JValue::Null,
+    };
+    let client_identity = super::super::java::client_identity(vm, factory).unwrap_or_default();
     let body_bytes = request_body_bytes(vm, &body);
     if let Some(JValue::Obj(id)) = body.as_ref() {
         let content_type = match vm.arena.get(*id).and_then(|o| o.native.as_ref()) {
@@ -231,6 +244,8 @@ pub(super) fn host_execute(
             proxy,
             follow_redirects: Some(follow_redirects),
             use_caches: None,
+            pool_epoch,
+            client_identity,
         },
     )?;
     if vm.trace_enabled {
@@ -327,12 +342,7 @@ pub(super) fn chain_proceed(vm: &mut Vm, args: &[JValue]) -> R {
             .map_err(nat_fatal),
         None => {
             let call = chain_call(vm, &[args[0]])?;
-            host_execute(
-                vm,
-                request,
-                call_follow_redirects(vm, call),
-                call_proxy(vm, call),
-            )
+            host_execute(vm, request, call)
         }
     }
 }

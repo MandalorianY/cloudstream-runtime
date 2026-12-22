@@ -214,3 +214,15 @@ pub(super) fn headers_to_multimap(vm: &mut Vm, args: &[JValue]) -> R {
     }
     alloc(vm, "Ljava/util/LinkedHashMap;", Native::Map(pairs))
 }
+
+pub(super) fn headers_date(vm: &mut Vm, args: &[JValue]) -> R {
+    let name = jstr(vm, args[1])?;
+    require_payload!(vm, args[0] => Native::Headers(headers));
+    match last_header(headers, &name)
+        .as_deref()
+        .and_then(cookie::expires_date)
+    {
+        Some(ms) => alloc(vm, "Ljava/util/Date;", Native::Date(ms)),
+        None => Ok(JValue::Null),
+    }
+}

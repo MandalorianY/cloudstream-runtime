@@ -115,6 +115,7 @@ pub(crate) const KOTLIN_TABLE: &[NativeEntry] = binding_table! {
         static "startsWith" "(Ljava/lang/String;Ljava/lang/String;Z)Z" => STARTS_WITH;
         static "startsWith" "(Ljava/lang/String;Ljava/lang/String;IZ)Z" => crate::vm::native::java::string_starts_with;
         static "endsWith" "(Ljava/lang/String;Ljava/lang/String;Z)Z" => ENDS_WITH;
+        static "endsWith$default" "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;ZILjava/lang/Object;)Z" => stringskt_ends_with_default;
         static "endsWith$default" "(Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Z" => stringskt_ends_with_default;
         static "removePrefix" "(Ljava/lang/String;Ljava/lang/CharSequence;)Ljava/lang/String;" =>
             typed!(|s: str, prefix: seq| s.strip_prefix(prefix).unwrap_or(s).to_owned());

@@ -83,7 +83,7 @@ impl Vm {
         if let Some(cd) = data.map_err(|error| JvmError::Resolution(error.to_string()))? {
             // Borrow descriptor text from the immutable DEX while mutating the VM's
             // intern table. Only new symbols need an owned copy.
-            let dex = self.dexes[dex_idx as usize].clone();
+            let dex = self.dex_arc(dex_idx).clone();
             for ef in &cd.static_fields {
                 let f = dex.fields.at(ef.field_idx as usize);
                 let name = self.intern(&dex.strings[f.name as usize]);
@@ -152,7 +152,7 @@ impl Vm {
             }
         }
 
-        // A real DEX declaration always wins. Native entries only fill API
+        // A real DEX declaration wins unless explicitly overridden. Native entries only fill API
         // holes in a partially supplied class, or provide the implementation
         // for a DEX method explicitly declared `native` (JNI itself is not
         // available). Later entries win, preserving per-context host override
@@ -184,7 +184,9 @@ impl Vm {
             let key = (name, sig);
             if let Some(&slot) = dispatch.get(&key) {
                 let method = &mut methods[slot as usize];
-                if method.native_decl && method.static_method == !entry.instance {
+                if (method.native_decl || self.native_overrides.contains(&(desc_id, name, sig)))
+                    && method.static_method != entry.instance
+                {
                     method.native_key = Some((desc_id, name, sig));
                     method.native_decl = false;
                 }

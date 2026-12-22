@@ -382,7 +382,123 @@ mod software_certificates {
     }
 
     #[test]
-    fn pkix_records_store_intent_but_cannot_return_a_trust_manager_yet() {
+    fn client_identity_is_password_checked_and_frozen_into_socket_factory() {
+        let mut vm = Vm::new(vec![], Box::new(io::sink())).unwrap();
+        let kind = vm.alloc_string("EC");
+        let generator = vm
+            .invoke_static(
+                "Ljava/security/KeyPairGenerator;",
+                "getInstance",
+                "(Ljava/lang/String;)Ljava/security/KeyPairGenerator;",
+                vec![kind],
+            )
+            .unwrap();
+        let pair = invoke(
+            &mut vm,
+            generator,
+            "generateKeyPair",
+            "()Ljava/security/KeyPair;",
+            &[],
+        )
+        .unwrap();
+        let key = invoke(
+            &mut vm,
+            pair,
+            "getPrivate",
+            "()Ljava/security/PrivateKey;",
+            &[],
+        )
+        .unwrap();
+        let der = encoded(&mut vm, key);
+        let store = keystore(&mut vm, "PKCS12");
+        load(&mut vm, store).unwrap();
+        let cert = certificate(&mut vm);
+        let leaf = encoded(&mut vm, cert);
+        let alias = new_str(&mut vm, "client");
+        let password = alloc_arr(&mut vm, "C", 1, || ArrayData::Char(vec![65])).unwrap();
+        let chain = object_array(&mut vm, "Ljava/security/cert/Certificate;", vec![cert]).unwrap();
+        let set_key = "(Ljava/lang/String;Ljava/security/Key;[C[Ljava/security/cert/Certificate;)V";
+        assert!(invoke(
+            &mut vm,
+            store,
+            "setKeyEntry",
+            set_key,
+            &[alias, key, password, JValue::Null]
+        )
+        .is_err());
+        invoke(
+            &mut vm,
+            store,
+            "setKeyEntry",
+            set_key,
+            &[alias, key, password, chain],
+        )
+        .unwrap();
+        assert_eq!(
+            invoke(
+                &mut vm,
+                store,
+                "isKeyEntry",
+                "(Ljava/lang/String;)Z",
+                &[alias]
+            )
+            .unwrap(),
+            JValue::Int(1)
+        );
+        assert!(invoke(&mut vm, store, "setCertificateEntry", SET, &[alias, cert]).is_err());
+        let name = "Ljavax/net/ssl/KeyManagerFactory;";
+        let algorithm = vm
+            .invoke_static(name, "getDefaultAlgorithm", "()Ljava/lang/String;", vec![])
+            .unwrap();
+        let manager = vm
+            .invoke_static(
+                name,
+                "getInstance",
+                "(Ljava/lang/String;)Ljavax/net/ssl/KeyManagerFactory;",
+                vec![algorithm],
+            )
+            .unwrap();
+        let init = "(Ljava/security/KeyStore;[C)V";
+        let managers = "()[Ljavax/net/ssl/KeyManager;";
+        assert!(invoke(&mut vm, manager, "init", init, &[store, JValue::Null]).is_err());
+        assert!(invoke(&mut vm, manager, "getKeyManagers", managers, &[]).is_err());
+        invoke(&mut vm, manager, "init", init, &[store, password]).unwrap();
+        load(&mut vm, store).unwrap();
+        let keys = invoke(&mut vm, manager, "getKeyManagers", managers, &[]).unwrap();
+        let tls = new_str(&mut vm, "TLS");
+        let ctx = vm
+            .invoke_static(
+                "Ljavax/net/ssl/SSLContext;",
+                "getInstance",
+                "(Ljava/lang/String;)Ljavax/net/ssl/SSLContext;",
+                vec![tls],
+            )
+            .unwrap();
+        let init="([Ljavax/net/ssl/KeyManager;[Ljavax/net/ssl/TrustManager;Ljava/security/SecureRandom;)V";
+        invoke(
+            &mut vm,
+            ctx,
+            "init",
+            init,
+            &[keys, JValue::Null, JValue::Null],
+        )
+        .unwrap();
+        let factory = invoke(
+            &mut vm,
+            ctx,
+            "getSocketFactory",
+            "()Ljavax/net/ssl/SSLSocketFactory;",
+            &[],
+        )
+        .unwrap();
+        invoke(&mut vm, ctx, "init", init, &[JValue::Null; 3]).unwrap();
+        vm.gc(&[factory.as_obj()]);
+        let snapshot = crate::vm::native::java::client_identity(&vm, factory).unwrap();
+        assert!(snapshot == vec![der, leaf]);
+    }
+
+    #[test]
+    fn pkix_distinguishes_system_trust_from_unsupported_custom_anchors() {
         let mut vm = Vm::new(vec![], Box::new(io::sink())).unwrap();
         let algorithm = vm
             .invoke_static(
@@ -438,6 +554,12 @@ mod software_certificates {
                 "()[Ljavax/net/ssl/TrustManager;",
                 &[],
             );
+            if input.is_null_ref() {
+                assert!(
+                    matches!(payload(&vm, pending.unwrap()),Some(Native::Array(ArrayData::Obj(items))) if items.len()==1)
+                );
+                continue;
+            }
             assert!(
                 assert_throws(&vm, pending, "java.lang.UnsupportedOperationException")
                     .contains("Scoped TLS trust policy")

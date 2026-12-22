@@ -142,7 +142,7 @@ fn max_age_seconds(value: &str) -> Option<i64> {
     })
 }
 
-fn expires_date(value: &str) -> Option<i64> {
+pub(super) fn expires_date(value: &str) -> Option<i64> {
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
     ];

@@ -64,6 +64,27 @@ fn bb_get_short(vm: &mut Vm, args: &[JValue]) -> R {
     let b = bb_take(vm, args[0], 2)?;
     Ok(JValue::Int(i16::from_be_bytes([b[0], b[1]]) as i32))
 }
+fn bb_put_int_at(vm: &mut Vm, args: &[JValue]) -> R {
+    let index = args[1].as_int();
+    let value = args[2].as_int();
+    require_payload!(mut vm,args[0] => Native::ByteBuffer{data,big_endian,limit,..});
+    let start = index as usize;
+    if index < 0 || start.saturating_add(4) > *limit {
+        return Err(guest_exception(
+            vm,
+            "Ljava/lang/IndexOutOfBoundsException;",
+            "invalid int index",
+        ));
+    }
+    let bytes = if *big_endian {
+        value.to_be_bytes()
+    } else {
+        value.to_le_bytes()
+    };
+    data[start..start + 4].copy_from_slice(&bytes);
+    Ok(args[0])
+}
+
 fn bb_get_int_at(vm: &mut Vm, args: &[JValue]) -> R {
     let i = int_of(vm, args[1]).max(0) as usize;
     let (data, big_endian) = match payload(vm, args[0]) {
@@ -168,6 +189,7 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
             bb_put_bytes(vm, args[0], bytes)
         };
         instance "putShort" "(S)Ljava/nio/ByteBuffer;" => bb_put_short;
+        instance "putInt" "(II)Ljava/nio/ByteBuffer;" => bb_put_int_at;
         instance "putInt" "(I)Ljava/nio/ByteBuffer;" => |vm, args| bb_put_bytes(vm, args[0], int_of(vm, args[1]).to_be_bytes().to_vec());
         instance "array" "()[B" => bb_array;
     ["Ljava/nio/Buffer;"]
@@ -218,4 +240,25 @@ fn put_long_obeys_byte_order_and_does_not_partially_write_on_overflow() {
         bb_position_set(&mut vm, &[buffer, JValue::Int(0)]).unwrap();
         assert_eq!(bb_get_long(&mut vm, &[buffer]).unwrap(), value);
     }
+}
+
+#[test]
+fn indexed_put_preserves_position_and_checks_limit() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let b = bb_alloc(&mut vm, vec![0; 5]).unwrap();
+    let order = lazy_little_endian(&mut vm);
+    bb_order(&mut vm, &[b, order]).unwrap();
+    let put = |vm: &mut Vm, i| {
+        inv_virt(
+            vm,
+            b,
+            "putInt",
+            "(II)Ljava/nio/ByteBuffer;",
+            &[JValue::Int(i), JValue::Int(0x1020304)],
+        )
+    };
+    assert!(put(&mut vm, -1).is_err());
+    assert!(put(&mut vm, 2).is_err());
+    assert_eq!(put(&mut vm, 1).unwrap(), b);
+    assert!(matches!(payload(&vm,b),Some(Native::ByteBuffer{pos:0,data,..}) if data==&[0,4,3,2,1]));
 }

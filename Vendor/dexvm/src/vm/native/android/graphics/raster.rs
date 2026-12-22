@@ -9,7 +9,9 @@ use raqote::{
 #[cfg(vm_graphics)]
 #[path = "../../../platform/apple/raster.rs"]
 pub(crate) mod apple;
+mod clip;
 mod measure;
+mod rounded;
 mod shader;
 use shader::*;
 
@@ -59,22 +61,14 @@ fn alpha(vm: &mut Vm, a: &[JValue]) -> R {
     *color = (*color & 0xffffff) | (a[1].as_int().clamp(0, 255) << 24);
     Ok(JValue::Null)
 }
-const SIDES: [&str; 4] = ["left", "top", "right", "bottom"];
+pub(super) const SIDES: [&str; 4] = ["left", "top", "right", "bottom"];
 fn bounds(vm: &Vm, v: JValue) -> [f32; 4] {
-    if let Some(Native::Rect {
-        left,
-        top,
-        right,
-        bottom,
-    }) = payload(vm, v)
-    {
-        return [*left, *top, *right, *bottom].map(|x| x as f32);
-    }
     SIDES.map(|name| float_of(vm, field(vm, v, name)))
 }
 fn rect(vm: &mut Vm, a: &[JValue]) -> R {
     let b = match a.len() {
         1 => [0.; 4],
+        2 if a[1].is_null_ref() => return Err(npe(vm)),
         2 => bounds(vm, a[1]),
         3 => {
             let [l, t, r, b] = bounds(vm, a[0]);
@@ -105,32 +99,79 @@ fn command(vm: &mut Vm, a: &[JValue], op: u8) -> R {
         row[i] = float_of(vm, *v);
     }
     require_payload!(mut vm, a[0] => Native::GraphicsPath(items));
-    if items.len() >= 4096 || row.iter().any(|v| !v.is_finite() || v.abs() > 1e6) {
+    if items.len() >= 4096 || !valid_command(&row) {
         return Err(iae(vm, "invalid or excessive path"));
     }
     items.push(row);
     vm.arena.update_payload_size(a[0].as_obj());
     Ok(JValue::Null)
 }
+fn transform_path(vm: &mut Vm, a: &[JValue]) -> R {
+    if a[1].is_null_ref() {
+        return Err(npe(vm));
+    }
+    let [sx, sy, dx, dy] = matrix(vm, a[1]);
+    let mapped = |mut row: [f32; 7]| {
+        let points = match row[0] as u8 {
+            0 | 1 => 1,
+            2 => 2,
+            4 => 3,
+            _ => 0,
+        };
+        for point in row[1..].chunks_exact_mut(2).take(points) {
+            point[0] = sx * point[0] + dx;
+            point[1] = sy * point[1] + dy;
+        }
+        row
+    };
+    require_payload!(vm, a[0] => Native::GraphicsPath(items));
+    // Check the entire bounded path first: invalid coordinates must not
+    // leave a partially transformed path or escape the draw budget.
+    if items.iter().any(|row| !valid_command(&mapped(*row))) {
+        return Err(iae(vm, "invalid transformed path"));
+    }
+    let dest = a
+        .get(2)
+        .copied()
+        .filter(|v| !v.is_null_ref())
+        .unwrap_or(a[0]);
+    if dest != a[0] {
+        let copy = items.iter().copied().map(mapped).collect();
+        require_payload!(mut vm, dest => Native::GraphicsPath(target));
+        *target = copy;
+        vm.arena.update_payload_size(dest.as_obj());
+    } else {
+        require_payload!(mut vm, dest => Native::GraphicsPath(target));
+        for row in target {
+            *row = mapped(*row);
+        }
+    }
+    Ok(JValue::Null)
+}
+
+fn valid_command(row: &[f32; 7]) -> bool {
+    row.iter().all(|v| v.is_finite() && v.abs() <= 1e6)
+}
+
 fn path_init(vm: &mut Vm, a: &[JValue]) -> R {
     vm.arena.objects[a[0].as_obj() as usize].native = Some(Native::GraphicsPath(Vec::new()));
     vm.arena.update_payload_size(a[0].as_obj());
     Ok(JValue::Null)
 }
-fn round_rect(p: &mut PathBuilder, [l, t, r, b]: [f32; 4], rx: f32, ry: f32) {
-    let x = rx.max(0.).min((r - l) * 0.5);
-    let y = ry.max(0.).min((b - t) * 0.5);
-    let k = 0.5522848;
-    p.move_to(l + x, t);
-    p.line_to(r - x, t);
-    p.cubic_to(r - x + x * k, t, r, t + y - y * k, r, t + y);
-    p.line_to(r, b - y);
-    p.cubic_to(r, b - y + y * k, r - x + x * k, b, r - x, b);
-    p.line_to(l + x, b);
-    p.cubic_to(l + x - x * k, b, l, b - y + y * k, l, b - y);
-    p.line_to(l, t + y);
-    p.cubic_to(l, t + y - y * k, l + x - x * k, t, l + x, t);
-    p.close();
+fn emit(p: &mut PathBuilder, items: &[[f32; 7]]) {
+    for &[op, x, y, u, v, tx, ty] in items {
+        match op as u8 {
+            0 => p.move_to(x, y),
+            1 => p.line_to(x, y),
+            2 => p.quad_to(x, y, u, v),
+            4 => p.cubic_to(x, y, u, v, tx, ty),
+            _ => p.close(),
+        }
+    }
+}
+
+fn round_rect(p: &mut PathBuilder, rect: [f32; 4], x: f32, y: f32) {
+    emit(p, &rounded::commands(rect, [x, y, x, y, x, y, x, y], false));
 }
 enum Shape {
     Line,
@@ -156,7 +197,14 @@ fn draw(vm: &mut Vm, a: &[JValue], kind: Shape) -> R {
             round_rect(&mut p, [x - r, y - r, x + r, y + r], r, r);
         }
         Shape::Rect => {
-            let (l, t, r, b) = (n(1), n(2), n(3), n(4));
+            let [l, t, r, b] = if a.len() == 3 {
+                if a[1].is_null_ref() {
+                    return Err(npe(vm));
+                }
+                bounds(vm, a[1])
+            } else {
+                [n(1), n(2), n(3), n(4)]
+            };
             if r <= l || b <= t {
                 return Ok(JValue::Null);
             }
@@ -171,15 +219,7 @@ fn draw(vm: &mut Vm, a: &[JValue], kind: Shape) -> R {
         }
         Shape::Path => {
             require_payload!(vm, a[1] => Native::GraphicsPath(items));
-            for &[op, x, y, u, v, tx, ty] in items {
-                match op as u8 {
-                    0 => p.move_to(x, y),
-                    1 => p.line_to(x, y),
-                    2 => p.quad_to(x, y, u, v),
-                    4 => p.cubic_to(x, y, u, v, tx, ty),
-                    _ => p.close(),
-                }
-            }
+            emit(&mut p, items);
         }
     }
     let paint = a[a.len() - 1];
@@ -249,7 +289,8 @@ fn render(
     width: f32,
     brush: Brush,
 ) -> R {
-    require_payload!(vm, canvas => Native::Canvas { bitmap, transform, .. });
+    require_payload!(vm, canvas => Native::Canvas { bitmap, transform, clip, .. });
+    let clip = *clip;
     let dest = JValue::Obj(*bitmap);
     let [a, b, c, d, e, f] = *transform;
     let tx = Transform::new(a, b, c, d, e, f);
@@ -345,12 +386,17 @@ fn render(
                     }
                 }
             }
+            let mask = clip::mask(vm, clip);
             for (i, pixel) in data.iter_mut().enumerate() {
                 if *pixel == 0 {
                     continue;
                 }
                 let x = left + i as i32 % tw;
                 let y = top + i as i32 / tw;
+                if !clip::contains(mask, y as usize * w as usize + x as usize) {
+                    *pixel = 0;
+                    continue;
+                }
                 let point = inv.transform_point(Point::new(x as f32 + 0.5, y as f32 + 0.5));
                 *pixel = opacity(brush.sample(vm, point, flags & 2 != 0), *pixel >> 24);
             }
@@ -368,9 +414,22 @@ fn render(
 pub(super) fn draw_color(vm: &mut Vm, a: &[JValue]) -> R {
     let dest = canvas_bitmap_id(vm, a[0])?;
     let color = a[1].as_int() as u32;
-    require_payload!(mut vm, JValue::Obj(dest) => Native::Bitmap { pixels, .. });
-    for pixel in pixels {
-        *pixel = over(color, *pixel);
+    let clip = require_payload!(vm,a[0] => Native::Canvas { clip,.. } => *clip);
+    let (Some(Native::Bitmap { pixels, .. }), mask) = payload_mut_two(
+        vm,
+        JValue::Obj(dest),
+        clip.map_or(JValue::Null, JValue::Obj),
+    ) else {
+        return Err(npe(vm));
+    };
+    let mask = match mask {
+        Some(Native::Array(ArrayData::Int(words))) => Some(words.as_slice()),
+        _ => None,
+    };
+    for (i, pixel) in pixels.iter_mut().enumerate() {
+        if clip::contains(mask, i) {
+            *pixel = over(color, *pixel);
+        }
     }
     Ok(JValue::Null)
 }
@@ -397,6 +456,24 @@ pub(super) fn draw_bitmap(vm: &mut Vm, a: &[JValue]) -> R {
     };
     image(vm, a, src, dst)
 }
+pub(in super::super) fn page_image(
+    vm: &mut Vm,
+    canvas: JValue,
+    size: [i32; 2],
+    view: [i32; 2],
+    pixels: Vec<u32>,
+) -> R {
+    let bitmap = bitmap_alloc(vm, size[0], size[1], pixels)?;
+    vm.retain_native_values(&[bitmap]);
+    let src = dimensions(vm, bitmap)?;
+    image(
+        vm,
+        &[canvas, bitmap, JValue::Null, JValue::Null, JValue::Null],
+        src,
+        [0., 0., view[0] as f32, view[1] as f32],
+    )
+}
+
 fn image(vm: &mut Vm, a: &[JValue], src: [f32; 4], dst: [f32; 4]) -> R {
     let full = dimensions(vm, a[1])?;
     let [l, t, r, b] = dst;
@@ -450,7 +527,23 @@ fn scaled_bitmap(vm: &mut Vm, a: &[JValue]) -> R {
     )?;
     Ok(out)
 }
+// View effects describe composition by the host; they do not mutate backing bitmaps.
+fn blur_effect(vm: &mut Vm, a: &[JValue]) -> R {
+    let (x, y) = (float_of(vm, a[0]), float_of(vm, a[1]));
+    if !x.is_finite() || !y.is_finite() || x < 0. || y < 0. {
+        return Err(iae(vm, "invalid blur radius"));
+    }
+    ordinal(vm, a[2])?;
+    let effect = alloc(vm, "Landroid/graphics/RenderEffect;", Native::Opaque)?;
+    set(vm, effect, "radiusX", JValue::Float(x))?;
+    set(vm, effect, "radiusY", JValue::Float(y))?;
+    set(vm, effect, "edgeTreatment", a[2])?;
+    Ok(effect)
+}
+
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
+    ["Landroid/graphics/RenderEffect;"]
+        static "createBlurEffect" "(FFLandroid/graphics/Shader$TileMode;)Landroid/graphics/RenderEffect;" => rooted_native!(blur_effect);
     ["Landroid/graphics/Bitmap;"]
         static "createScaledBitmap" "(Landroid/graphics/Bitmap;IIZ)Landroid/graphics/Bitmap;" => rooted_native!(scaled_bitmap);
     [PAINT]
@@ -458,9 +551,12 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "setLetterSpacing" "(F)V" => |vm,a|set(vm,a[0],"spacing",a[1]);
         instance "getLetterSpacing" "()F" => |vm,a|Ok(field(vm,a[0],"spacing"));
     [RECT]
-        instance "<init>" ["()V", "(FFFF)V", "(Landroid/graphics/RectF;)V"] => rect;
+        instance "<init>" ["()V", "(FFFF)V", "(Landroid/graphics/RectF;)V","(Landroid/graphics/Rect;)V"] => rect;
         instance "inset" "(FF)V" => rect;
-        instance "set" "(FFFF)V" => rect;
+        instance "set" ["(FFFF)V","(Landroid/graphics/Rect;)V","(Landroid/graphics/RectF;)V"] => rect;
+        instance "width" "()F" => |vm,a|{let [l,_,r,_]=bounds(vm,a[0]);Ok(JValue::Float(r-l))};
+        instance "height" "()F" => |vm,a|{let [_,t,_,b]=bounds(vm,a[0]);Ok(JValue::Float(b-t))};
+        instance "isEmpty" "()Z" => |vm,a|{let [l,t,r,b]=bounds(vm,a[0]);Ok(JValue::Int(i32::from(l>=r || t>=b)))};
     ["Landroid/graphics/Rect;"] instance "exactCenterY" "()F" => |vm,a|{let b=bounds(vm,a[0]);Ok(JValue::Float((b[1]+b[3])*0.5))};
     ["Landroid/graphics/Bitmap;"]
         instance "getByteCount" "()I" => |vm,a|match payload(vm,a[0]){Some(Native::Bitmap{pixels,..})=>Ok(JValue::Int((pixels.len()*4)as i32)),_=>Err(npe(vm))};
@@ -468,7 +564,8 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "scale" "(FF)V" => scale;
         instance "drawBitmap" "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V" => draw_bitmap;
         instance "drawLine" "(FFFFLandroid/graphics/Paint;)V" => |vm,a|draw(vm,a,Shape::Line);
-        instance "drawRect" "(FFFFLandroid/graphics/Paint;)V" => |vm,a|draw(vm,a,Shape::Rect);
+        instance "clipPath" "(Landroid/graphics/Path;)Z" => rooted_native!(clip::intersect);
+        instance "drawRect" ["(FFFFLandroid/graphics/Paint;)V", "(Landroid/graphics/RectF;Landroid/graphics/Paint;)V", "(Landroid/graphics/Rect;Landroid/graphics/Paint;)V"] => |vm,a|draw(vm,a,Shape::Rect);
         instance "drawCircle" "(FFFLandroid/graphics/Paint;)V" => |vm,a|draw(vm,a,Shape::Circle);
         instance "drawRoundRect" "(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V" => |vm,a|draw(vm,a,Shape::Round);
         instance "drawPath" "(Landroid/graphics/Path;Landroid/graphics/Paint;)V" => |vm,a|draw(vm,a,Shape::Path);
@@ -485,6 +582,8 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     [PATH]
         instance "<init>" "()V" => path_init;
         instance "reset" "()V" => path_init;
+        instance "transform" ["(Landroid/graphics/Matrix;)V", "(Landroid/graphics/Matrix;Landroid/graphics/Path;)V"] => transform_path;
+        instance "addRoundRect" ["(Landroid/graphics/RectF;FFLandroid/graphics/Path$Direction;)V", "(FFFF[FLandroid/graphics/Path$Direction;)V"] => rounded::append;
         instance "cubicTo" "(FFFFFF)V" => |vm,a|command(vm,a,4);
         instance "moveTo" "(FF)V" => |vm,a|command(vm,a,0);
         instance "lineTo" "(FF)V" => |vm,a|command(vm,a,1);
@@ -505,6 +604,9 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "<init>" "(FFFFIILandroid/graphics/Shader$TileMode;)V" => |vm,a|gradient(vm,a,false,false);
     [PAINT]
         instance "setShader" "(Landroid/graphics/Shader;)Landroid/graphics/Shader;" => |vm,a|{set(vm,a[0],"shader",a[1])?;Ok(a[1])};
+        instance "getShader" "()Landroid/graphics/Shader;" => |vm,a|Ok(field(vm,a[0],"shader"));
+        instance "setColorFilter" "(Landroid/graphics/ColorFilter;)Landroid/graphics/ColorFilter;" => |vm,a|{set(vm,a[0],"colorFilter",a[1])?;Ok(a[1])};
+        instance "getColorFilter" "()Landroid/graphics/ColorFilter;" => |vm,a|Ok(field(vm,a[0],"colorFilter"));
         instance "setFilterBitmap" "(Z)V" => |vm,a|set_flag(vm,a,2);
         instance "setAlpha" "(I)V" => alpha;
 };

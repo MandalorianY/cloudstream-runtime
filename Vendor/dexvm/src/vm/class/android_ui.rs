@@ -12,7 +12,41 @@ pub(super) const WIDGETS: &[ShimDef] = shim_classes! {
         }),
         shim!(class "Landroid/text/style/StyleSpan;" fields { style: int; }),
         shim!(interface "Landroid/view/View$OnFocusChangeListener;"),
-        shim!(class "Landroid/graphics/drawable/Drawable;" fields { level: int; }),
+        shim!(interface "Landroid/view/View$OnLongClickListener;"),
+        shim!(interface "Landroid/widget/Checkable;"),
+        shim!(interface "Landroid/widget/CompoundButton$OnCheckedChangeListener;"),
+        shim!(class "Landroid/widget/CompoundButton;" extends "Landroid/widget/Button;" implements ["Landroid/widget/Checkable;"] flags (ACC_ABSTRACT) fields {
+            buttonTint: "Landroid/content/res/ColorStateList;";
+            checked: boolean;
+            broadcasting: boolean;
+            checkedListener: "Landroid/widget/CompoundButton$OnCheckedChangeListener;";
+        }),
+        shim!(class "Landroid/widget/CheckBox;" extends "Landroid/widget/CompoundButton;"),
+        shim!(interface "Landroid/content/DialogInterface$OnClickListener;"),
+        shim!(interface "Landroidx/core/view/OnApplyWindowInsetsListener;"),
+        shim!(class "Landroid/graphics/drawable/Drawable;" fields {
+            level: int;
+            drawableBounds: "Landroid/graphics/Rect;";
+            drawableMutated: boolean;
+            drawableCallback: "Landroid/graphics/drawable/Drawable$Callback;";
+            constantState: "Landroid/graphics/drawable/Drawable$ConstantState;";
+        }),
+        shim!(class "Landroid/graphics/drawable/Drawable$ConstantState;"),
+        shim!(class "Landroid/graphics/drawable/BitmapDrawable;" extends "Landroid/graphics/drawable/Drawable;" fields {
+            bitmap: "Landroid/graphics/Bitmap;";
+        }),
+        shim!(class "Landroid/graphics/drawable/BitmapDrawable$BitmapState;" extends "Landroid/graphics/drawable/Drawable$ConstantState;" fields {
+            bitmap: "Landroid/graphics/Bitmap;";
+        }),
+        shim!(class "Landroid/graphics/drawable/StateListDrawable;" extends "Landroid/graphics/drawable/Drawable;" fields {
+            stateEntries: "[Ljava/lang/Object;";
+            activeState: "[I";
+            selectedDrawable: "Landroid/graphics/drawable/Drawable;";
+        }),
+        shim!(class "Landroid/graphics/drawable/InsetDrawable;" extends "Landroid/graphics/drawable/Drawable;" fields {
+            insets: "Landroid/graphics/Rect;";
+            child: "Landroid/graphics/drawable/Drawable;";
+        }),
         shim!(class "Landroid/graphics/drawable/GradientDrawable;" extends "Landroid/graphics/drawable/Drawable;"),
         shim!("Landroid/graphics/drawable/GradientDrawable$Orientation;", Some("Ljava/lang/Enum;"), &[], 0, [
             sdef!("TOP_BOTTOM", "Landroid/graphics/drawable/GradientDrawable$Orientation;", ShimValue::Lazy(|vm| graphics_enum(vm, "Landroid/graphics/drawable/GradientDrawable$Orientation;", "TOP_BOTTOM", 0))),
@@ -92,9 +126,16 @@ pub(super) const WIDGETS: &[ShimDef] = shim_classes! {
             outHeight: int;
         }),
         shim!(class "Landroid/graphics/Canvas;"),
+        shim!(class "Landroid/graphics/ColorFilter;"),
+        shim!(class "Landroid/graphics/RenderEffect;" fields {
+            radiusX: float;
+            radiusY: float;
+            edgeTreatment: "Landroid/graphics/Shader$TileMode;";
+        }),
         shim!(class "Landroid/graphics/ImageDecoder;"),
         shim!(class "Landroid/graphics/Paint;" fields {
             shader: "Landroid/graphics/Shader;";
+            colorFilter: "Landroid/graphics/ColorFilter;";
             flags: int;
             cap: int;
             join: int;
@@ -165,7 +206,16 @@ pub(super) const WIDGETS: &[ShimDef] = shim_classes! {
             sdef!("ROUND", "Landroid/graphics/Paint$Join;", ShimValue::Lazy(|vm| graphics_enum(vm, "Landroid/graphics/Paint$Join;", "ROUND", 1))),
             sdef!("BEVEL", "Landroid/graphics/Paint$Join;", ShimValue::Lazy(|vm| graphics_enum(vm, "Landroid/graphics/Paint$Join;", "BEVEL", 2))),
         ]),
-        shim!(class "Landroid/graphics/Rect;"),
+        shim!(class "Landroid/graphics/Rect;" fields {
+            left: int;
+            top: int;
+            right: int;
+            bottom: int;
+        }),
+        shim!("Landroid/graphics/Path$Direction;", Some("Ljava/lang/Enum;"), &[], 0, [
+            sdef!("CW", "Landroid/graphics/Path$Direction;", ShimValue::Lazy(|vm| graphics_enum(vm, "Landroid/graphics/Path$Direction;", "CW", 0))),
+            sdef!("CCW", "Landroid/graphics/Path$Direction;", ShimValue::Lazy(|vm| graphics_enum(vm, "Landroid/graphics/Path$Direction;", "CCW", 1))),
+        ]),
         shim!(
             "Landroid/graphics/Typeface;", Some("Ljava/lang/Object;"), &[], 0, [
                 sdef!("DEFAULT", "Landroid/graphics/Typeface;", ShimValue::Lazy(|vm| typeface(vm, 0))),
@@ -220,11 +270,39 @@ pub(super) const WIDGETS: &[ShimDef] = shim_classes! {
         shim!(class "Landroid/util/LruCache;"),
         shim!(class "Landroid/view/View$MeasureSpec;"),
         shim!(class "Landroid/view/View;" fields {
+            viewAnimation: "Landroid/view/animation/Animation;";
+            keyListener: "Landroid/view/View$OnKeyListener;";
+            longClick: "Landroid/view/View$OnLongClickListener;";
+            renderEffect: "Landroid/graphics/RenderEffect;";
             focusListener: "Landroid/view/View$OnFocusChangeListener;";
             scaleX: float;
             scaleY: float;
             hasScaleX: boolean;
             hasScaleY: boolean;
+        }),
+        shim!(interface "Landroid/animation/TypeEvaluator;"),
+        shim!(class "Landroid/animation/ArgbEvaluator;" implements ["Landroid/animation/TypeEvaluator;"]),
+        shim!(interface "Landroid/animation/Animator$AnimatorListener;"),
+        shim!(class "Landroid/animation/AnimatorListenerAdapter;" implements ["Landroid/animation/Animator$AnimatorListener;"]),
+        shim!(class "Landroid/view/animation/Animation;" fields {
+            duration: long;
+            interpolator: "Landroid/view/animation/Interpolator;";
+            started: boolean;
+            ended: boolean;
+        }),
+        shim!(class "Landroid/view/animation/AlphaAnimation;" extends "Landroid/view/animation/Animation;" fields {
+            fromAlpha: float; toAlpha: float;
+        }),
+        shim!(class "Landroid/view/animation/TranslateAnimation;" extends "Landroid/view/animation/Animation;" fields {
+            fromX: float; toX: float; fromY: float; toY: float;
+            fromXType: int; toXType: int; fromYType: int; toYType: int;
+        }),
+        shim!(class "Landroid/view/animation/ScaleAnimation;" extends "Landroid/view/animation/Animation;" fields {
+            fromX: float; toX: float; fromY: float; toY: float;
+            pivotXType: int; pivotX: float; pivotYType: int; pivotY: float;
+        }),
+        shim!(class "Landroid/view/animation/AnimationSet;" extends "Landroid/view/animation/Animation;" fields {
+            share: boolean; children: "Ljava/util/ArrayList;"; explicitDuration: boolean;
         }),
         shim!(interface "Landroid/animation/TimeInterpolator;"),
         shim!(interface "Landroid/view/animation/Interpolator;" extends ["Landroid/animation/TimeInterpolator;"]),
@@ -234,6 +312,12 @@ pub(super) const WIDGETS: &[ShimDef] = shim_classes! {
         shim!(class "Landroid/animation/Animator;" flags (ACC_ABSTRACT)),
         shim!(class "Landroid/animation/ValueAnimator;" extends "Landroid/animation/Animator;" fields {
             values: "[F";
+            objectValues: "[Ljava/lang/Object;";
+            currentObject: "Ljava/lang/Object;";
+            evaluator: "Landroid/animation/TypeEvaluator;";
+            lifecycle: "Ljava/util/ArrayList;";
+            repeatMode: int;
+            repeatCount: int;
             startDelay: long;
             listeners: "Ljava/util/ArrayList;";
             running: boolean;
@@ -244,6 +328,8 @@ pub(super) const WIDGETS: &[ShimDef] = shim_classes! {
         }),
         shim!(class "Landroid/view/ViewPropertyAnimator;" flags (ACC_PUBLIC) fields {
             owner: "Landroid/view/View;";
+            translationY: float;
+            hasTranslationY: boolean;
             alpha: float;
             duration: long;
             endAction: "Ljava/lang/Runnable;";
@@ -255,6 +341,9 @@ pub(super) const WIDGETS: &[ShimDef] = shim_classes! {
             interpolator: "Landroid/animation/TimeInterpolator;";
         }),
         shim!(class "Landroid/view/MotionEvent;" flags (ACC_PUBLIC | ACC_FINAL) fields {
+            downTime: long;
+            eventTime: long;
+            metaState: int;
             action: int;
             x: float;
             y: float;
@@ -283,16 +372,47 @@ pub(super) const WIDGETS: &[ShimDef] = shim_classes! {
         shim!(class "Landroid/webkit/URLUtil;"),
         shim!(interface "Landroid/webkit/ValueCallback;"),
         shim!(class "Landroid/webkit/WebChromeClient;"),
+        shim!(class "Landroid/webkit/JsResult;" fields {
+            view: "Landroid/webkit/WebView;";
+            token: "Ljava/lang/String;";
+        }),
         shim!(interface "Landroid/webkit/WebResourceRequest;"),
         shim!(class "Landroid/webkit/WebResourceResponse;"),
         shim!(class "Landroid/webkit/WebSettings;"),
-        shim!(class "Landroid/webkit/WebView;" extends "Landroid/view/ViewGroup;"),
+        shim!(class "Landroid/webkit/WebView;" extends "Landroid/view/ViewGroup;" fields {
+            windowToken: "Landroid/os/IBinder;";
+            downloadListener: "Landroid/webkit/DownloadListener;";
+        }),
         shim!(class "Landroid/webkit/WebViewClient;"),
+        shim!(interface "Landroid/webkit/DownloadListener;"),
+        shim!(interface "Landroid/webkit/WebView$FindListener;"),
+        shim!(class "Landroid/webkit/WebView$WebViewTransport;" fields { webView: "Landroid/webkit/WebView;"; }),
+        shim!(class "Landroid/os/Message;" fields {
+            obj: "Ljava/lang/Object;"; what: int; arg1: int; arg2: int;
+            target: "Landroid/os/Handler;"; queued: boolean;
+        }),
+        shim!(class "Landroid/view/accessibility/AccessibilityNodeInfo;" fields {
+            description: "Ljava/lang/CharSequence;"; stateDescription: "Ljava/lang/CharSequence;";
+        }),
+        shim!(class "Landroid/view/Choreographer;"),
+        shim!(interface "Landroid/view/Choreographer$FrameCallback;"),
+        shim!(class "Lorg/dexvm/android/PostedCallback;" implements ["Ljava/lang/Runnable;"] fields {
+            callback: "Ljava/lang/Object;"; frame: boolean;
+        }),
+        shim!(interface "Landroid/graphics/drawable/Drawable$Callback;"),
         shim!(class "Landroid/webkit/ServiceWorkerClient;" flags (ACC_PUBLIC)),
         shim!(class "Landroid/webkit/ServiceWorkerController;" flags (ACC_PUBLIC)),
         shim!(class "Landroid/webkit/ServiceWorkerWebSettings;" flags (ACC_PUBLIC)),
+        shim!(interface "Landroid/text/InputFilter;"),
+        shim!(class "Landroid/text/InputFilter$LengthFilter;" implements ["Landroid/text/InputFilter;"] fields { max: int; }),
+        shim!(class "Landroid/widget/AutoCompleteTextView;" extends "Landroid/widget/EditText;"),
         shim!(class "Landroid/widget/EditText;" extends "Landroid/widget/TextView;"),
         shim!(class "Landroid/widget/TextView;" extends "Landroid/view/View;" fields {
+            filters: "[Landroid/text/InputFilter;";
+            textColors: "Landroid/content/res/ColorStateList;";
+            textPaint: "Landroid/text/TextPaint;";
+            textSelectable: boolean;
+            minHeight: int;
             ellipsize: "Landroid/text/TextUtils$TruncateAt;";
             letterSpacing: float;
             movementMethod: "Landroid/text/method/MovementMethod;";
@@ -304,10 +424,23 @@ pub(super) const WIDGETS: &[ShimDef] = shim_classes! {
         shim!(class "Landroid/widget/BaseAdapter;" implements ["Landroid/widget/SpinnerAdapter;", "Landroid/widget/ListAdapter;"] flags (ACC_ABSTRACT)),
         shim!(class "Landroid/widget/ArrayAdapter;" extends "Landroid/widget/BaseAdapter;"),
         shim!(class "Landroid/widget/AdapterView;" extends "Landroid/view/ViewGroup;" flags (ACC_ABSTRACT)),
+        shim!(class "Landroid/widget/AbsListView;" extends "Landroid/widget/AdapterView;" flags (ACC_ABSTRACT)),
+        shim!(class "Landroid/widget/ListView;" extends "Landroid/widget/AbsListView;"),
+        shim!(interface "Landroid/widget/AdapterView$OnItemClickListener;"),
+        shim!(interface "Landroid/view/Menu;"),
+        shim!(interface "Landroid/view/MenuItem;"),
+        shim!(class "Landroid/widget/PopupMenu;"),
+        shim!(interface "Landroid/widget/PopupMenu$OnMenuItemClickListener;"),
+        shim!(class "Landroidx/appcompat/widget/PopupMenu;"),
+        shim!(interface "Landroidx/appcompat/widget/PopupMenu$OnMenuItemClickListener;"),
         shim!(interface "Landroid/widget/AdapterView$OnItemSelectedListener;"),
         shim!(class "Landroid/widget/AbsSpinner;" extends "Landroid/widget/AdapterView;" flags (ACC_ABSTRACT)),
         shim!(class "Landroid/widget/Spinner;" extends "Landroid/widget/AbsSpinner;"),
-        shim!(class "Landroid/widget/Toast;"),
+        shim!(class "Landroid/widget/Toast;" fields {
+            message: "Ljava/lang/CharSequence;";
+            duration: int;
+            shown: boolean;
+        }),
         shim!(class "Landroid/graphics/Point;" fields {
             x: int;
             y: int;

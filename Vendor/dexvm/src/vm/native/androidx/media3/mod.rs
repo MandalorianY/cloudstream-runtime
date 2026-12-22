@@ -2,21 +2,117 @@
 use super::*;
 use JValue::{Int, Long, Null, Obj};
 
+mod data;
+mod samples;
 mod sps;
+mod tracks;
 mod transport;
 
 pub(crate) const MEDIA3_TABLE: &[NativeEntry] = binding_table! {
+    ["Lcom/google/common/collect/ImmutableList;"]
+        static "copyOf" ["(Ljava/util/Collection;)Lcom/google/common/collect/ImmutableList;","(Ljava/lang/Iterable;)Lcom/google/common/collect/ImmutableList;"] => rooted_native!(tracks::copy);
+        static "of" ["()Lcom/google/common/collect/ImmutableList;", "(Ljava/lang/Object;)Lcom/google/common/collect/ImmutableList;"] => tracks::immutable;
+        instance "size" "()I" => LIST_SIZE;
+        instance "isEmpty" "()Z" => LIST_IS_EMPTY;
+        instance "get" "(I)Ljava/lang/Object;" => list_get;
+        instance "iterator" "()Ljava/util/Iterator;" => list_iterator;
+        instance "contains" "(Ljava/lang/Object;)Z" => list_contains;
+        instance "indexOf" "(Ljava/lang/Object;)I" => list_index_of;
+        instance "toArray" "()[Ljava/lang/Object;" => list_to_array;
+        instance "set" "(ILjava/lang/Object;)Ljava/lang/Object;" => tracks::readonly;
+        instance "add" ["(Ljava/lang/Object;)Z","(ILjava/lang/Object;)V"] => tracks::readonly;
+        instance "remove" ["(Ljava/lang/Object;)Z","(I)Ljava/lang/Object;"] => tracks::readonly;
+        instance "clear" "()V" => tracks::readonly;
+    ["Landroidx/media3/common/Tracks;"]
+        instance "<init>" "(Ljava/util/List;)V" => tracks::tracks;
+        instance "getGroups" "()Lcom/google/common/collect/ImmutableList;" => |vm,a| field(vm,a[0],"groups");
+    ["Landroidx/media3/common/TrackGroup;"]
+        instance "<init>" ["([Landroidx/media3/common/Format;)V","(Ljava/lang/String;[Landroidx/media3/common/Format;)V"] => tracks::formats;
+        instance "getFormat" "(I)Landroidx/media3/common/Format;" => tracks::format;
+    ["Landroidx/media3/common/Tracks$Group;"]
+        instance "<init>" "(Landroidx/media3/common/TrackGroup;Z[I[Z)V" => tracks::group;
+        instance "getTrackFormat" "(I)Landroidx/media3/common/Format;" => tracks::track_format;
+        instance "isTrackSelected" "(I)Z" => tracks::selected;
+        instance "isSelected" "()Z" => tracks::selected;
+        instance "getType" "()I" => tracks::kind;
+        instance "getTrackSupport" "(I)I" => tracks::support;
+        instance "isAdaptiveSupported" "()Z" => |vm,a| field(vm,a[0],"adaptive");
+    ["Landroidx/media3/common/PlaybackException;"]
+        instance "<init>" "(Ljava/lang/String;Ljava/lang/Throwable;I)V" => tracks::error;
+        instance "getErrorCodeName" "()Ljava/lang/String;" => tracks::error_name;
+        static "getErrorCodeName" "(I)Ljava/lang/String;" => tracks::error_name;
+    ["Landroidx/media3/common/MediaItem$Builder;"]
+        instance "<init>" "()V" => data::builder;
+        instance "setUri" "(Ljava/lang/String;)Landroidx/media3/common/MediaItem$Builder;" => data::uri;
+        instance "setMimeType" "(Ljava/lang/String;)Landroidx/media3/common/MediaItem$Builder;" => data::mime;
+        instance "build" "()Landroidx/media3/common/MediaItem;" => data::build;
+    ["Landroidx/media3/common/VideoSize;"]
+        instance "<init>" "(II)V" => data::size;
+    ["Landroidx/media3/datasource/DataSpec;"]
+        instance "<init>" ["(Landroid/net/Uri;)V","(Landroid/net/Uri;JJ)V"] => data::spec;
+    ["Landroidx/media3/datasource/HttpDataSource$RequestProperties;"]
+        instance "<init>" "()V" => data::properties;
+        instance "set" "(Ljava/lang/String;Ljava/lang/String;)V" => data::put;
+        instance "remove" "(Ljava/lang/String;)V" => data::remove;
+        instance "clear" "()V" => map_clear;
+        instance "clearAndSet" "(Ljava/util/Map;)V" => data::replace;
+        instance "getSnapshot" "()Ljava/util/Map;" => data::snapshot;
+    ["Lorg/dexvm/media3/HeaderSnapshot;"]
+        instance "get" "(Ljava/lang/Object;)Ljava/lang/Object;" => map_get;
+        instance "containsKey" "(Ljava/lang/Object;)Z" => map_contains_key;
+        instance "containsValue" "(Ljava/lang/Object;)Z" => map_contains_value;
+        instance "size" "()I" => map_size;
+        instance "isEmpty" "()Z" => map_is_empty;
+        instance "entrySet" "()Ljava/util/Set;" => map_entries;
+        instance "keySet" "()Ljava/util/Set;" => map_keys;
+        instance "values" "()Ljava/util/Collection;" => map_values;
+        instance "put" "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;" => data::readonly;
+        instance "putAll" "(Ljava/util/Map;)V" => data::readonly;
+        instance "remove" "(Ljava/lang/Object;)Ljava/lang/Object;" => data::readonly;
+        instance "clear" "()V" => data::readonly;
+    ["Landroidx/media3/datasource/BaseDataSource;"]
+        instance "<init>" "(Z)V" => data::base;
+        instance "addTransferListener" "(Landroidx/media3/datasource/TransferListener;)V" => data::listen;
+        instance "transferInitializing" "(Landroidx/media3/datasource/DataSpec;)V" => rooted_native!(data::transfer::<0>);
+        instance "transferStarted" "(Landroidx/media3/datasource/DataSpec;)V" => rooted_native!(data::transfer::<1>);
+        instance "bytesTransferred" "(I)V" => rooted_native!(data::transfer::<2>);
+        instance "transferEnded" "()V" => rooted_native!(data::transfer::<3>);
+    ["Landroidx/media3/datasource/HttpDataSource$HttpDataSourceException;"]
+        instance "<init>" "(Ljava/io/IOException;Landroidx/media3/datasource/DataSpec;II)V" => data::exception;
+        static "createForIOException" "(Ljava/io/IOException;Landroidx/media3/datasource/DataSpec;I)Landroidx/media3/datasource/HttpDataSource$HttpDataSourceException;" => data::io_error;
     ["Landroidx/media3/extractor/DefaultExtractorInput;"]
         instance "<init>" "(Landroidx/media3/common/DataReader;JJ)V" => input;
+        instance "read" "([BII)I" => rooted_native!(samples::read_input);
         instance "getLength" "()J" => |vm,a| field(vm,a[0],"length");
         instance "getPosition" "()J" => |vm,a| field(vm,a[0],"position");
     ["Landroidx/media3/common/util/TimestampAdjuster;"]
         instance "<init>" "(J)V" => return_void;
     ["Landroidx/media3/extractor/ts/DefaultTsPayloadReaderFactory;"]
         instance "<init>" "()V" => return_void;
+    ["Landroidx/media3/common/util/ParsableByteArray;"]
+        instance "<init>" ["()V", "(I)V", "([B)V", "([BI)V"] => samples::reset;
+        instance "reset" ["(I)V", "([B)V", "([BI)V"] => samples::reset;
+        instance "getData" "()[B" => |vm,a| field(vm,a[0],"data");
+        instance "getPosition" "()I" => |vm,a| field(vm,a[0],"position");
+        instance "limit" "()I" => |vm,a| field(vm,a[0],"limit");
+        instance "bytesLeft" "()I" => samples::bytes_left;
+        instance "setPosition" "(I)V" => samples::position;
+        instance "skipBytes" "(I)V" => samples::skip;
     ["Landroidx/media3/extractor/DiscardingTrackOutput;"]
-        instance "<init>" "()V" => return_void;
+        instance "<init>" "()V" => samples::discard_init;
+        instance "sampleData" "(Landroidx/media3/common/DataReader;IZI)I" => rooted_native!(samples::discard_reader);
+        instance "sampleData" "(Landroidx/media3/common/util/ParsableByteArray;II)V" => rooted_native!(samples::discard_bytes);
+        // DiscardingTrackOutput intentionally ignores format and sample metadata.
         instance "format" "(Landroidx/media3/common/Format;)V" => return_void;
+        instance "sampleMetadata" "(JIIILandroidx/media3/extractor/TrackOutput$CryptoData;)V" => return_void;
+    ["Landroidx/media3/extractor/TrackOutput;"]
+        instance "durationUs" "(J)V" => return_void;
+        instance "sampleData" "(Landroidx/media3/common/DataReader;IZ)I" => rooted_native!(samples::default_reader);
+        instance "sampleData" "(Landroidx/media3/common/util/ParsableByteArray;I)V" => rooted_native!(samples::default_bytes);
+    ["Landroidx/media3/extractor/TrackOutput$-CC;"]
+        static "$default$durationUs" "(Landroidx/media3/extractor/TrackOutput;J)V" => return_void;
+        static "$default$sampleData" "(Landroidx/media3/extractor/TrackOutput;Landroidx/media3/common/DataReader;IZ)I" => rooted_native!(samples::default_reader);
+        static "$default$sampleData" "(Landroidx/media3/extractor/TrackOutput;Landroidx/media3/common/util/ParsableByteArray;I)V" => rooted_native!(samples::default_bytes);
     ["Landroidx/media3/extractor/PositionHolder;"]
         instance "<init>" "()V" => return_void;
     ["Landroidx/media3/extractor/ts/TsExtractor;"]
@@ -80,17 +176,13 @@ fn fill(vm: &mut Vm, input: JValue, bytes: &mut Vec<u8>, limit: usize) -> Result
     };
     let buf = byte_array(vm, vec![0; end.saturating_sub(bytes.len()).min(4096)])?;
     while bytes.len() < end {
-        vm.check_coroutine_deadlines()?;
         let n = (end - bytes.len()).min(4096) as i32;
-        let got = inv_virt(vm, reader, "read", "([BII)I", &[buf, Int(0), Int(n)])?;
-        match got {
-            Int(-1) => break,
-            Int(count) if (1..=n).contains(&count) => {
-                require_payload!(vm, buf => Native::Array(ArrayData::Byte(data)));
-                bytes.extend(data[..count as usize].iter().map(|&b| b as u8));
-            }
-            _ => return Err(ioe(vm, "Invalid Media3 DataReader count")),
+        let count = samples::read_once(vm, reader, buf, 0, n)?;
+        if count == -1 {
+            break;
         }
+        require_payload!(vm, buf => Native::Array(ArrayData::Byte(data)));
+        bytes.extend(data[..count as usize].iter().map(|&b| b as u8));
     }
     Ok(())
 }
@@ -156,6 +248,8 @@ fn read(vm: &mut Vm, a: &[JValue]) -> R {
     )?;
     inv_virt(vm, output, "endTracks", "()V", &[])?;
     let format = opaque_object(vm, "Landroidx/media3/common/Format;")?;
+    let id = vm.alloc_string(&pid.to_string());
+    set(vm, format, "id", id)?;
     set(vm, format, "width", Int(width))?;
     set(vm, format, "height", Int(height))?;
     inv_virt(

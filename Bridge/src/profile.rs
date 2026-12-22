@@ -40,15 +40,20 @@ pub fn negotiate(available: u32, granted: u32, required: u32) -> Result<u32, Fai
     Ok(enabled)
 }
 
+#[test]
+fn music_active_is_an_environment_command_not_a_renderer_permission() {
+    assert_eq!(
+        command_service(&json!({"capability":"browser","command":{"op":"musicActive"}})),
+        crate::status::ENVIRONMENT
+    );
+}
+
 pub(crate) fn command_service(command: &Value) -> u32 {
     use crate::status::*;
     match command["capability"].as_str() {
         Some("websocket") => SOCKET,
         Some("browser")
-            if matches!(
-                command["command"]["op"].as_str(),
-                Some("displayMetrics" | "networkPaths")
-            ) =>
+            if dexvm::vm::browser::is_environment_operation(command["command"]["op"].as_str()) =>
         {
             ENVIRONMENT
         }

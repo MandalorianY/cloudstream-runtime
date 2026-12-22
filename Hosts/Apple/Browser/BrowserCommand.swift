@@ -13,9 +13,14 @@ final nonisolated class BrowserCommand: Sendable {
 		}
 	}
 	enum Operation: String {
-		case available, networkPaths, displayMetrics, defaultUserAgent, create, syncCookies
-		case cookies, setCookie, removeCookies, dialog, dialogTitle, settings, destroy
-		case currentURL, canGoBack, goBack, clearHistory, reload, stop, userAgent, load, html
+		case localNotification
+		case available, webContentsDebugging, networkPaths, displayMetrics, musicActive, defaultUserAgent, create,
+		     syncCookies
+		case videoDecoders, videoDecoderSize
+		case cookies, setCookie, removeCookies, clearWebStorage, deleteWebSQLOrigin
+		case playerVolumeStep, pagePixels, finishAlert
+		case dialog, dialogTitle, settings, destroy, windowVisibility
+		case currentURL, viewport, progress, canGoBack, goBack, clearHistory, reload, stop, userAgent, load, html
 		case evaluate, javascript, interception, resourceResponse, script, removeScript
 		case interface, removeInterface, poll
 	}
@@ -140,7 +145,7 @@ struct BrowserPayload {
 }
 
 enum BrowserReply {
-	case empty, available, value(String), flag(Bool), accepted(Bool), removed(Bool), script(String)
+	case empty, available, value(String), progress(Double), flag(Bool), accepted(Bool), removed(Bool), script(String)
 	case created(String, String), events([[String: Any]]), environment([String: Any])
 
 	func encoded() throws -> Data {
@@ -148,6 +153,7 @@ enum BrowserReply {
 		case .empty: [:]
 		case .available: ["available": true]
 		case let .value(value): ["value": value]
+		case let .progress(fraction): ["value": fraction]
 		case let .flag(flag): ["value": flag]
 		case let .accepted(accepted): ["accepted": accepted]
 		case let .removed(removed): ["removed": removed]
@@ -156,7 +162,8 @@ enum BrowserReply {
 		case let .events(events): ["events": events]
 		case let .environment(values): values
 		}
-		let data = try JSONSerialization.data(withJSONObject: object)
+		// Standard base64 pixels contain slashes. Escaping them can exceed the wire budget.
+		let data = try JSONSerialization.data(withJSONObject: object, options: .withoutEscapingSlashes)
 		guard data.count <= 1024 * 1024 else {
 			throw BrowserRendererError.invalidCommand
 		}

@@ -279,6 +279,8 @@ impl Transport {
             read_timeout_ms: Some(6000),
             connect_timeout_ms: Some(4000),
             use_caches: Some(false),
+            pool_epoch: 0,
+            client_identity: Vec::new(),
             proxy: None,
             follow_redirects: Some(true),
         };
@@ -356,6 +358,8 @@ mod tests {
             proxy: None,
             follow_redirects: None,
             use_caches: None,
+            pool_epoch: 0,
+            client_identity: Vec::new(),
         };
         let metrics = TransportMetrics::default();
         assert_eq!(

@@ -151,11 +151,19 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "get" "()J" => getter!(AtomicLong(value) => JValue::Long(*value));
         instance "compareAndSet" "(JJ)Z" => atomic_long_compare_and_set;
         instance "set" "(J)V" => atomic_long_init;
+        instance "getAndSet" "(J)J" => |vm, args| {
+            require_payload!(mut vm, args[0] => Native::AtomicLong(value));
+            Ok(JValue::Long(std::mem::replace(value, args[1].as_long())))
+        };
         instance "addAndGet" "(J)J" => atomic_long_add_and_get;
     ["Ljava/util/concurrent/atomic/AtomicReference;"]
         instance "compareAndSet" "(Ljava/lang/Object;Ljava/lang/Object;)Z" => atomic_ref_compare_and_set;
         instance "<init>" ["(Ljava/lang/Object;)V", "()V"] => atomic_ref_init;
         instance "get" "()Ljava/lang/Object;" => atomic_ref_get;
+        instance "getAndSet" "(Ljava/lang/Object;)Ljava/lang/Object;" => |vm, args| {
+            require_payload!(mut vm, args[0] => Native::Lazy(slot));
+            Ok(std::mem::replace(slot, args[1]))
+        };
         instance "set" "(Ljava/lang/Object;)V" => |vm, args| {
             require_payload!(mut vm, args[0] => Native::Lazy(slot));
             *slot = args[1];
@@ -261,6 +269,14 @@ mod playback_tests {
             JValue::Int(1)
         );
         assert_eq!(inv_virt(&mut vm, atomic, "get", "()J", &[]).unwrap(), next);
+        assert_eq!(
+            inv_virt(&mut vm, atomic, "getAndSet", "(J)J", &[original]).unwrap(),
+            next
+        );
+        assert_eq!(
+            inv_virt(&mut vm, atomic, "get", "()J", &[]).unwrap(),
+            original
+        );
     }
 
     #[test]
@@ -304,5 +320,31 @@ mod playback_tests {
             JValue::Int(1)
         );
         assert_eq!(atomic_ref_get(vm, &[reference]).unwrap(), replacement);
+    }
+}
+
+#[test]
+fn shared_api_get_and_set_preserves_identity_and_null() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let a = vm.alloc_string("first");
+    let r = alloc(
+        &mut vm,
+        "Ljava/util/concurrent/atomic/AtomicReference;",
+        Native::Lazy(a),
+    )
+    .unwrap();
+    for (value, previous) in [(JValue::Null, a), (a, JValue::Null)] {
+        assert_eq!(
+            inv_virt(
+                &mut vm,
+                r,
+                "getAndSet",
+                "(Ljava/lang/Object;)Ljava/lang/Object;",
+                &[value]
+            )
+            .unwrap(),
+            previous
+        );
+        assert_eq!(atomic_ref_get(&mut vm, &[r]).unwrap(), value);
     }
 }

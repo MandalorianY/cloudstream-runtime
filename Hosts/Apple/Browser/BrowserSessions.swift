@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) || TV_PRIVATE_WEBKIT
 import Foundation
 
 /// Admission tickets survive suspension while profile creation is in flight.
@@ -6,6 +6,10 @@ import Foundation
 @MainActor
 final class BrowserSessions<Dialog> {
 	typealias Page = BrowserPage<Dialog>
+	#if (DEV || DEBUG) && os(iOS) && targetEnvironment(simulator)
+	var inspectionAllowed = ProcessInfo.processInfo.environment["CLOUDSTREAM_TEST_WEB_INSPECTION"] == "1"
+	#endif
+	private var inspectedScopes: Set<UUID> = []
 	private var pages: [String: Page] = [:]
 	private var opening: [UUID: (scope: UUID, visible: Bool)] = [:]
 
@@ -13,11 +17,31 @@ final class BrowserSessions<Dialog> {
 		opening.values.contains(where: \.visible) || pages.values.contains(where: \.presented)
 	}
 
-	var hasPages: Bool {
-		!pages.isEmpty
+	/// Snapshot the profile's live documents before a storage operation suspends.
+	var activePages: [Page] {
+		Array(pages.values)
 	}
 	var idle: Bool {
 		pages.isEmpty && opening.isEmpty
+	}
+
+	func setInspection(_ enabled: Bool, scope: UUID) -> Bool {
+		if enabled {
+			#if (DEV || DEBUG) && os(iOS) && targetEnvironment(simulator)
+			guard inspectionAllowed else {
+				return false
+			}
+			inspectedScopes.insert(scope)
+			#else
+			return false
+			#endif
+		} else {
+			inspectedScopes.remove(scope)
+		}
+		for slot in pages.values where slot.scope == scope {
+			slot.setInspection(enabled)
+		}
+		return true
 	}
 
 	func reserve(scope: UUID, visible: Bool) -> UUID? {
@@ -46,6 +70,7 @@ final class BrowserSessions<Dialog> {
 			throw CancellationError()
 		}
 		let id = page.id.uuidString
+		page.setInspection(inspectedScopes.contains(page.scope))
 		pages[id] = page
 		return id
 	}
@@ -58,6 +83,11 @@ final class BrowserSessions<Dialog> {
 	}
 
 	func close(scope: UUID? = nil, destroy: (String) -> Void) {
+		if let scope {
+			inspectedScopes.remove(scope)
+		} else {
+			inspectedScopes.removeAll()
+		}
 		opening = opening.filter { scope != nil && $0.value.scope != scope }
 		for (id, page) in Array(pages) where scope == nil || page.scope == scope {
 			destroy(id)

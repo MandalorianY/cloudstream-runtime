@@ -151,6 +151,10 @@ pub(super) fn element_parents(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(super) fn element_sibling(vm: &mut Vm, args: &[JValue], previous: bool) -> R {
+    sibling_as(vm, args, previous, "Lorg/jsoup/nodes/Element;")
+}
+
+pub(super) fn sibling_as(vm: &mut Vm, args: &[JValue], previous: bool, class: &str) -> R {
     let (doc, id) = element_parts(vm, args[0])?;
     let sibling = {
         let document = doc.document();
@@ -163,7 +167,7 @@ pub(super) fn element_sibling(vm: &mut Vm, args: &[JValue], previous: bool) -> R
         .map(|node| node.id)
     };
     match sibling {
-        Some(id) => jsoup_element(vm, doc, id),
+        Some(id) => alloc(vm, class, Native::JsoupElement { doc, id }),
         None => Ok(JValue::Null),
     }
 }

@@ -307,6 +307,8 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "cancel" "(Ljava/util/concurrent/CancellationException;)V" => rooted_native!(coroutines_job_cancel_default);
     ["Lkotlinx/coroutines/JobKt;"]
         static "cancelAndJoin" "(Lkotlinx/coroutines/Job;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;" => rooted_native!(job_cancel_and_join);
+    ["Lkotlinx/coroutines/Job$-CC;"]
+        static "cancel$default" "(Lkotlinx/coroutines/Job;Ljava/util/concurrent/CancellationException;ILjava/lang/Object;)V" => rooted_native!(coroutines_job_cancel_default);
     ["Lkotlinx/coroutines/Job$DefaultImpls;"]
         static "cancel$default" "(Lkotlinx/coroutines/Job;Ljava/util/concurrent/CancellationException;ILjava/lang/Object;)V" => rooted_native!(coroutines_job_cancel_default);
     ["Lkotlinx/coroutines/Job;"]
@@ -365,6 +367,9 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
     ["Lkotlinx/coroutines/TimeoutKt;"]
         static "withTimeout-KLykuaI" "(JLkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;" => rooted_native!(coroutines_with_timeout_duration);
     ["Lkotlinx/coroutines/CompletableDeferredKt;"]
+        static "CompletableDeferred" "(Ljava/lang/Object;)Lkotlinx/coroutines/CompletableDeferred;" => |vm, args| {
+            alloc(vm,"Lkotlinx/coroutines/CompletableDeferred;",Native::completed_job(args[0],JValue::Null))
+        };
         static "CompletableDeferred$default" "(Lkotlinx/coroutines/Job;ILjava/lang/Object;)Lkotlinx/coroutines/CompletableDeferred;" => completable_deferred_default;
     ["Lkotlinx/coroutines/CompletableDeferred;"]
         instance "isActive" "()Z" => job_is_active;

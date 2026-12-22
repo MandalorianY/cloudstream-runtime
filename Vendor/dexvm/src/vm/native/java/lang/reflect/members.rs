@@ -223,13 +223,13 @@ pub(super) fn declared_constructors(vm: &mut Vm, args: &[JValue]) -> R {
     constructor_array(vm, slots)
 }
 
-pub(super) fn executable_declared_annotations(vm: &mut Vm, args: &[JValue]) -> R {
-    let Some(method) = executable(vm, args[0]) else {
-        return Err(npe(vm));
-    };
+pub(super) fn dex_method(
+    vm: &Vm,
+    method: &crate::vm::class::Method,
+) -> Result<Option<(u32, usize, u32)>, NatErr> {
     let desc = vm.str_of(vm.classes[method.class as usize].descriptor);
     let Some((dex_idx, def_idx)) = vm.class_location(desc) else {
-        return alloc_empty_arr(vm, "Ljava/lang/annotation/Annotation;");
+        return Ok(None);
     };
     let dex = vm.dex_at(dex_idx);
     let data = dex
@@ -247,8 +247,19 @@ pub(super) fn executable_declared_annotations(vm: &mut Vm, args: &[JValue]) -> R
             })
         })
     else {
+        return Ok(None);
+    };
+    Ok(Some((dex_idx, def_idx, index)))
+}
+
+pub(super) fn executable_declared_annotations(vm: &mut Vm, args: &[JValue]) -> R {
+    let Some(method) = executable(vm, args[0]) else {
+        return Err(npe(vm));
+    };
+    let Some((dex_idx, def_idx, index)) = dex_method(vm, method)? else {
         return alloc_empty_arr(vm, "Ljava/lang/annotation/Annotation;");
     };
+    let dex = vm.dex_at(dex_idx);
     let annotations = dex
         .method_runtime_annotations(&dex.classes[def_idx], index)
         .map_err(|error| nat_fatal(JvmError::Resolution(error.to_string())))?;

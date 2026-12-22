@@ -281,7 +281,7 @@ fn public_contract_matches_dispatch_and_fixture_across_both_entry_points() {
     let document = read(crate::er_runtime_contract_json());
     assert_eq!(document["limits"], document["native"]["invocationLimits"]);
     assert_eq!(document, contract());
-    assert_eq!(document["abiVersion"], 2);
+    assert_eq!(document["abiVersion"], 3);
     let adapter = &document["adapters"][0];
     let request = &adapter["request"]["properties"];
     assert_eq!(adapter["identifier"], request["adapter"]["const"]);

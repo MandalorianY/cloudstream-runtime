@@ -137,7 +137,7 @@ fn form_body_escapes_values_and_overrides_a_conflicting_content_type() {
             assert_eq!(content_types[0].1, "application/x-www-form-urlencoded");
             Ok(crate::vm::native::http::HttpResp::ok("ok"))
         }));
-        host_execute(vm, request, true, JValue::Null).unwrap();
+        host_execute(vm, request, JValue::Null).unwrap();
     });
 }
 
@@ -279,5 +279,107 @@ fn interrupted_media_can_only_be_opened_as_a_one_shot_stream() {
         let body = ResponseContent::interrupted(vec![0x47], None);
         let value = alloc(vm, "Lokhttp3/ResponseBody;", Native::RespBody(body)).unwrap();
         assert!(response_body_bytes_arr(vm, &[value]).is_err());
+    });
+}
+
+#[test]
+fn compatibility_response_subclass_reads_its_live_source_once() {
+    use JValue::{Int, Long, Null};
+    with_vm(|vm| {
+        let subclass = "Lfixture/GuestBody;";
+        let base = vm.ensure_class_by_desc("Lokhttp3/ResponseBody;").unwrap();
+        let child = vm.define_host_class(subclass).unwrap();
+        vm.classes[child as usize].superclass = Some(base);
+        vm.classes[child as usize].instance_fields =
+            vm.classes[base as usize].instance_fields.clone();
+        vm.register_platform_method(
+            subclass,
+            "source",
+            "()Lokio/BufferedSource;",
+            true,
+            |vm, a| {
+                require_payload!(vm,a[0]=>Native::List(state));
+                Ok(state[0])
+            },
+        )
+        .unwrap();
+        vm.register_platform_method(
+            subclass,
+            "contentType",
+            "()Lokhttp3/MediaType;",
+            true,
+            |vm, _| {
+                alloc(
+                    vm,
+                    "Lokhttp3/MediaType;",
+                    Native::Str("text/plain; charset=ISO-8859-1".to_owned()),
+                )
+            },
+        )
+        .unwrap();
+        vm.register_platform_method(subclass, "contentLength", "()J", true, |vm, a| {
+            require_payload!(vm,a[0]=>Native::List(state));
+            Ok(state[1])
+        })
+        .unwrap();
+        let make = |vm: &mut Vm, size| {
+            let source = alloc(
+                vm,
+                "Lokio/Buffer;",
+                Native::OkioBuf {
+                    bytes: vec![0, 0xe9, 0x21].into(),
+                    pos: 1,
+                },
+            )
+            .unwrap();
+            let body = alloc(vm, subclass, Native::List(vec![source, Long(size)])).unwrap();
+            inv_virt(vm, body, "<init>", "()V", &[]).unwrap();
+            body
+        };
+        let request = request_of(vm, "https://example.test/", "GET");
+        let body = make(vm, 2);
+        let builder = opaque_object(vm, "Lokhttp3/Response$Builder;").unwrap();
+        response_builder_init(vm, &[builder]).unwrap();
+        inv_virt(
+            vm,
+            builder,
+            "request",
+            "(Lokhttp3/Request;)Lokhttp3/Response$Builder;",
+            &[request],
+        )
+        .unwrap();
+        response_builder_code(vm, &[builder, Int(200)]).unwrap();
+        inv_virt(
+            vm,
+            builder,
+            "body",
+            "(Lokhttp3/ResponseBody;)Lokhttp3/Response$Builder;",
+            &[body],
+        )
+        .unwrap();
+        let response = response_builder_build(vm, &[builder]).unwrap();
+        let next = response_new_builder(vm, &[response]).unwrap();
+        let copy = response_builder_build(vm, &[next]).unwrap();
+        vm.gc(&[copy.as_obj()]);
+        assert_eq!(response_body(vm, &[copy]).unwrap(), body);
+        let preview = response_peek_body(vm, &[copy, Long(1)]).unwrap();
+        assert_eq!(resp_body_bytes(vm, preview).unwrap().as_slice(), &[0xe9]);
+        let text = inv_virt(vm, body, "string", "()Ljava/lang/String;", &[]).unwrap();
+        assert_eq!(jstr(vm, text).unwrap(), "é!");
+        assert!(inv_virt(vm, body, "bytes", "()[B", &[]).is_err());
+        assert_eq!(inv_virt(vm, copy, "close", "()V", &[]).unwrap(), Null);
+        let unknown = make(vm, -1);
+        let result = inv_virt(vm, unknown, "bytes", "()[B", &[]).unwrap();
+        assert_eq!(bytes_of(vm, result).unwrap(), [0xe9, 0x21]);
+        let streamed = make(vm, 2);
+        let stream = inv_virt(vm, streamed, "byteStream", "()Ljava/io/InputStream;", &[]).unwrap();
+        assert_eq!(bais_read(vm, &[stream]).unwrap(), Int(0xe9));
+        inv_virt(vm, streamed, "close", "()V", &[]).unwrap();
+        assert!(inv_virt(vm, streamed, "byteStream", "()Ljava/io/InputStream;", &[]).is_err());
+        let mismatch = make(vm, 3);
+        assert!(matches!(
+            inv_virt(vm, mismatch, "bytes", "()[B", &[]),
+            Err(NatErr::Throw(_))
+        ));
     });
 }

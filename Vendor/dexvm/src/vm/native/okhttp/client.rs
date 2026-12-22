@@ -3,6 +3,13 @@
 use super::*;
 
 pub(super) fn okhttp_client_new_builder(vm: &mut Vm, args: &[JValue]) -> R {
+    // A copy must share even a lazily materialized default pool.
+    if let Some(client) = args
+        .first()
+        .filter(|v| matches!(payload(vm, **v), Some(Native::OkHttpClient(_))))
+    {
+        client_pool(vm, &[*client])?;
+    }
     let config = match args.first().and_then(|client| payload(vm, *client)) {
         Some(Native::OkHttpClient(config)) => config.clone(),
         _ => OkHttpConfig::default(),
@@ -18,7 +25,9 @@ pub(super) fn okhttp_client_init(vm: &mut Vm, args: &[JValue]) -> R {
     let JValue::Obj(id) = args[0] else {
         return Err(npe(vm));
     };
-    vm.arena.objects[id as usize].native = Some(Native::OkHttpClient(OkHttpConfig::default()));
+    let mut config = OkHttpConfig::default();
+    snapshot_selector(vm, &mut config)?;
+    vm.arena.objects[id as usize].native = Some(Native::OkHttpClient(config));
     Ok(JValue::Null)
 }
 
@@ -62,6 +71,7 @@ pub(super) fn okhttp_builder_network_interceptors(vm: &mut Vm, args: &[JValue]) 
 pub(super) fn okhttp_builder_build(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::OkHttpBuilder(config));
     let mut config = config.clone();
+    snapshot_selector(vm, &mut config)?;
     if config.dispatcher.is_null_ref() {
         config.dispatcher = alloc(vm, "Lokhttp3/Dispatcher;", default_dispatcher())?;
         require_payload!(mut vm, args[0] => Native::OkHttpBuilder(builder));
@@ -80,7 +90,36 @@ pub(super) fn pool_init(vm: &mut Vm, args: &[JValue]) -> R {
             return Err(iae(vm, "keepAliveDuration must be positive"));
         }
     }
+    let id = receiver_id(vm, args)?;
+    vm.arena.objects[id as usize].native = Some(Native::GuestPool(0));
     Ok(JValue::Null)
+}
+
+pub(super) fn evict_all(vm: &mut Vm, args: &[JValue]) -> R {
+    // One id per eviction, never a guest-defined header or a global pool
+    // flush. In-flight requests keep the transport they were submitted on.
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let Ok(epoch) = NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+    else {
+        return Err(ioe(vm, "connection pool generation exhausted"));
+    };
+    require_payload!(mut vm,args[0]=>Native::GuestPool(current));
+    *current = epoch;
+    Ok(JValue::Null)
+}
+
+// Only retain the guest factory; the host always owns server trust.
+pub(super) fn builder_tls_factory(vm: &mut Vm, args: &[JValue]) -> R {
+    let JValue::Obj(factory) = args[1] else {
+        return Err(npe(vm));
+    };
+    if args[2].is_null_ref() {
+        return Err(npe(vm));
+    }
+    require_payload!(mut vm, args[0] => Native::OkHttpBuilder(config));
+    config.tls_factory = std::num::NonZeroU32::new(factory + 1);
+    Ok(args[0])
 }
 
 pub(super) fn builder_pool(vm: &mut Vm, args: &[JValue]) -> R {
@@ -97,7 +136,7 @@ pub(super) fn client_pool(vm: &mut Vm, args: &[JValue]) -> R {
     if let Some(pool) = config.connection_pool {
         return Ok(JValue::Obj(pool.get() - 1));
     }
-    let pool = opaque_object(vm, "Lokhttp3/ConnectionPool;")?;
+    let pool = alloc(vm, "Lokhttp3/ConnectionPool;", Native::GuestPool(0))?;
     require_payload!(mut vm, args[0] => Native::OkHttpClient(config));
     config.connection_pool = std::num::NonZeroU32::new(pool.as_obj() + 1);
     Ok(pool)
@@ -122,18 +161,18 @@ pub(super) fn okhttp_builder_dns(vm: &mut Vm, args: &[JValue]) -> R {
         return Err(npe(vm));
     }
     require_payload!(mut vm, args[0] => Native::OkHttpBuilder(config));
-    config.dns = args[1];
+    config.dns = proxy::reference(args[1]);
     Ok(args[0])
 }
 
 pub(super) fn okhttp_client_dns(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::OkHttpClient(config));
-    if !config.dns.is_null_ref() {
-        return Ok(config.dns);
+    if config.dns.is_some() {
+        return Ok(proxy::value(config.dns));
     }
-    let dns = opaque_object(vm, "Lokhttp3/Dns;")?;
+    let dns = singleton(vm, "Lokhttp3/Dns;", "SYSTEM")?;
     require_payload!(mut vm, args[0] => Native::OkHttpClient(config));
-    config.dns = dns;
+    config.dns = proxy::reference(dns);
     Ok(dns)
 }
 
@@ -202,4 +241,64 @@ pub(super) fn dispatcher_set_max_requests_per_host(vm: &mut Vm, args: &[JValue])
         _ => return Err(npe(vm)),
     }
     Ok(JValue::Null)
+}
+
+pub(super) fn builder_selector(vm: &mut Vm, args: &[JValue]) -> R {
+    if args[1].is_null_ref() {
+        return Err(npe(vm));
+    }
+    let base = vm
+        .ensure_class_by_desc("Ljava/net/ProxySelector;")
+        .map_err(nat_fatal)?;
+    if !matches!(args[1], JValue::Obj(id) if vm.is_assignable(obj_class(vm,id),base).map_err(nat_fatal)?)
+    {
+        return Err(iae(vm, "invalid proxy selector"));
+    }
+    require_payload!(mut vm, args[0] => Native::OkHttpBuilder(config));
+    config.proxy_selector = proxy::reference(args[1]);
+    Ok(args[0])
+}
+
+fn singleton(vm: &mut Vm, class: &str, name: &str) -> R {
+    let ty = vm.intern(class);
+    let name = vm.intern(name);
+    vm.static_field_get(crate::vm::FieldRef {
+        class_desc: ty,
+        name,
+        ty,
+    })
+    .map_err(nat_fatal)
+}
+
+// Snapshot guest configuration at build time. An explicit proxy always wins;
+// VM-local selector objects cannot change the host broker's routing policy.
+fn snapshot_selector(vm: &mut Vm, config: &mut OkHttpConfig) -> Result<(), NatErr> {
+    if config.proxy.is_none() {
+        if config.proxy_selector.is_some() {
+            return Ok(());
+        }
+        let default = vm
+            .invoke_static(
+                "Ljava/net/ProxySelector;",
+                "getDefault",
+                "()Ljava/net/ProxySelector;",
+                vec![],
+            )
+            .map_err(nat_fatal)?;
+        if !default.is_null_ref() {
+            config.proxy_selector = proxy::reference(default);
+            return Ok(());
+        }
+    }
+    let fallback = singleton(vm, "Lokhttp3/internal/proxy/NullProxySelector;", "INSTANCE")?;
+    config.proxy_selector = proxy::reference(fallback);
+    Ok(())
+}
+
+pub(super) fn direct_routes(vm: &mut Vm, args: &[JValue]) -> R {
+    if args[1].is_null_ref() {
+        return Err(iae(vm, "uri must not be null"));
+    }
+    let direct = singleton(vm, "Ljava/net/Proxy;", "NO_PROXY")?;
+    list_alloc(vm, vec![direct])
 }

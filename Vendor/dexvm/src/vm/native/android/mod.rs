@@ -4,6 +4,8 @@ use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 
 pub(crate) mod animation;
+pub(crate) mod view_animation;
+pub(crate) mod callbacks;
 mod application;
 mod atomic_file;
 mod base64_codec;
@@ -13,6 +15,7 @@ pub(crate) mod bundle;
 mod cache;
 pub(crate) mod clipboard;
 mod connectivity;
+mod documents;
 mod context;
 pub(crate) mod environment;
 mod files;
@@ -20,6 +23,10 @@ pub(crate) mod graphics;
 mod headless;
 mod intent;
 pub(crate) mod json_reader;
+mod keyboard;
+mod media;
+pub(crate) mod notifications;
+pub(crate) mod video_codecs;
 mod preferences;
 mod prefs_listeners;
 mod resource;
@@ -27,6 +34,7 @@ pub(crate) mod styled_text;
 pub(crate) mod ui;
 mod uri;
 mod uri_query;
+pub(crate) mod values;
 pub(crate) mod view_models;
 pub(crate) mod widget_state;
 
@@ -44,7 +52,7 @@ pub(crate) use files::{
     file_get_parent_file, file_get_path, file_init_parent_string, file_init_parent_strings,
     file_init_string, file_is_directory, file_is_file, file_last_modified, file_length,
     file_list_files, file_mkdirs, file_output_stream_close, file_output_stream_flush,
-    file_output_stream_init, file_rename_to, fileskt_resolve,
+    file_output_stream_init, file_rename_to, file_set_last_modified, fileskt_resolve,
 };
 pub(crate) use intent::activity_init;
 use intent::{context_wrapper_start_activity, intent_set_component};

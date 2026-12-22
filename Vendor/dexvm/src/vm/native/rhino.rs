@@ -378,10 +378,13 @@ fn js_error(vm: &mut Vm, ctx: &Ctx<'_>, error: rquickjs::Error) -> NatErr {
 }
 
 pub(crate) fn install(vm: &mut Vm, application_dex_count: usize) -> Result<(), JvmError> {
-    let Some((library, _)) = vm.class_location(CONTEXT) else {
-        return Ok(());
-    };
-    if !uses_script_host_contract(vm, application_dex_count, library) {
+    // A package that never calls Rhino must not resolve the SDK's Context.
+    let library = vm
+        .application_dexes()
+        .position(|dex| dex.class_by_descriptor(CONTEXT).is_some());
+    if !uses_script_host_contract(vm, application_dex_count, library)
+        || vm.class_location(CONTEXT).is_none()
+    {
         return Ok(());
     }
     for (class, name, sig, function) in [
@@ -411,11 +414,15 @@ pub(crate) fn install(vm: &mut Vm, application_dex_count: usize) -> Result<(), J
     Ok(())
 }
 
-fn uses_script_host_contract(vm: &Vm, application_dex_count: usize, library: u32) -> bool {
+fn uses_script_host_contract(
+    vm: &Vm,
+    application_dex_count: usize,
+    library: Option<usize>,
+) -> bool {
     let mut initializes_safe_scope = false;
     let mut compiles_scripts = false;
     for (index, dex) in vm.dexes.iter().take(application_dex_count).enumerate() {
-        if index == library as usize {
+        if Some(index) == library {
             continue;
         }
         for index in 0..dex.methods.len() {

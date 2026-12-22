@@ -80,7 +80,12 @@ impl Vm {
     /// Scans the raw dex (not just already-loaded classes) for a class
     /// declaring a method named `name`, loading it on the way.
     pub fn find_factory_class(&mut self, name: &str) -> Result<String, JvmError> {
-        for dex in &self.dexes {
+        let deferred = self
+            .deferred_libraries
+            .iter()
+            .flat_map(|libs| (0..libs.len()).map(|slot| libs.get(slot)));
+        for dex in self.dexes.iter().map(Ok).chain(deferred) {
+            let dex = dex.map_err(|error| JvmError::Resolution(error.to_string()))?;
             for cd in &dex.classes {
                 let type_str = dex
                     .types

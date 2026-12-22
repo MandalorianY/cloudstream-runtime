@@ -33,6 +33,22 @@ fn direct_command_yields_to_its_driver() {
     assert!(matches!(run.resume(Waker::noop()),Some(Step::Complete(Ok(s))) if s=="{}"));
 }
 #[test]
+fn identity_framing_rejects_truncation_and_excess_before_submission() {
+    assert_eq!(identity_size(&[]), Some(0));
+    assert_eq!(identity_size(&[vec![1]]), None);
+    assert_eq!(identity_size(&[vec![1], vec![]]), None);
+    assert_eq!(identity_size(&vec![vec![1]; MAX_IDENTITY_PARTS + 1]), None);
+    assert_eq!(
+        identity_size(&[vec![1], vec![0; MAX_IDENTITY_PART_BYTES + 1]]),
+        None
+    );
+    let mut parts = vec![vec![1; MAX_IDENTITY_PART_BYTES]; 4];
+    assert_eq!(identity_size(&parts), Some(MAX_IDENTITY_BYTES));
+    parts.push(vec![1]);
+    assert_eq!(identity_size(&parts), None);
+}
+
+#[test]
 fn typed_http_keeps_nuls_duplicates_and_late_completion_ownership() {
     struct State {
         valid: bool,
@@ -56,6 +72,15 @@ fn typed_http_keeps_nuls_duplicates_and_late_completion_ownership() {
                     == b"proxy.invalid"
                 && body == [0, 0xff, 0]
                 && request.header_count == 2
+                && request.pool_epoch == 87
+                && request.client_identity_count == 3
+                && std::slice::from_raw_parts(
+                    request.client_identity,
+                    request.client_identity_count,
+                )
+                .iter()
+                .map(|part| std::slice::from_raw_parts(part.data, part.length))
+                .eq([&[0, 255][..], &[1], &[2]])
                 && request.read_millis == 0
                 && request.connect_millis == -1
                 && request.follow_redirects == 0;
@@ -79,6 +104,8 @@ fn typed_http_keeps_nuls_duplicates_and_late_completion_ownership() {
         read_timeout_ms: Some(0),
         follow_redirects: Some(false),
         use_caches: None,
+        pool_epoch: 87,
+        client_identity: vec![vec![0, 255], vec![1], vec![2]],
     };
     let (send, receive) = mpsc::channel();
     let transport = transport(Some(submit), ptr::addr_of_mut!(state) as usize, 63);
@@ -133,6 +160,8 @@ fn retired_transport_settles_http_ticket_without_materializing_the_body() {
         proxy: None,
         follow_redirects: None,
         use_caches: None,
+        pool_epoch: 0,
+        client_identity: vec![],
     };
     submit(
         Submission::Http(&request),

@@ -17,6 +17,19 @@ macro_rules! web_interaction {
 }
 
 pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
+    ["Landroid/view/KeyEvent;"]
+        instance "<init>" ["(II)V","(JJIIIIIII)V"] => keyboard::init;
+        instance "isCanceled" "()Z" => |vm,a| Ok(JValue::Int(i32::from(widget_state::read(vm,a,"flags")?.as_int() & 0x20 != 0)));
+        instance "getAction" "()I" => |vm,a| widget_state::read(vm,a,"action");
+        instance "getKeyCode" "()I" => |vm,a| widget_state::read(vm,a,"keyCode");
+        instance "getRepeatCount" "()I" => |vm,a| widget_state::read(vm,a,"repeatCount");
+    ["Landroid/webkit/WebView;"]
+        static "setWebContentsDebuggingEnabled" "(Z)V" => rooted_native!(web_contents_debugging);
+        instance "setDownloadListener" "(Landroid/webkit/DownloadListener;)V" => |vm,a| widget_state::store(vm,a,"downloadListener");
+        instance "getWindowToken" "()Landroid/os/IBinder;" => keyboard::window_token;
+    ["Landroid/view/inputmethod/InputMethodManager;"]
+        instance "showSoftInput" "(Landroid/view/View;I)Z" => rooted_native!(keyboard::show);
+        instance "hideSoftInputFromWindow" "(Landroid/os/IBinder;I)Z" => keyboard::hide;
     ["Landroid/util/AtomicFile;"]
         instance "<init>" "(Ljava/io/File;)V" => atomic_file::init;
         instance "readFully" "()[B" => atomic_file::read_fully;
@@ -40,6 +53,8 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         instance "onCreate" "(Landroid/os/Bundle;)V" => return_void;
     ["Landroid/util/Log;"] static "e" "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I" => log_error;
     ["Landroid/app/Application;"]
+        instance "registerComponentCallbacks" "(Landroid/content/ComponentCallbacks;)V" => application::register_component_callback;
+        instance "unregisterComponentCallbacks" "(Landroid/content/ComponentCallbacks;)V" => application::unregister_component_callback;
         instance "registerActivityLifecycleCallbacks" "(Landroid/app/Application$ActivityLifecycleCallbacks;)V" => application::register_activity_callback;
         instance "unregisterActivityLifecycleCallbacks" "(Landroid/app/Application$ActivityLifecycleCallbacks;)V" => application::unregister_activity_callback;
     ["Landroid/content/Context;"] instance "getContentResolver" "()Landroid/content/ContentResolver;" => application::content_resolver;
@@ -103,19 +118,13 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         instance "findViewById" "(I)Landroid/view/View;" => return_void;
         instance "getRootView" "()Landroid/view/View;" => return_first;
         instance "post" "(Ljava/lang/Runnable;)Z" => runnable_post;
-        instance "layout" "(IIII)V" => return_void;
-        instance "measure" "(II)V" => return_void;
     ["Landroid/view/ViewGroup;"]
         instance "getChildCount" "()I" => ui::child_count;
         instance "getChildAt" "(I)Landroid/view/View;" => ui::child_at;
-    ["Landroid/view/ViewGroup$LayoutParams;"] instance "<init>" "(II)V" => return_void;
-    ["Landroid/view/View$MeasureSpec;"] static "makeMeasureSpec" "(II)I" => typed!(|size: i32, mode: i32| size + mode);
     ["Landroid/widget/Toast;"]
         static "makeText" "(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;" => toast_make_text;
-        instance "show" "()V" => |_vm, _args| {
-            log::warn!("Toast.show is a no-op on the headless host");
-            Ok(JValue::Null)
-        };
+        instance "show" "()V" => toast_visibility::<true>;
+        instance "cancel" "()V" => toast_visibility::<false>;
     // ---- android.os ----
     ["Landroid/os/Looper;"]
         static "getMainLooper" "()Landroid/os/Looper;" => looper_instance;
@@ -145,12 +154,22 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         instance "onLost" "(Landroid/net/Network;)V" => return_void;
         instance "onCapabilitiesChanged" "(Landroid/net/Network;Landroid/net/NetworkCapabilities;)V" => return_void;
     ["Landroid/net/ConnectivityManager;"]
+        instance "isActiveNetworkMetered" "()Z" => rooted_native!(connectivity::metered);
+        instance "registerDefaultNetworkCallback" "(Landroid/net/ConnectivityManager$NetworkCallback;)V" => rooted_native!(connectivity::register_default);
         instance "registerNetworkCallback" "(Landroid/net/NetworkRequest;Landroid/net/ConnectivityManager$NetworkCallback;)V" => rooted_native!(connectivity::register);
         instance "unregisterNetworkCallback" "(Landroid/net/ConnectivityManager$NetworkCallback;)V" => connectivity::unregister;
         instance "getActiveNetwork" "()Landroid/net/Network;" => rooted_native!(connectivity::active);
         instance "getAllNetworks" "()[Landroid/net/Network;" => rooted_native!(connectivity::all);
         instance "getNetworkCapabilities" "(Landroid/net/Network;)Landroid/net/NetworkCapabilities;" => connectivity::capabilities;
+        instance "getLinkProperties" "(Landroid/net/Network;)Landroid/net/LinkProperties;" => connectivity::properties;
+    ["Landroid/net/LinkProperties;"]
+        instance "<init>" "()V" => connectivity::clear;
+        instance "clear" "()V" => connectivity::clear;
+        instance "setDnsServers" "(Ljava/util/Collection;)V" => rooted_native!(connectivity::set_dns);
+        instance "getDnsServers" "()Ljava/util/List;" => connectivity::dns;
+        instance "getPrivateDnsServerName" "()Ljava/lang/String;" => |vm,a|widget_state::read(vm,a,"privateDnsName");
     ["Landroid/net/NetworkCapabilities;"]
+        instance "getLinkDownstreamBandwidthKbps" "()I" => |vm,a|widget_state::read(vm,a,"downstreamKbps");
         instance "hasCapability" "(I)Z" => connectivity::has_capability;
         instance "hasTransport" "(I)Z" => connectivity::has_transport;
     ["Landroid/os/Build;"] static "getSerial" "()Ljava/lang/String;" => |vm,_| Ok(vm.alloc_string("unknown"));
@@ -177,6 +196,7 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         instance "isFinishing" "()Z" => activity_finishing;
         instance "isDestroyed" "()Z" => activity_finishing;
     ["Landroid/webkit/WebSettings;"]
+        instance "setGeolocationEnabled" "(Z)V" => rooted_native!(web_settings_geolocation);
         instance "setMediaPlaybackRequiresUserGesture" "(Z)V" => rooted_native!(web_settings_media);
         instance "setSupportMultipleWindows" "(Z)V" => rooted_native!(web_settings_windows);
         // The host supplies the browser's layout and initial focus when presenting it.
@@ -202,7 +222,14 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         );
         instance "destroy" "()V" => rooted_native!(webview_destroy);
         instance "getTitle" "()Ljava/lang/String;" => webview_title;
+        instance "getProgress" "()I" => webview_progress;
         instance "getUrl" "()Ljava/lang/String;" => webview_url;
+        instance "draw" "(Landroid/graphics/Canvas;)V" => rooted_native!(draw_page);
+        instance "onWindowVisibilityChanged" "(I)V" => webview_window_visibility;
+        instance "getScrollY" "()I" => webview_viewport::<0>;
+        instance "canScrollVertically" "(I)Z" => webview_viewport::<1>;
+        instance "getScale" "()F" => webview_viewport::<2>;
+        instance "scrollBy" "(II)V" => webview_viewport::<3>;
     ["Landroid/view/View;"]
         instance "removeCallbacks" "(Ljava/lang/Runnable;)Z" => |vm, a| {
             runnable_remove(vm, a)?;
@@ -240,7 +267,10 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         instance "addJavascriptInterface" "(Ljava/lang/Object;Ljava/lang/String;)V" => rooted_native!(webview_add_js_interface);
         instance "removeJavascriptInterface" "(Ljava/lang/String;)V" => rooted_native!(webview_remove_interface);
         instance "setWebViewClient" "(Landroid/webkit/WebViewClient;)V" => rooted_native!(webview_set_client);
-        instance "setWebChromeClient" "(Landroid/webkit/WebChromeClient;)V" => return_void;
+        instance "setFindListener" "(Landroid/webkit/WebView$FindListener;)V" => find::listener;
+        instance "findAllAsync" "(Ljava/lang/String;)V" => find::queue;
+        instance "clearMatches" "()V" => rooted_native!(find::clear);
+        instance "setWebChromeClient" "(Landroid/webkit/WebChromeClient;)V" => set_chrome;
         instance "setLayerType" "(ILandroid/graphics/Paint;)V" => return_void;
         instance "onResume" "()V" => return_void;
         instance "resumeTimers" "()V" => return_void;
@@ -250,7 +280,16 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         instance "shouldInterceptRequest" "(Landroid/webkit/WebView;Ljava/lang/String;)Landroid/webkit/WebResourceResponse;" => return_void;
         instance "onPageFinished" "(Landroid/webkit/WebView;Ljava/lang/String;)V" => return_void;
         instance "onPageStarted" "(Landroid/webkit/WebView;Ljava/lang/String;Landroid/graphics/Bitmap;)V" => return_void;
-    ["Landroid/webkit/WebChromeClient;"] instance "<init>" "()V" => return_void;
+        instance "shouldOverrideUrlLoading" "(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Z" => rooted_native!(override_request);
+        instance "shouldOverrideUrlLoading" "(Landroid/webkit/WebView;Ljava/lang/String;)Z" => return_int::<0>;
+    ["Landroid/webkit/JsResult;"]
+        instance "confirm" "()V" => rooted_native!(finish_alert);
+        instance "cancel" "()V" => rooted_native!(finish_alert);
+    ["Landroid/webkit/WebChromeClient;"]
+        instance "onJsAlert" "(Landroid/webkit/WebView;Ljava/lang/String;Ljava/lang/String;Landroid/webkit/JsResult;)Z" => return_int::<0>;
+        instance "<init>" "()V" => return_void;
+        instance "onProgressChanged" "(Landroid/webkit/WebView;I)V" => return_void;
+        instance "onReceivedTitle" "(Landroid/webkit/WebView;Ljava/lang/String;)V" => return_void;
     ["Landroid/webkit/WebSettings;"]
         instance "setJavaScriptEnabled" "(Z)V" => rooted_native!(web_settings_javascript);
         instance "setAllowFileAccess" "(Z)V" => web_settings_local_access;
@@ -291,6 +330,10 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         instance "getStatusCode" "()I" => resource_status;
     ["Landroid/webkit/SslErrorHandler;"] instance "proceed" "()V" => return_void;
     ["Landroid/webkit/URLUtil;"] static "isValidUrl" "(Ljava/lang/String;)Z" => url_util_valid_url;
+    ["Landroid/webkit/WebStorage;"]
+        static "getInstance" "()Landroid/webkit/WebStorage;" => web_storage_instance;
+        instance "deleteAllData" "()V" => web_storage_clear;
+        instance "deleteOrigin" "(Ljava/lang/String;)V" => web_storage_delete_origin;
     ["Landroid/webkit/CookieManager;"]
         static "getInstance" "()Landroid/webkit/CookieManager;" => cookie_manager_instance;
         // setCookie already awaits the host store commit. Never persist an ephemeral browser profile to disk.
@@ -304,7 +347,6 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
     // ---- android.text ----
     ["Landroid/text/Html;"] static "fromHtml" "(Ljava/lang/String;I)Landroid/text/Spanned;" => html_from_html;
     ["Landroid/text/StaticLayout;"] instance "getLineCount" "()I" => return_int::<0>;
-    ["Landroid/text/Layout;"] instance "getHeight" "()I" => return_int::<0>;
     ["Landroid/text/StaticLayout$Builder;"]
         instance "setBreakStrategy" "(I)Landroid/text/StaticLayout$Builder;" => static_layout_builder_set;
         instance "setHyphenationFrequency" "(I)Landroid/text/StaticLayout$Builder;" => static_layout_builder_set;
@@ -314,6 +356,41 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         static "getInstance" "()Landroid/text/method/MovementMethod;" =>
             |vm, _| opaque_object(vm, "Landroid/text/method/LinkMovementMethod;");
     ["Landroid/text/util/Linkify;"] static "addLinks" "(Landroid/text/Spannable;I)Z" => return_int::<0>;
+    ["Landroid/media/AudioAttributes$Builder;"]
+        instance "<init>" "()V" => |vm,a| widget_state::store(vm,&[a[0],JValue::Int(0)],"usage");
+        instance "setUsage" "(I)Landroid/media/AudioAttributes$Builder;" => media::set_usage;
+        instance "build" "()Landroid/media/AudioAttributes;" => media::build;
+    ["Landroid/media/AudioAttributes;"]
+        instance "getUsage" "()I" => |vm,a| widget_state::read(vm,a,"usage");
+    ["Landroid/media/RingtoneManager;"]
+        static "getDefaultUri" "(I)Landroid/net/Uri;" => media::default_uri;
+    ["Landroid/media/MediaScannerConnection;"]
+        static "scanFile" "(Landroid/content/Context;[Ljava/lang/String;[Ljava/lang/String;Landroid/media/MediaScannerConnection$OnScanCompletedListener;)V" => rooted_native!(documents::images::scan);
+    ["Landroid/os/Environment;"]
+        static "getExternalStoragePublicDirectory" "(Ljava/lang/String;)Ljava/io/File;" => documents::images::directory;
+    ["Landroid/content/ContentResolver;"]
+        instance "insert" "(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;" => rooted_native!(documents::images::insert);
+        instance "update" "(Landroid/net/Uri;Landroid/content/ContentValues;Ljava/lang/String;[Ljava/lang/String;)I" => rooted_native!(documents::images::publish);
+        instance "delete" "(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I" => rooted_native!(documents::images::delete);
+        instance "takePersistableUriPermission" "(Landroid/net/Uri;I)V" => |vm,a| documents::persist(vm,a,true);
+        instance "releasePersistableUriPermission" "(Landroid/net/Uri;I)V" => |vm,a| documents::persist(vm,a,false);
+        instance "openInputStream" "(Landroid/net/Uri;)Ljava/io/InputStream;" => documents::input;
+        instance "openOutputStream" ["(Landroid/net/Uri;)Ljava/io/OutputStream;", "(Landroid/net/Uri;Ljava/lang/String;)Ljava/io/OutputStream;"] => rooted_native!(documents::output);
+        instance "query" "(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;" => rooted_native!(documents::query);
+    ["Landroid/database/Cursor;"]
+        instance "getColumnIndex" "(Ljava/lang/String;)I" => documents::index;
+        instance "moveToNext" "()Z" => documents::next;
+        instance "getLong" "(I)J" => |vm,a| documents::value(vm,a,true);
+        instance "getString" "(I)Ljava/lang/String;" => |vm,a| documents::value(vm,a,false);
+        instance "close" "()V" => documents::close;
+    ["Landroid/provider/DocumentsContract;"]
+        static "createDocument" "(Landroid/content/ContentResolver;Landroid/net/Uri;Ljava/lang/String;Ljava/lang/String;)Landroid/net/Uri;" => documents::create;
+        static "deleteDocument" "(Landroid/content/ContentResolver;Landroid/net/Uri;)Z" => documents::delete;
+        static "renameDocument" "(Landroid/content/ContentResolver;Landroid/net/Uri;Ljava/lang/String;)Landroid/net/Uri;" => documents::rename;
+    ["Landroid/provider/DocumentsContract;"]
+        static "getTreeDocumentId" "(Landroid/net/Uri;)Ljava/lang/String;" => tree_id;
+        static "buildDocumentUriUsingTree" "(Landroid/net/Uri;Ljava/lang/String;)Landroid/net/Uri;" => |vm,a| tree_document(vm,a,false);
+        static "buildChildDocumentsUriUsingTree" "(Landroid/net/Uri;Ljava/lang/String;)Landroid/net/Uri;" => |vm,a| tree_document(vm,a,true);
     // ---- android.net.Uri ----
     ["Landroid/net/Uri;"]
         static "encode" "(Ljava/lang/String;)Ljava/lang/String;" => uri_encode;
@@ -338,6 +415,9 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         instance "getLastPathSegment" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.segments().next_back(),false);
         instance "getQuery" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.query.as_deref(),false);
         instance "getEncodedQuery" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.query.as_deref(),true);
+        instance "hashCode" "()I" => uri_hash;
+        instance "equals" "(Ljava/lang/Object;)Z" => uri_equals;
+        instance "getEncodedFragment" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.fragment.as_deref(),true);
         instance "getFragment" "()Ljava/lang/String;" => |vm,a| uri_component(vm,a[0],|p| p.fragment.as_deref(),false);
         instance "getPort" "()I" => uri_port;
         instance "getPathSegments" "()Ljava/util/List;" => uri_path_segments;
@@ -400,16 +480,10 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
             };
             Ok(action.map(|value| new_str(vm, &value)).unwrap_or(JValue::Null))
         };
-        instance "setData" "(Landroid/net/Uri;)Landroid/content/Intent;" => |vm, a| {
-            let value = if a[1].is_null_ref() { None } else { Some(uri_string_of(vm, a[1])?) };
-            match existing_native(vm, a[0])? {
-                Native::Intent { data, .. } => {
-                    *data = value;
-                    Ok(a[0])
-                }
-                _ => Err(npe(vm)),
-            }
-        };
+        instance "setData" "(Landroid/net/Uri;)Landroid/content/Intent;" => |vm, a| intent_data_type(vm, a[0], a[1], JValue::Null);
+        instance "setType" "(Ljava/lang/String;)Landroid/content/Intent;" => |vm, a| intent_data_type(vm, a[0], JValue::Null, a[1]);
+        instance "getType" "()Ljava/lang/String;" => |vm, a| widget_state::read(vm, a, "mimeType");
+        instance "setDataAndType" "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;" => |vm, a| intent_data_type(vm, a[0], a[1], a[2]);
         instance "setComponent" "(Landroid/content/ComponentName;)Landroid/content/Intent;" => intent_set_component;
     // ---- android.util ----
     ["Landroid/util/Log;"]
@@ -551,7 +625,13 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         instance "setCacheMode" "(I)V" => return_void;
         instance "getAllowContentAccess" "()Z" => return_int::<0>;
         instance "getAllowFileAccess" "()Z" => return_int::<0>;
+    ["Landroid/security/keystore/KeyGenParameterSpec;"]
+        instance "isUserAuthenticationRequired" "()Z" => |vm,a| widget_state::read(vm,a,"authenticationRequired");
     ["Landroid/security/keystore/KeyGenParameterSpec$Builder;"]
+        instance "setUserAuthenticationRequired" "(Z)Landroid/security/keystore/KeyGenParameterSpec$Builder;" => |vm,a| {
+            widget_state::store(vm,a,"authenticationRequired")?;
+            Ok(a[0])
+        };
         instance "<init>" "(Ljava/lang/String;I)V" => |vm, a| {
             let id = a[0].as_obj();
             vm.instance_field_set(id, "alias", a[1]);
@@ -581,7 +661,7 @@ pub(crate) const ANDROID_TABLE: &[NativeEntry] = binding_table! {
         instance "build" "()Landroid/security/keystore/KeyGenParameterSpec;" => |vm, a| {
             let spec = opaque_object(vm, "Landroid/security/keystore/KeyGenParameterSpec;")?;
             let id = spec.as_obj();
-            for field in ["alias", "purposes"] {
+            for field in ["alias", "purposes","authenticationRequired"] {
                 if let Some(value) = vm.instance_field(a[0].as_obj(), field) {
                     vm.instance_field_set(id, field, value);
                 }

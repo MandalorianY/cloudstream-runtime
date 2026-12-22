@@ -67,6 +67,8 @@ pub(crate) fn native_tables() -> Vec<&'static [NativeEntry]> {
     #[cfg(feature = "android")]
     out.push(android::bundle::TABLE);
     #[cfg(feature = "android")]
+    out.push(android::values::TABLE);
+    #[cfg(feature = "android")]
     out.push(android::styled_text::FIXED_TABLE);
     #[cfg(feature = "android")]
     out.push(android::styled_text::BUILDER_TABLE);
@@ -77,11 +79,19 @@ pub(crate) fn native_tables() -> Vec<&'static [NativeEntry]> {
     #[cfg(feature = "android")]
     out.push(android::clipboard::TABLE);
     #[cfg(feature = "android")]
+    out.push(android::notifications::TABLE);
+    #[cfg(feature = "android")]
     out.push(android::animation::TABLE);
+    #[cfg(feature = "android")]
+    out.push(android::view_animation::TABLE);
+    #[cfg(feature = "android")]
+    out.push(android::callbacks::TABLE);
     #[cfg(feature = "android")]
     out.push(android::widget_state::TABLE);
     #[cfg(feature = "android")]
     out.push(android::environment::TABLE);
+    #[cfg(feature = "android")]
+    out.push(android::video_codecs::TABLE);
     #[cfg(feature = "android")]
     out.push(android::ui::TABLE);
     #[cfg(feature = "android")]

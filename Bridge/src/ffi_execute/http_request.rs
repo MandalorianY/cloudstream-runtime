@@ -13,4 +13,7 @@ pub struct HttpRequest {
     proxy_port: u16,
     follow_redirects: u8,
     use_caches: u8,
+    pool_epoch: u32,
+    client_identity: *const RuntimeBuffer,
+    client_identity_count: usize,
 }

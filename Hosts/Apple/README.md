@@ -74,9 +74,9 @@ python3 scripts/prepare-ios-host.py \
 
 To include both execution modes in one iOS source export, pass
 `--in-process-condition` with the Swift compilation condition for in-process mode.
-The isolated transport (XPC request version 2) includes each invocation's broker
+The isolated transport (XPC request version 3) includes each invocation's broker
 capabilities. No broker means no capabilities. Export and deploy the isolated
-client and helper together: version 1 XPC request packets are rejected.
+client and helper together: older XPC packets lack the required HTTP client-identity field and are rejected.
 For consumer tests, [build the fixtures](../../CONTRIBUTING.md#build-and-test)
 before calling `stage_apple_tests`. Supply the consumer module name and helper
 test configuration, and link the native library.

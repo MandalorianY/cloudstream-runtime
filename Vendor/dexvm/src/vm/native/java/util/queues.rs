@@ -31,19 +31,37 @@ fn blocking_offer(vm: &mut Vm, args: &[JValue]) -> R {
     Ok(JValue::Int(1))
 }
 
-fn blocking_poll(vm: &mut Vm, args: &[JValue]) -> R {
-    let duration = if args.len() == 3 {
+fn deadline(vm: &mut Vm, timeout: &[JValue]) -> Result<Instant, NatErr> {
+    let duration = if let [amount, unit] = timeout {
+        if unit.is_null_ref() {
+            return Err(npe(vm));
+        }
         Duration::from_nanos(
-            super::timeunit::to_nanos(vm, &[args[2], args[1]])?
+            super::timeunit::to_nanos(vm, &[*unit, *amount])?
                 .as_long()
                 .max(0) as u64,
         )
     } else {
         Duration::ZERO
     };
-    let end = Instant::now()
+    Instant::now()
         .checked_add(duration)
-        .ok_or_else(|| iae(vm, "queue timeout out of range"))?;
+        .ok_or_else(|| iae(vm, "queue timeout out of range"))
+}
+
+fn timed_offer(vm: &mut Vm, args: &[JValue]) -> R {
+    let end = deadline(vm, &args[2..])?;
+    while blocking_offer(vm, args)?.as_int() == 0 {
+        if Instant::now() >= end || !scheduler::active(vm) {
+            return Ok(JValue::Int(0));
+        }
+        scheduler::wait_on_until(vm, args[0].as_obj(), end)?;
+    }
+    Ok(JValue::Int(1))
+}
+
+fn blocking_poll(vm: &mut Vm, args: &[JValue]) -> R {
+    let end = deadline(vm, &args[1..])?;
     loop {
         require_payload!(mut vm, args[0] => Native::BlockingQueue { items, .. });
         if let Some(item) = items.pop_front() {
@@ -130,6 +148,25 @@ fn priority_poll(vm: &mut Vm, args: &[JValue]) -> R {
     })
 }
 
+use super::arraylist::remove_if as priority_remove_if;
+
+fn priority_blocking_offer(vm: &mut Vm, args: &[JValue]) -> R {
+    let offered = priority_offer(vm, args)?;
+    scheduler::notify_for(vm, args[0].as_obj())?;
+    Ok(offered)
+}
+
+fn priority_timed_poll(vm: &mut Vm, args: &[JValue]) -> R {
+    let end = deadline(vm, &args[1..])?;
+    loop {
+        let item = priority_poll(vm, args)?;
+        if !item.is_null_ref() || Instant::now() >= end || !scheduler::active(vm) {
+            return Ok(item);
+        }
+        scheduler::wait_on_until(vm, args[0].as_obj(), end)?;
+    }
+}
+
 fn linked_size(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::BlockingQueue { items, .. });
     Ok(JValue::Int(items.len() as i32))
@@ -142,6 +179,30 @@ fn linked_iterator(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 pub(crate) const TABLE: &[NativeEntry] = binding_table! {
+    ["Ljava/util/concurrent/SynchronousQueue;"]
+        // Executor workers never park in take(): an immediate offer without
+        // a waiting consumer fails and the executor starts a new worker.
+        instance "<init>" "()V" => |vm, args| {
+            require_payload!(mut vm, args[0] => queue);
+            *queue = Native::BlockingQueue { items: Default::default(), capacity: 0 };
+            Ok(JValue::Null)
+        };
+        instance "offer" "(Ljava/lang/Object;)Z" => rooted_native!(blocking_offer);
+        instance "poll" "()Ljava/lang/Object;" => blocking_poll;
+        instance "size" "()I" => linked_size;
+        instance "isEmpty" "()Z" => queue_is_empty;
+    ["Ljava/util/concurrent/PriorityBlockingQueue;"]
+        instance "<init>" "()V" => priority_init;
+        instance "offer" "(Ljava/lang/Object;)Z" => rooted_native!(priority_blocking_offer);
+        instance "poll" "()Ljava/lang/Object;" => priority_poll;
+        instance "poll" "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;" => rooted_native!(priority_timed_poll);
+        instance "isEmpty" "()Z" => queue_is_empty;
+        instance "clear" "()V" => |vm, args| {
+            require_payload!(mut vm, args[0] => Native::PriorityQueue { items, .. });
+            items.clear();
+            Ok(JValue::Null)
+        };
+        instance "removeIf" "(Ljava/util/function/Predicate;)Z" => rooted_native!(priority_remove_if);
     ["Ljava/util/concurrent/LinkedBlockingQueue;"]
         instance "put" "(Ljava/lang/Object;)V" => |vm, a| {
             while blocking_offer(vm, a)?.as_int() == 0 {
@@ -160,6 +221,15 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
         instance "iterator" "()Ljava/util/Iterator;" => rooted_native!(linked_iterator);
         instance "size" "()I" => linked_size;
         instance "isEmpty" "()Z" => queue_is_empty;
+    ["Ljava/util/concurrent/ArrayBlockingQueue;"]
+        instance "<init>" "(I)V" => blocking_init;
+        instance "offer" "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z" => rooted_native!(timed_offer);
+        instance "offer" "(Ljava/lang/Object;)Z" => rooted_native!(blocking_offer);
+        instance "poll" "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;" => rooted_native!(blocking_poll);
+        instance "poll" "()Ljava/lang/Object;" => blocking_poll;
+        instance "size" "()I" => linked_size;
+        instance "isEmpty" "()Z" => queue_is_empty;
+        instance "clear" "()V" => blocking_clear;
     ["Ljava/util/concurrent/LinkedBlockingQueue;"]
         instance "<init>" ["()V", "(I)V"] => blocking_init;
         instance "offer" "(Ljava/lang/Object;)Z" => rooted_native!(blocking_offer);
@@ -180,6 +250,44 @@ pub(crate) const TABLE: &[NativeEntry] = binding_table! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_queue_respects_capacity_and_drains_in_order() {
+        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+        let class = vm
+            .ensure_class_by_desc("Ljava/util/concurrent/ArrayBlockingQueue;")
+            .unwrap();
+        let queue = JValue::Obj(vm.alloc_instance(class).unwrap());
+        inv_virt(&mut vm, queue, "<init>", "(I)V", &[JValue::Int(1)]).unwrap();
+        let unit = super::super::timeunit::lazy_timeunit_nanoseconds(&mut vm);
+        let value = vm.alloc_string("one");
+        for expected in [1, 0] {
+            assert_eq!(
+                inv_virt(
+                    &mut vm,
+                    queue,
+                    "offer",
+                    "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z",
+                    &[value, JValue::Long(0), unit]
+                )
+                .unwrap(),
+                JValue::Int(expected)
+            );
+        }
+        for expected in [value, JValue::Null] {
+            assert_eq!(
+                inv_virt(
+                    &mut vm,
+                    queue,
+                    "poll",
+                    "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;",
+                    &[JValue::Long(0), unit]
+                )
+                .unwrap(),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn polled_value_survives_collection_while_waking_waiters() {
@@ -261,5 +369,45 @@ mod tests {
             &[JValue::Null]
         )
         .is_err());
+    }
+}
+
+#[test]
+fn executor_handoff_has_no_storage_and_priority_work_is_ordered() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let mut create = |name| {
+        let class = vm.ensure_class_by_desc(name).unwrap();
+        let receiver = JValue::Obj(vm.alloc_instance(class).unwrap());
+        inv_virt(&mut vm, receiver, "<init>", "()V", &[]).unwrap();
+        receiver
+    };
+    let handoff = create("Ljava/util/concurrent/SynchronousQueue;");
+    let priority = create("Ljava/util/concurrent/PriorityBlockingQueue;");
+    let one = vm.alloc_string("a");
+    let two = vm.alloc_string("b");
+    let offer = |vm: &mut Vm, queue, item| {
+        inv_virt(vm, queue, "offer", "(Ljava/lang/Object;)Z", &[item]).unwrap()
+    };
+    assert_eq!(offer(&mut vm, handoff, one), JValue::Int(0));
+    assert_eq!(
+        inv_virt(&mut vm, handoff, "poll", "()Ljava/lang/Object;", &[]).unwrap(),
+        JValue::Null
+    );
+    for item in [two, one] {
+        assert_eq!(offer(&mut vm, priority, item), JValue::Int(1));
+    }
+    let unit = super::timeunit::lazy_timeunit_nanoseconds(&mut vm);
+    for expected in [one, two, JValue::Null] {
+        assert_eq!(
+            inv_virt(
+                &mut vm,
+                priority,
+                "poll",
+                "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;",
+                &[JValue::Long(0), unit]
+            )
+            .unwrap(),
+            expected
+        );
     }
 }

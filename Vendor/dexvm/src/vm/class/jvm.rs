@@ -77,6 +77,10 @@ pub(super) const CORE: &[ShimDef] = shim_classes! {
         shim!(interface "Ljava/lang/Iterable;"),
         shim!(class "Ljava/lang/AutoCloseable;" flags (ACC_INTERFACE | ACC_ABSTRACT)),
         shim!(class "Ljava/lang/reflect/Member;" flags (ACC_INTERFACE | ACC_ABSTRACT)),
+        shim!(class "Ljava/lang/reflect/Proxy;" implements ["Ljava/io/Serializable;"] flags (ACC_PUBLIC) fields {
+            h: "Ljava/lang/reflect/InvocationHandler;";
+        }),
+        shim!(class "Ljava/lang/reflect/UndeclaredThrowableException;" extends "Ljava/lang/RuntimeException;" flags (ACC_PUBLIC)),
         shim!(class "Ljava/lang/reflect/InvocationHandler;" flags (ACC_INTERFACE | ACC_ABSTRACT)),
         shim!(class "Ljavax/net/ssl/KeyManager;" flags (ACC_INTERFACE | ACC_ABSTRACT)),
         shim!(class "Ljava/lang/reflect/AccessibleObject;" flags (ACC_PUBLIC | ACC_ABSTRACT) fields { override: boolean; }),
@@ -127,6 +131,9 @@ pub(super) const JAVA_COMPAT: &[ShimDef] = shim_classes! {
             sdef!("ACCEPT_NONE", "Ljava/net/CookiePolicy;", ShimValue::Lazy(crate::vm::native::accept_no_cookies)),
             sdef!("ACCEPT_ORIGINAL_SERVER", "Ljava/net/CookiePolicy;", ShimValue::Lazy(crate::vm::native::accept_original_cookies)),
         ]),
+        shim!(class "Ljava/net/DatagramPacket;" fields {
+            data: "[B"; offset: int; length: int; port: int; address: "Ljava/net/InetAddress;";
+        }),
         shim!(class "Ljava/net/InetAddress;"),
         shim!(class "Ljava/net/Inet4Address;" extends "Ljava/net/InetAddress;"),
         shim!(class "Ljava/net/Inet6Address;" extends "Ljava/net/InetAddress;"),
@@ -183,6 +190,8 @@ pub(super) const JAVA_COMPAT: &[ShimDef] = shim_classes! {
         shim!(class "Ljava/util/zip/DeflaterOutputStream;" extends "Ljava/io/FilterOutputStream;"),
         shim!(class "Ljava/util/zip/GZIPOutputStream;" extends "Ljava/util/zip/DeflaterOutputStream;"),
         shim!(class "Ljava/util/zip/GZIPInputStream;" extends "Ljava/util/zip/InflaterInputStream;"),
+        shim!(interface "Ljava/util/zip/Checksum;"),
+        shim!(class "Ljava/util/zip/CRC32;" implements ["Ljava/util/zip/Checksum;"] fields { crc: int; }),
         shim!(class "Ljava/util/zip/Inflater;"),
         shim!(class "Ljava/util/zip/ZipEntry;"),
         shim!(class "Ljava/util/zip/ZipInputStream;" extends "Ljava/util/zip/InflaterInputStream;"),

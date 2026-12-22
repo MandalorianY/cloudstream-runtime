@@ -137,13 +137,26 @@ fn metrics_do_not_consume_the_browser_content_budget() {
     let metrics = browser(&attempts, &json!({"command":{"op":"displayMetrics"}})).unwrap();
     assert_eq!(metrics["densityDpi"], 160);
     assert!(metrics["widthPixels"].as_i64().unwrap() > 0);
+    assert!(browser(&attempts, &json!({"command":{"op":"musicActive"}})).is_err());
+    let step = browser(
+        &attempts,
+        &json!({"command":{"op":"playerVolumeStep","step":-1}}),
+    )
+    .unwrap();
+    assert_eq!(step["accepted"], false);
     assert_eq!(attempts.browser_content.load(Ordering::Relaxed), 0);
 }
 
 #[test]
 fn offline_browser_allows_setup_but_never_executes_page_code() {
     let attempts = Attempts::default();
-    for op in ["javascript", "interface", "interception", "removeInterface"] {
+    for op in [
+        "javascript",
+        "interface",
+        "interception",
+        "removeInterface",
+        "windowVisibility",
+    ] {
         browser(&attempts, &json!({"command":{"op":op}})).unwrap();
     }
     assert_eq!(attempts.browser_content.load(Ordering::Relaxed), 0);
@@ -349,6 +362,8 @@ fn verified_archive_reuse_keeps_phase_output_and_rejects_mismatched_bytes() {
                 proxy: None,
                 follow_redirects: None,
                 use_caches: None,
+                pool_epoch: 0,
+                client_identity: Vec::new(),
             };
             json!({"key": replay::key("home", 0, &request), "code": 200, "headers": [], "body": ""})
         })

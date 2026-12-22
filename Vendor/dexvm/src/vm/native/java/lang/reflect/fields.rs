@@ -242,7 +242,14 @@ pub(crate) fn class_get_declared_field(vm: &mut Vm, args: &[JValue]) -> R {
     require_payload!(vm, args[0] => Native::ClassObj(ClassOrPrim::Class(cid)));
     let cid = *cid;
     let name = jstr(vm, args[1])?;
-    if vm.class_has_instance_fields(cid) && vm.class_field_offset(cid, &name).is_none() {
+    let declared_static = vm.classes[cid as usize]
+        .static_fields
+        .iter()
+        .any(|((key, _), (owner, _))| *owner == cid && vm.str_of(*key) == name);
+    if vm.class_has_instance_fields(cid)
+        && vm.class_field_offset(cid, &name).is_none()
+        && !declared_static
+    {
         return Err(NatErr::Throw(vm.throwable_of(
             "Ljava/lang/NoSuchFieldException;",
             format!("{} on {}.", name, vm.class_desc_str(cid)),
@@ -340,15 +347,83 @@ pub(crate) fn field_get(vm: &mut Vm, args: &[JValue]) -> R {
     }
 }
 
-pub(super) fn primitive_field(vm: &mut Vm, a: &[JValue], allowed: &[&str]) -> R {
+#[derive(Clone, Copy)]
+pub(super) enum Primitive {
+    Boolean,
+    Int,
+    Long,
+}
+
+// Keep the declared field identity: a subclass may hide a same-named field.
+// Only real DEX metadata is eligible; never project host storage into reflection.
+pub(super) fn primitive_field(vm: &mut Vm, a: &[JValue], kind: Primitive) -> R {
+    use crate::vm::class::{ACC_FINAL, ACC_STATIC};
+    use JValue::{Double, Float, Int, Long, Null, Obj};
     let meta = field_metadata(vm, a[0])?;
-    let desc = vm.dex_at(meta.dex).type_descriptor(meta.field_type);
-    if !allowed.contains(&desc) {
-        return Err(iae(vm, "incompatible primitive field type"));
+    let reference = vm.field_ref(meta.dex, meta.field).map_err(nat_fatal)?;
+    let (owner, _) = field_targets(vm, a[0]).ok_or_else(|| npe(vm))?;
+    let is_static = meta.modifiers & ACC_STATIC != 0;
+    let slot = if is_static {
+        None
+    } else {
+        let Obj(id) = a[1] else {
+            return Err(npe(vm));
+        };
+        let receiver = vm.object_class(a[1]).ok_or_else(|| npe(vm))?;
+        if !vm.is_assignable(receiver, owner).map_err(nat_fatal)? {
+            return Err(iae(vm, "not an instance of the declaring class"));
+        }
+        let offset = vm
+            .field_offset(owner, reference.name, reference.ty)
+            .ok_or_else(|| iae(vm, "missing field slot"))?;
+        Some((id, offset as usize))
+    };
+    if let Some(value) = a.get(2) {
+        if meta.modifiers & ACC_FINAL != 0 && (is_static || accessible_override(vm, a)?.is_zero()) {
+            return Err(guest_exception(
+                vm,
+                "Ljava/lang/IllegalAccessException;",
+                "final field",
+            ));
+        }
+        let stored = match (kind, vm.str_of(reference.ty), *value) {
+            (Primitive::Boolean, "Z", Int(v)) => Int(i32::from(v != 0)),
+            (Primitive::Long, "J", Long(v)) => Long(v),
+            (Primitive::Long, "F", Long(v)) => Float(v as f32),
+            (Primitive::Long, "D", Long(v)) => Double(v as f64),
+            _ => return Err(iae(vm, "incompatible primitive field type")),
+        };
+        if let Some((id, offset)) = slot {
+            let Some(dest) = vm.arena.get_mut(id).and_then(|o| o.fields.get_mut(offset)) else {
+                return Err(iae(vm, "missing field slot"));
+            };
+            *dest = stored;
+        } else {
+            vm.static_field_put(reference, stored).map_err(nat_fatal)?;
+        }
+        return Ok(Null);
     }
-    let value = field_get(vm, a)?;
-    if value.is_null_ref() {
-        return Err(iae(vm, "missing primitive field"));
-    }
-    Ok(JValue::Int(int_of(vm, value)))
+    let raw = if let Some((id, offset)) = slot {
+        vm.arena
+            .get(id)
+            .and_then(|o| o.fields.get(offset))
+            .copied()
+            .ok_or_else(|| iae(vm, "missing field slot"))?
+    } else {
+        vm.static_field_get(reference).map_err(nat_fatal)?
+    };
+    let integral = match (kind, vm.str_of(reference.ty), raw) {
+        (Primitive::Boolean, "Z", Int(v)) => return Ok(Int(i32::from(v != 0))),
+        (Primitive::Long, "J", Long(v)) => return Ok(Long(v)),
+        (Primitive::Long | Primitive::Int, "B", Int(v)) => i32::from(v as i8),
+        (Primitive::Long | Primitive::Int, "S", Int(v)) => i32::from(v as i16),
+        (Primitive::Long | Primitive::Int, "C", Int(v)) => i32::from(v as u16),
+        (Primitive::Long | Primitive::Int, "I", Int(v)) => v,
+        _ => return Err(iae(vm, "incompatible primitive field type")),
+    };
+    Ok(if matches!(kind, Primitive::Long) {
+        Long(i64::from(integral))
+    } else {
+        Int(integral)
+    })
 }

@@ -538,3 +538,103 @@ fn dialog_title_survives_gc_and_updates_the_visible_dialog() {
     assert!(dialogs[2]["title"].is_null());
     assert_eq!(dialogs[3]["visible"], false);
 }
+
+#[test]
+fn image_and_accessibility_values_are_independent_gc_roots() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let view = opaque_object(&mut vm, "Landroid/widget/ImageView;").unwrap();
+    vm.invoke_virtual_args(
+        view,
+        "<init>",
+        "(Landroid/content/Context;)V",
+        vec![JValue::Null],
+    )
+    .unwrap();
+    let label = new_str(&mut vm, "cover");
+    let drawable = opaque_object(&mut vm, "Landroid/graphics/drawable/ColorDrawable;").unwrap();
+    vm.invoke_virtual_args(
+        view,
+        "setContentDescription",
+        "(Ljava/lang/CharSequence;)V",
+        vec![label],
+    )
+    .unwrap();
+    vm.invoke_virtual_args(
+        view,
+        "setImageDrawable",
+        "(Landroid/graphics/drawable/Drawable;)V",
+        vec![drawable],
+    )
+    .unwrap();
+    vm.gc(&[view.as_obj()]);
+    let retained = vm
+        .invoke_virtual_args(
+            view,
+            "getContentDescription",
+            "()Ljava/lang/CharSequence;",
+            vec![],
+        )
+        .unwrap();
+    assert_eq!(peek_str(&vm, retained), Some("cover"));
+    assert_eq!(
+        vm.invoke_virtual_args(
+            view,
+            "getDrawable",
+            "()Landroid/graphics/drawable/Drawable;",
+            vec![]
+        )
+        .unwrap(),
+        drawable
+    );
+    assert_eq!(
+        vm.invoke_virtual_args(
+            view,
+            "getBackground",
+            "()Landroid/graphics/drawable/Drawable;",
+            vec![]
+        )
+        .unwrap(),
+        JValue::Null
+    );
+}
+
+#[test]
+fn appcompat_title_survives_gc_and_create_does_not_show() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let b = opaque_object(&mut vm, "Landroidx/appcompat/app/AlertDialog$Builder;").unwrap();
+    dialog_init(&mut vm, &[b, JValue::Null]).unwrap();
+    let title = opaque_object(&mut vm, "Landroid/widget/TextView;").unwrap();
+    view_init(&mut vm, &[title, JValue::Null]).unwrap();
+    vm.invoke_virtual_args(title, "setId", "(I)V", vec![JValue::Int(44)])
+        .unwrap();
+    vm.invoke_virtual_args(
+        b,
+        "setCustomTitle",
+        "(Landroid/view/View;)Landroidx/appcompat/app/AlertDialog$Builder;",
+        vec![title],
+    )
+    .unwrap();
+    let d = vm
+        .invoke_virtual_args(
+            b,
+            "create",
+            "()Landroidx/appcompat/app/AlertDialog;",
+            vec![],
+        )
+        .unwrap();
+    vm.gc(&[d.as_obj()]);
+    for _ in 0..2 {
+        vm.invoke_virtual_args(d, "create", "()V", vec![]).unwrap();
+    }
+    assert_eq!(is_showing(&mut vm, &[d]).unwrap(), JValue::Int(0));
+    assert_eq!(
+        vm.invoke_virtual_args(
+            d,
+            "findViewById",
+            "(I)Landroid/view/View;",
+            vec![JValue::Int(44)]
+        )
+        .unwrap(),
+        title
+    );
+}

@@ -10,6 +10,7 @@ use p256::elliptic_curve::zeroize::Zeroizing;
 use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
 use sha2::{Digest, Sha256};
 
+pub(super) mod agreement;
 pub(super) mod specs;
 
 const GENERATOR: &str = "Ljava/security/KeyPairGenerator;";
@@ -79,7 +80,20 @@ fn parameters_init(vm: &mut Vm, args: &[JValue]) -> R {
 }
 
 fn initialize(vm: &mut Vm, args: &[JValue]) -> R {
-    if specs::valid(vm, args[1]) || is_android_key_spec(vm, args[1]) {
+    if is_android_key_spec(vm, args[1]) {
+        if vm
+            .instance_field(args[1].as_obj(), "authenticationRequired")
+            .is_some_and(|v| !v.is_zero())
+        {
+            return Err(failure(
+                vm,
+                "Ljava/security/InvalidAlgorithmParameterException;",
+                "software keys cannot enforce device authentication",
+            ));
+        }
+        return Ok(JValue::Null);
+    }
+    if specs::valid(vm, args[1]) {
         return Ok(JValue::Null);
     }
     let name = match args[1] {
@@ -125,6 +139,8 @@ fn generate_pair(vm: &mut Vm, _args: &[JValue]) -> R {
 
 fn encoded_key(vm: &mut Vm, args: &[JValue]) -> R {
     let encoded = match payload(vm, args[0]) {
+        #[cfg(feature = "java")]
+        Some(Native::RsaPrivate(bytes)) => return byte_array(vm, bytes.to_vec()),
         Some(Native::RsaPublic(bytes)) => return byte_array(vm, bytes.clone()),
         Some(Native::EcPrivate(key)) => key.to_pkcs8_der().map(|der| der.as_bytes().to_vec()),
         Some(Native::EcPublic(key)) => key
@@ -178,6 +194,9 @@ fn decode_private(vm: &mut Vm, args: &[JValue]) -> R {
         return result;
     }
     if matches!(payload(vm, args[0]), Some(Native::RsaFactory)) {
+        #[cfg(feature = "java")]
+        return super::client::import_rsa(vm, args[1]);
+        #[cfg(not(feature = "java"))]
         return Err(failure(
             vm,
             KEY_ERROR,
@@ -322,6 +341,13 @@ pub(super) const TABLE: &[NativeEntry] = binding_table! {
         instance "initialize" "(Ljava/security/spec/AlgorithmParameterSpec;Ljava/security/SecureRandom;)V" => initialize;
         instance "generateKeyPair" "()Ljava/security/KeyPair;" => rooted_native!(generate_pair);
     [PAIR]
+        instance "<init>" "(Ljava/security/PublicKey;Ljava/security/PrivateKey;)V" => |vm,a| {
+            if !vm.instance_field_set(a[0].as_obj(), "publicKey",a[1])
+                || !vm.instance_field_set(a[0].as_obj(), "privateKey", a[2]) {
+                return Err(iae(vm, "invalid KeyPair receiver"));
+            }
+            Ok(JValue::Null)
+        };
         instance "getPrivate" "()Ljava/security/PrivateKey;" => |vm, args| Ok(vm
         .instance_field(args[0].as_obj(), "privateKey")
         .unwrap_or(JValue::Null));
@@ -470,4 +496,43 @@ mod tests {
             JValue::Int(0)
         ));
     }
+}
+
+#[test]
+fn shared_api_pair_preserves_supplied_key_objects() {
+    let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
+    let pair = opaque_object(&mut vm, PAIR).unwrap();
+    let public = opaque_object(&mut vm, PUBLIC).unwrap();
+    let private = opaque_object(&mut vm, PRIVATE).unwrap();
+    inv_virt(
+        &mut vm,
+        pair,
+        "<init>",
+        "(Ljava/security/PublicKey;Ljava/security/PrivateKey;)V",
+        &[public, private],
+    )
+    .unwrap();
+    vm.gc(&[pair.as_obj()]);
+    assert_eq!(
+        inv_virt(
+            &mut vm,
+            pair,
+            "getPrivate",
+            "()Ljava/security/PrivateKey;",
+            &[]
+        )
+        .unwrap(),
+        private
+    );
+    assert_eq!(
+        inv_virt(
+            &mut vm,
+            pair,
+            "getPublic",
+            "()Ljava/security/PublicKey;",
+            &[]
+        )
+        .unwrap(),
+        public
+    );
 }
