@@ -20,6 +20,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      catalogs: ${{ steps.catalogs.outputs.names }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,6 +29,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
+      - name: Enumerate reviewed catalogs
+        id: catalogs
+        run: |
+          PYTHONPATH=Tools/Compatibility python -c 'import json; from catalog.public import REPOSITORIES; print("names=" + json.dumps(sorted(REPOSITORIES)))' >> "$GITHUB_OUTPUT"
       - name: Prepare verified SDK bundle
         uses: ./.github/actions/prepare-sdk
 
@@ -38,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        catalog: [cs-karma, phisher98]
+        catalog: ${{ fromJSON(needs.sdk.outputs.catalogs) }}
     env:
       CATALOG: ${{ matrix.catalog }}
     steps:
@@ -67,6 +73,14 @@ jobs:
             --limit 2 --json databaseId --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)][0].databaseId // empty")
           if [[ -n "$previous" ]]; then
             [[ "$previous" =~ ^[0-9]+$ ]]
+            # A newly reviewed catalog has no artifact in the old matrix. An
+            # existing job with a missing artifact must still fail closed.
+            jobs=$(gh run view "$previous" --json jobs --jq '.jobs[].name')
+            grep -q '^scan (' <<< "$jobs"
+            if ! grep -Fxq "scan ($CATALOG)" <<< "$jobs"; then
+              echo "New catalog: establishing baseline" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
             gh run download "$previous" --name "compatibility-$CATALOG" --dir "$RUNNER_TEMP/previous"
             test -s "$RUNNER_TEMP/previous/report.json"
             echo "Baseline: run $previous" >> "$GITHUB_STEP_SUMMARY"
