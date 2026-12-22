@@ -1,5 +1,6 @@
 //! Ktor URL values used by the official SDK's extractor-link metadata.
 //! Parsing has no network side effects; all HTTP still uses the host transport.
+mod parameters;
 use dexvm::vm::{object::Native, value::JValue, NatErr, NativeEntry, Vm};
 
 fn text(vm: &mut Vm, value: JValue) -> Result<String, NatErr> {
@@ -108,10 +109,26 @@ fn hash(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
 fn encode_parameter(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
     let input = text(vm, args[0])?;
     let space_to_plus = args[1].as_int() != 0;
+    Ok(string(vm, &encode(&input, space_to_plus, b"-._~")))
+}
+
+fn encode_query_default(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
+    let mask = args[4].as_int();
+    if mask & 4 == 0 {
+        require_utf8(vm, args[3])?;
+    }
+    let full = mask & 1 == 0 && args[1].truthy();
+    let plus = mask & 2 == 0 && args[2].truthy();
+    let allowed: &[u8] = if full { b"" } else { b":/?#[]@!$&'()*,;=-._~+" };
+    let input = text(vm, args[0])?;
+    Ok(string(vm, &encode(&input, plus, allowed)))
+}
+
+fn encode(input: &str, space_to_plus: bool, allowed: &[u8]) -> String {
     let mut encoded = String::with_capacity(input.len());
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     for byte in input.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+        if byte.is_ascii_alphanumeric() || allowed.contains(&byte) {
             encoded.push(char::from(byte));
         } else if space_to_plus && byte == b' ' {
             encoded.push('+');
@@ -121,7 +138,7 @@ fn encode_parameter(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
             encoded.push(char::from(HEX[(byte & 15) as usize]));
         }
     }
-    Ok(string(vm, &encoded))
+    encoded
 }
 
 fn encode_parameter_default(vm: &mut Vm, args: &[JValue]) -> Result<JValue, NatErr> {
@@ -174,14 +191,24 @@ fn decode_url(
         return Err(NatErr::Throw(vm.err_iae("invalid decode range")));
     }
     if mask & 4 == 0 {
-        let name = vm
-            .invoke_virtual_args(args[3], "name", "()Ljava/lang/String;", vec![])
-            .map_err(NatErr::Fatal)?;
-        if !text(vm, name)?.eq_ignore_ascii_case("UTF-8") {
-            return Err(NatErr::Throw(vm.err_uoe("URL decoding requires UTF-8")));
-        }
+        require_utf8(vm, args[3])?;
     }
     let input = String::from_utf16_lossy(&units[start as usize..end as usize]);
+    let component = decode_component(vm, &input, plus_is_space)?;
+    Ok(string(vm, &component))
+}
+
+fn require_utf8(vm: &mut Vm, charset: JValue) -> Result<(), NatErr> {
+    let name = vm
+        .invoke_virtual_args(charset, "name", "()Ljava/lang/String;", vec![])
+        .map_err(NatErr::Fatal)?;
+    if !text(vm, name)?.eq_ignore_ascii_case("UTF-8") {
+        return Err(NatErr::Throw(vm.err_uoe("URL codec requires UTF-8")));
+    }
+    Ok(())
+}
+
+fn decode_component(vm: &mut Vm, input: &str, plus_is_space: bool) -> Result<String, NatErr> {
     let bytes = input.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -206,10 +233,53 @@ fn decode_url(
             index += 1;
         }
     }
-    Ok(string(vm, &String::from_utf8_lossy(&decoded)))
+    Ok(String::from_utf8_lossy(&decoded).into_owned())
 }
 
 pub const TABLE: &[NativeEntry] = &[
+    NativeEntry {
+        class: "Lio/ktor/http/Url;",
+        name: "getParameters",
+        sig: "()Lio/ktor/http/Parameters;",
+        instance: true,
+        f: parameters::parameters,
+    },
+    NativeEntry {
+        class: "Lio/ktor/http/Parameters;",
+        name: "names",
+        sig: "()Ljava/util/Set;",
+        instance: true,
+        f: parameters::names,
+    },
+    NativeEntry {
+        class: "Lio/ktor/http/Parameters;",
+        name: "getAll",
+        sig: "(Ljava/lang/String;)Ljava/util/List;",
+        instance: true,
+        f: parameters::get_all,
+    },
+    NativeEntry {
+        class: "Lio/ktor/http/Parameters;",
+        name: "isEmpty",
+        sig: "()Z",
+        instance: true,
+        f: parameters::is_empty,
+    },
+    NativeEntry {
+        class: "Lio/ktor/http/HttpUrlEncodedKt;",
+        name: "formUrlEncode",
+        sig: "(Lio/ktor/http/Parameters;)Ljava/lang/String;",
+        instance: false,
+        f: parameters::form,
+    },
+    NativeEntry {
+        class: "Lio/ktor/http/CodecsKt;",
+        name: "encodeURLQueryComponent$default",
+        sig:
+            "(Ljava/lang/String;ZZLjava/nio/charset/Charset;ILjava/lang/Object;)Ljava/lang/String;",
+        instance: false,
+        f: encode_query_default,
+    },
     NativeEntry {
         class: "Lio/ktor/http/Url;",
         name: "getPort",
@@ -320,137 +390,4 @@ pub const TABLE: &[NativeEntry] = &[
 ];
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn parameter_encoding_handles_utf8_reserved_characters_and_default_mask() {
-        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        let input = vm.alloc_string("é +&/=-._~");
-        for (mask, expected) in [
-            (0, "%C3%A9+%2B%26%2F%3D-._~"),
-            (1, "%C3%A9%20%2B%26%2F%3D-._~"),
-        ] {
-            let entry = TABLE
-                .iter()
-                .find(|entry| entry.name == "encodeURLParameter$default")
-                .unwrap();
-            let result = (entry.f)(
-                &mut vm,
-                &[input, JValue::Int(1), JValue::Int(mask), JValue::Null],
-            )
-            .unwrap();
-            assert_eq!(text(&mut vm, result).unwrap(), expected);
-        }
-        assert!(matches!(
-            encode_parameter(&mut vm, &[JValue::Null, JValue::Int(0)]),
-            Err(NatErr::Throw(_))
-        ));
-    }
-    #[test]
-    fn query_decoding_preserves_escaped_plus_and_honors_the_default_mask() {
-        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        let input = vm.alloc_string("x%C3%A9+%2By");
-        for (mask, expected) in [(8, "é +"), (12, "é++")] {
-            let value = decode_query_default(
-                &mut vm,
-                &[
-                    input,
-                    JValue::Int(1),
-                    JValue::Int(11),
-                    JValue::Int(1),
-                    JValue::Null,
-                    JValue::Int(mask),
-                    JValue::Null,
-                ],
-            )
-            .unwrap();
-            assert_eq!(text(&mut vm, value).unwrap(), expected);
-        }
-    }
-
-    #[test]
-    fn url_host_excludes_credentials_port_path_and_query() {
-        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        for entry in TABLE {
-            vm.register_native(*entry).unwrap();
-        }
-        for (input, expected) in [
-            (
-                "https://video.example:8443/a?host=other.example",
-                "video.example",
-            ),
-            ("https://user:password@video.example/a", "video.example"),
-            ("https://[2001:db8::1]:8443/a", "[2001:db8::1]"),
-        ] {
-            let input = vm.alloc_string(input);
-            let url = parse(&mut vm, &[input]).unwrap();
-            let result = vm
-                .invoke_virtual_args(url, "getHost", "()Ljava/lang/String;", vec![])
-                .unwrap();
-            assert_eq!(text(&mut vm, result).unwrap(), expected);
-        }
-    }
-    #[test]
-    fn extractor_url_preserves_query_and_encoded_path() {
-        let mut vm = Vm::new(vec![], Box::new(std::io::sink())).unwrap();
-        for entry in TABLE {
-            vm.register_native(*entry).unwrap();
-        }
-        let input = vm.alloc_string("https://video.example/a%20b/master.m3u8?token=opaque#part");
-        let url = parse(&mut vm, &[input]).unwrap();
-        let path = encoded_path(&mut vm, &[url]).unwrap();
-        assert_eq!(text(&mut vm, path).unwrap(), "/a%20b/master.m3u8");
-        let rendered = url_string(&mut vm, &[url]).unwrap();
-        assert_eq!(
-            text(&mut vm, rendered).unwrap(),
-            text(&mut vm, input).unwrap()
-        );
-        assert_eq!(port(&mut vm, &[url]).unwrap(), JValue::Int(443));
-        for (input, expected) in [
-            ("ws://host/a", 80),
-            ("https://u:p@[::1]:9443/", 9443),
-            ("wss://host", 443),
-        ] {
-            let raw = vm.alloc_string(input);
-            let parsed = parse(&mut vm, &[raw]).unwrap();
-            assert_eq!(
-                vm.invoke_virtual_args(parsed, "getPort", "()I", vec![])
-                    .unwrap(),
-                JValue::Int(expected)
-            );
-        }
-        let protocol = protocol(&mut vm, &[url]).unwrap();
-        assert_eq!(text(&mut vm, protocol).unwrap(), "https");
-        let encoded = vm.alloc_string("%C3%A9+%2B");
-        let decoded = decode_part_default(
-            &mut vm,
-            &[
-                encoded,
-                JValue::Int(0),
-                JValue::Int(0),
-                JValue::Null,
-                JValue::Int(7),
-                JValue::Null,
-            ],
-        )
-        .unwrap();
-        assert_eq!(text(&mut vm, decoded).unwrap(), "é++");
-        let malformed = vm.alloc_string("%XX");
-        assert!(matches!(
-            decode_part_default(
-                &mut vm,
-                &[
-                    malformed,
-                    JValue::Int(0),
-                    JValue::Int(0),
-                    JValue::Null,
-                    JValue::Int(7),
-                    JValue::Null
-                ]
-            ),
-            Err(NatErr::Throw(_))
-        ));
-        let invalid = vm.alloc_string("https://");
-        assert!(matches!(parse(&mut vm, &[invalid]), Err(NatErr::Throw(_))));
-    }
-}
+mod tests;

@@ -66,6 +66,8 @@ fn web_streams(vm: &mut Vm, video: &str) -> Result<player::Streams, NatErr> {
             proxy: None,
             follow_redirects: Some(true),
             use_caches: Some(false),
+            pool_epoch: 0,
+            client_identity: Vec::new(),
         },
     )?;
     let body = response.body.unwrap_or_default();
@@ -84,7 +86,8 @@ fn request(vm: &mut Vm, url: &str, body: Value) -> Result<Vec<u8>, NatErr> {
         ],
         body:Some(body.to_string().into_bytes()), connect_timeout_ms:None, read_timeout_ms:None,
         proxy: None,
-        follow_redirects:Some(true), use_caches:Some(false),
+        follow_redirects:Some(true), use_caches:Some(false), pool_epoch:0,
+        client_identity: Vec::new(),
     })?;
     let body = response.body.unwrap_or_default();
     if response.code != 200 || body.len() > 512 * 1024 {
