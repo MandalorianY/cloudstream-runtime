@@ -54,6 +54,21 @@ pub unsafe extern "C" fn cs_runtime_archive(package: *const u8, length: usize) -
     })
 }
 
+/// # Safety
+/// The package span must be readable for this call. Uses the installed SDK;
+/// scans instructions only, without invoking the guest or host I/O.
+#[no_mangle]
+pub unsafe extern "C" fn cs_runtime_update_requirements(
+    package: *const u8,
+    length: usize,
+) -> *mut c_char {
+    guarded_json(|| {
+        let bytes = ffi_execute::buffer(package, length, MAX_PACKAGE_BYTES)?;
+        let risks = cloudstream_adapter::dependency_preflight::update_requirements(bytes)?;
+        Ok(json!(risks))
+    })
+}
+
 /// Helper-only inspection entry point: package and SDK are immutable bounded snapshots.
 #[no_mangle]
 pub unsafe extern "C" fn cs_runtime_inspect_data(

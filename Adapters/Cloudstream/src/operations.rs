@@ -11,6 +11,7 @@ pub use crate::bundled_sdk::SDK_HASHES;
 use extension_runtime_core::{HostCapabilities, PreparedProgram};
 use invocation::{execute_operation, Invocation};
 use sdk::bundled_program;
+pub(crate) use sdk::inspection_program;
 #[cfg(test)]
 use sdk::prepared_sdk_libraries;
 pub use sdk::{install_sdk, matching_bundled_main_sdk, sdk_libraries};
@@ -68,13 +69,9 @@ fn inspection_shares_exactly_the_bundled_main_mapping() {
     assert!(matching_bundled_main_sdk(&supplied).is_none());
     assert!(matching_bundled_main_sdk(sdk[1]).is_none());
 
-    let bundle = prepared_sdk_libraries(true).unwrap();
-    assert!(Arc::ptr_eq(&main, &bundle[0]));
-    assert_eq!(bundle.len(), sdk.len());
-    assert!(bundle
-        .iter()
-        .zip(sdk)
-        .all(|(dex, expected)| std::ptr::eq(&dex.data[..], *expected)));
+    let bundle = prepared_sdk_libraries().unwrap();
+    assert!(Arc::ptr_eq(&main, &bundle.main));
+    assert!(std::ptr::eq(&bundle.main.data[..], sdk[0]));
 }
 
 #[cfg(test)]

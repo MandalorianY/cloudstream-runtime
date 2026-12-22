@@ -221,7 +221,6 @@ impl Runtime {
             .register_natives(&[
                 NATIVES,
                 bitset::TABLE,
-                jsoncodec::TABLE,
                 kotlin_types::TABLE,
                 continuations::TABLE,
                 playback::TABLE,
@@ -267,11 +266,7 @@ impl Runtime {
         for entry in jsoncodec::TABLE {
             context
                 .vm()
-                .ensure_class_by_desc(entry.class)
-                .map_err(|e| e.to_string())?;
-            context
-                .vm()
-                .register_native(*entry)
+                .register_native_override(*entry)
                 .map_err(|e| e.to_string())?;
         }
         Ok(Self {
