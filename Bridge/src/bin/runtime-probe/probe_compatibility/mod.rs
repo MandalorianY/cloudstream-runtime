@@ -86,10 +86,6 @@ pub fn run(
     let package = snapshot.as_ref();
     // The dependency audit is a separate pass; source resolution only uses observed operations.
     let preflight = (!resolve_only).then(|| {
-        if observations_only {
-            // The public gate uses actual VM observations, not static candidates.
-            return json!({});
-        }
         cloudstream_adapter::dependency_preflight::scan(package)
             .unwrap_or_else(|error| json!({"error": error.chars().take(500).collect::<String>()}))
     });

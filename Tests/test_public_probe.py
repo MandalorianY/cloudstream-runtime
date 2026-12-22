@@ -64,7 +64,19 @@ class PublicProbeTests(unittest.TestCase):
                 response = {
                     "dependency_preflight": {"fixture": True}
                     if mode == "--compatibility-offline"
-                    else {},
+                    else {
+                        "gaps": [
+                            {
+                                "symbol": symbol,
+                                "kind": "class",
+                                "scope": "package",
+                                "instruction_references": 1,
+                                "possible_features": ["playback"],
+                            }
+                        ],
+                        "package_decode_errors": 0,
+                        "shared_decode_errors": 0,
+                    },
                     "phases": [phase("discover", output_count=1)],
                     "settings": phase("settings", status="opened"),
                     "providers": [{"index": 0, "name": "private provider"}],
@@ -98,6 +110,9 @@ class PublicProbeTests(unittest.TestCase):
                 self.assertEqual(full["dependency_preflight"], {"fixture": True})
 
             observed = {row["sha256"]: row for row in report}
+            self.assertEqual(
+                observed[by_role["settings"]["sha256"]]["direct_candidates"], [symbol]
+            )
             self.assertIn(
                 [None, "settings", "opened"],
                 observed[by_role["settings"]["sha256"]]["phases"],
@@ -108,6 +123,10 @@ class PublicProbeTests(unittest.TestCase):
             )
             self.assertEqual(
                 observed[by_role["crash"]["sha256"]]["verdict"], "probe_unavailable"
+            )
+            self.assertEqual(
+                observed[by_role["settings"]["sha256"]]["feature_candidates"],
+                ["playback:class:" + symbol],
             )
             self.assertNotIn("private", json.dumps(report))
 

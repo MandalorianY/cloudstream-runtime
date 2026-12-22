@@ -13,6 +13,8 @@ from catalog.public import verified as verified
 from catalog.snapshot import snapshot
 from compatibility_scan import main as scan_packages
 from reporting.audit import failures, phases, state
+from reporting.review import candidate_keys
+from scanner.preflight import direct_calls, preflight_error
 
 
 def check_coverage(expected, report):
@@ -22,27 +24,30 @@ def check_coverage(expected, report):
 
 
 def observations(report):
-    """Emit only offline evidence. Never export guest strings as provider names."""
-    return [
-        {
-            "sha256": row["sha256"],
-            "verdict": "probe_unavailable"
-            if row.get("probe_error")
-            else row["offline_verdict"],
-            "providers": [
-                sha256(p["name"].encode()).hexdigest() for p in row.get("providers", [])
-            ],
-            "phases": [
-                [index, phase, state(item)]
-                for (index, phase), item in phases(row).items()
-            ],
-            "missing": [
-                [gap.get("provider_index"), gap["phase"], gap["symbol"]]
-                for gap in failures(row)
-            ],
-        }
-        for row in report["packages"]
-    ]
+    """Keep direct DEX references separate from observed VM failures."""
+    return [observation(row) for row in report["packages"]]
+
+
+def observation(row):
+    candidates = direct_calls(row["dependency_preflight"])
+    return {
+        "sha256": row["sha256"],
+        "verdict": "probe_unavailable"
+        if row.get("probe_error") or preflight_error(row["dependency_preflight"])
+        else row["offline_verdict"],
+        **candidate_keys(candidates),
+        "providers": [
+            sha256(p["name"].encode()).hexdigest() for p in row.get("providers", [])
+        ],
+        "phases": [
+            [index, phase, state(item)]
+            for (index, phase), item in phases(row).items()
+        ],
+        "missing": [
+            [gap.get("provider_index"), gap["phase"], gap["symbol"]]
+            for gap in failures(row)
+        ],
+    }
 
 
 def scan(folder, probe):

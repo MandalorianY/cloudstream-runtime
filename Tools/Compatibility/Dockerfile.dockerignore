@@ -46,6 +46,7 @@ Resources/Cloudstream/*.dex
 !Tools/Compatibility/evidence/*.py
 !Tools/Compatibility/reporting/
 !Tools/Compatibility/reporting/*.py
+!Tools/Compatibility/reporting/reviewed.tsv
 !Tools/Compatibility/scanner/
 !Tools/Compatibility/scanner/*.py
 !Tools/Compatibility/screening/
