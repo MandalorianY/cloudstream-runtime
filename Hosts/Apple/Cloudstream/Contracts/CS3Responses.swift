@@ -30,9 +30,11 @@ struct CS3ProviderDescriptor: Decodable {
 	let supportedKinds: [String]
 	let sources: [CS3SourceDescriptor]
 	let supportsScopedDetails: Bool
+	let supportsDownloads: Bool
 
 	private enum CodingKeys: String, CodingKey {
 		case name, identity, language, supportsHome, supportsSearch, supportedKinds, sources, supportsScopedDetails
+		case supportsDownloads
 	}
 
 	init(from decoder: any Decoder) throws {
@@ -44,6 +46,7 @@ struct CS3ProviderDescriptor: Decodable {
 		supportsSearch = try values.decode(Bool.self, forKey: .supportsSearch)
 		supportedKinds = try values.decode([String].self, forKey: .supportedKinds)
 		sources = try values.decode([CS3SourceDescriptor].self, forKey: .sources)
+		supportsDownloads = try values.decodeIfPresent(Bool.self, forKey: .supportsDownloads) ?? true
 		supportsScopedDetails = try values.decodeIfPresent(Bool.self, forKey: .supportsScopedDetails) ?? false
 	}
 }

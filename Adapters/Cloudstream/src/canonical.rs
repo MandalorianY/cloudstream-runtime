@@ -185,12 +185,54 @@ fn cards(items: &mut Value, metadata: Option<&Metadata>) {
             }
             artwork::resolve(item, None);
             recover_card_title(item);
+            normalize_listing(item);
             score(item, 10000.0);
             if let Some(media) = kind(&item["type"]) {
                 item["mediaKind"] = json!(media);
             }
         }
     }
+}
+
+// A search card may have an episode number, counts by version, or no episodes.
+fn normalize_listing(item: &mut Value) {
+    let Some(fields) = item.as_object_mut() else {
+        return;
+    };
+    for key in ["quality", "logoUrl"] {
+        if fields.get(key).is_some_and(|v| !v.is_string()) {
+            fields.remove(key);
+        }
+    }
+    if let Some(Value::Array(status)) = fields.remove("dubStatus") {
+        fields.insert(
+            "dubStatus".into(),
+            Value::Array(status.into_iter().filter(Value::is_string).collect()),
+        );
+    }
+    fields.remove("episodeCounts");
+    if let Some(counts) = fields.get("episodes").and_then(Value::as_object) {
+        let counts: serde_json::Map<_, _> = counts
+            .iter()
+            .filter(|(key, value)| {
+                matches!(key.as_str(), "Subbed" | "Dubbed") && value.as_i64().is_some_and(|n| n > 0)
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        fields.insert("episodeCounts".into(), Value::Object(counts));
+    }
+}
+
+#[test]
+fn listing_versions_are_separate_from_episode_rows() {
+    let mut items = json!([
+        {"url":"https://example.org/a","logoUrl":"/logo","quality":"FourK","episodes":{"Subbed":12,"Dubbed":9}},
+        {"quality":1080,"episodes":22,"dubStatus":false}
+    ]);
+    cards(&mut items, None);
+    assert_eq!(items[0]["logoUrl"], "https://example.org/logo");
+    assert_eq!(items[0]["episodeCounts"], json!({"Subbed":12,"Dubbed":9}));
+    assert!(items[1]["quality"].is_null() && items[1]["episodeCounts"].is_null());
 }
 
 fn recover_card_title(item: &mut Value) {

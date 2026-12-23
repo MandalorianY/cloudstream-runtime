@@ -72,6 +72,10 @@ fn combined_discovery_preserves_capabilities_sources_and_registration_order() {
         let request = request(plugin, "discover");
         let combined =
             operations::execute(FIXTURE, &[], &request, &HostCapabilities::default()).unwrap();
+        for provider in combined["value"].as_array().unwrap() {
+            assert_eq!(provider["supportsDownloads"], true);
+            assert!(provider.get("supportsChromecast").is_none());
+        }
         assert_eq!(combined, legacy_discovery(FIXTURE, &request), "{plugin}");
     }
 }

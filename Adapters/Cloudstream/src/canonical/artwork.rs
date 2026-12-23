@@ -14,7 +14,8 @@ fn web_base(text: &str) -> Option<&str> {
 pub(super) fn resolve(item: &mut Value, requested: Option<&str>) {
     let relative = |v: &Value| v.as_str().is_some_and(|s| s.starts_with('/'));
     let rows = item["episodes"].as_array();
-    if !relative(&item["posterUrl"])
+    if !relative(&item["logoUrl"])
+        && !relative(&item["posterUrl"])
         && !relative(&item["backgroundPosterUrl"])
         && !rows.is_some_and(|items| items.iter().any(|row| relative(&row["posterUrl"])))
     {
@@ -49,6 +50,7 @@ pub(super) fn resolve(item: &mut Value, requested: Option<&str>) {
             _ => Value::Null,
         };
     };
+    resolve(item, "logoUrl");
     resolve(item, "posterUrl");
     resolve(item, "backgroundPosterUrl");
     if let Some(rows) = item.get_mut("episodes").and_then(Value::as_array_mut) {

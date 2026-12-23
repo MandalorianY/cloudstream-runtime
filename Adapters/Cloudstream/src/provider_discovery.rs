@@ -84,6 +84,11 @@ impl Guest<'_> {
             let types =
                 jsoncodec::encode(self.context.vm(), types, 0).map_err(|e| format!("{e:?}"))?;
             let scoped_details = self.supports_scoped_details(object);
+            let downloads = self
+                .context
+                .invoke_on(object, "getHasDownloadSupport", "()Z", &[])
+                .map(|value| value.as_int() != 0)
+                .unwrap_or(true);
             let descriptor = json!({
                 "object": object,
                 "name": registration.name.as_str().unwrap_or_default(),
@@ -92,6 +97,7 @@ impl Guest<'_> {
                 "supportedTypes": types,
                 "identity": registration.identity,
                 "supportsSearch": search,
+                "supportsDownloads": downloads,
                 "supportsScopedDetails": scoped_details,
             });
             results.push((registration, descriptor));

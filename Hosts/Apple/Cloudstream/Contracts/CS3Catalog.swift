@@ -7,6 +7,7 @@ struct CS3LoadResponse<Variant: CS3EpisodeVariant & Sendable>: Decodable {
 	let mediaKind: String?
 	let posterUrl: String?
 	let backgroundPosterUrl: String?
+	let logoUrl: String?
 	let year: Int?
 	let plot: String?
 	let tags: [String]?
@@ -32,7 +33,7 @@ struct CS3LoadResponse<Variant: CS3EpisodeVariant & Sendable>: Decodable {
 	let releaseDate: String?
 
 	private enum CodingKeys: String, CodingKey {
-		case name, url, type, posterUrl, backgroundPosterUrl, year, plot, tags, durationSeconds, mediaKind
+		case name, url, type, posterUrl, backgroundPosterUrl, logoUrl, year, plot, tags, durationSeconds, mediaKind
 		case episodeLists = "episodes"
 		case normalizedRating, posterHeaders, actors, trailers, showStatus, nextAiring, contentRating
 		case standaloneData = "dataUrl"
@@ -68,12 +69,16 @@ struct CS3SearchItem: Decodable {
 	let type: String?
 	let mediaKind: String?
 	let videoFormat: String?
+	let quality: String?
+	let dubStatus: [String]?
+	let episodeCounts: [String: Int]?
 	let posterUrl: String?
 	let year: Int?
 	let normalizedRating: Double?
 	let posterHeaders: [String: String]?
 	let overview: String?
 	let backgroundPosterUrl: String?
+	let logoUrl: String?
 	let originalLanguage: String?
 	let tags: [String]?
 	let popularity: Double?

@@ -50,6 +50,7 @@ fn merge_card(card: &mut Value, extra: &Value) {
     for key in [
         "overview",
         "posterUrl",
+        "logoUrl",
         "backgroundPosterUrl",
         "originalLanguage",
         "releaseDate",
