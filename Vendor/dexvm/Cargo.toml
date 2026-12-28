@@ -55,7 +55,7 @@ name = "dexcli"
 path = "src/bin/dexcli.rs"
 
 [dependencies]
-fancy-regex = "0.21.0"
+fancy-regex = "0.22.0"
 # Keep guest ZIP decoders, but skip Zopfli encoding and unused time conversions.
 zip = { version = "9.9.0", default-features = false, features = [
   "aes-crypto",
